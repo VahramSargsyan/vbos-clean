@@ -1,0 +1,77 @@
+TAP version 13
+# Subtest: independent atomic local authority: live revoke, disabled, unavailable, concurrent, restart, rotation, expiry and actual handler count
+    # Subtest: valid accepted; invalid, forged owner/scope, missing bearer denied
+    ok 1 - valid accepted; invalid, forged owner/scope, missing bearer denied
+      ---
+      duration_ms: 28.413663
+      type: 'test'
+      ...
+    # Subtest: live revocation on authority alone; concurrent requests denied
+    ok 2 - live revocation on authority alone; concurrent requests denied
+      ---
+      duration_ms: 28.120912
+      type: 'test'
+      ...
+    # Subtest: reject stale authority and resurrection within process
+    ok 3 - reject stale authority and resurrection within process
+      ---
+      duration_ms: 7.398461
+      type: 'test'
+      ...
+    # Subtest: rotation retains revoked tombstone; old denied; new accepted
+    ok 4 - rotation retains revoked tombstone; old denied; new accepted
+      ---
+      duration_ms: 3.838359
+      type: 'test'
+      ...
+    # Subtest: kill switch and unavailable authority deny before handler
+    ok 5 - kill switch and unavailable authority deny before handler
+      ---
+      duration_ms: 3.885921
+      type: 'test'
+      ...
+    # Subtest: restart with durable revoked record; expiry and malformed authority fail closed
+    ok 6 - restart with durable revoked record; expiry and malformed authority fail closed
+      ---
+      duration_ms: 18.991335
+      type: 'test'
+      ...
+    1..6
+ok 1 - independent atomic local authority: live revoke, disabled, unavailable, concurrent, restart, rotation, expiry and actual handler count
+  ---
+  duration_ms: 113.444816
+  type: 'test'
+  ...
+# Subtest: Render configuration provider: positive then new instances explicit revoke, disabled, unavailable; never claim live revoke
+ok 2 - Render configuration provider: positive then new instances explicit revoke, disabled, unavailable; never claim live revoke
+  ---
+  duration_ms: 8.231234
+  type: 'test'
+  ...
+# Subtest: fresh OS process after revoke cannot accept previous key
+ok 3 - fresh OS process after revoke cannot accept previous key
+  ---
+  duration_ms: 142.849722
+  type: 'test'
+  ...
+# Subtest: actual HTTP with injected async pool double; fresh snapshot, revoke, disable, outage, delayed stale read
+ok 4 - actual HTTP with injected async pool double; fresh snapshot, revoke, disable, outage, delayed stale read
+  ---
+  duration_ms: 72.156528
+  type: 'test'
+  ...
+# Subtest: pool adapter rejects absent and malformed snapshots
+ok 5 - pool adapter rejects absent and malformed snapshots
+  ---
+  duration_ms: 0.403828
+  type: 'test'
+  ...
+1..5
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 335.176381
