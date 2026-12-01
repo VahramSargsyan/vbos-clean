@@ -53,8 +53,8 @@ jobs:
       - name: Download and authenticate private archive
         env:
           ARCHIVE_READ_TOKEN: ${{ secrets.AI_GW_ARCHIVE_READ_TOKEN }}
-          ARCHIVE_REPO: ${{ vars.AI_GW_ARCHIVE_REPO }}
-          ARCHIVE_ASSET_ID: ${{ vars.AI_GW_ARCHIVE_ASSET_ID }}
+          ARCHIVE_REPO: ${{ secrets.AI_GW_ARCHIVE_REPO }}
+          ARCHIVE_ASSET_ID: ${{ secrets.AI_GW_ARCHIVE_ASSET_ID }}
         run: |
           set -euo pipefail
           umask 077
