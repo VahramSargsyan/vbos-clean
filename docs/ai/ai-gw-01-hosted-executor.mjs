@@ -119,7 +119,7 @@ async function moduleDigest(response){
   need(/^multipart\/form-data;/i.test(ct),"CONTENT_FORMAT_UNSUPPORTED");
   const form=await new Response(b,{headers:{"Content-Type":ct}}).formData();
   const modules=[];
-  for(const [key,value] of form){if(key==="metadata"&&typeof value==="string")continue;need(typeof value!=="string"&&/^application\/javascript(?:\+module)?$|^text\/javascript$/i.test(value.type),"UNEXPECTED_MODULE_PART");modules.push(value)}
+  for(const [key,value] of form){if(key==="metadata"){need(typeof value==="string"||value.type==="application/json","UNEXPECTED_METADATA_PART");continue}need(typeof value!=="string"&&/^(application\/javascript(?:\+module)?|text\/javascript)$/i.test(value.type),"UNEXPECTED_MODULE_PART");modules.push(value)}
   need(modules.length===1,"MODULE_COUNT");return digest(Buffer.from(await modules[0].arrayBuffer()))
 }
 function sourceRoot(){return path.join(env.RUNNER_TEMP??"", "ai-gw-01-private","ai-gw-01-synthetic")}
@@ -137,6 +137,8 @@ function wrangler(root,args,cloud){
 function makeConfig(root,t,kv,filename){
   verifyBytes(root);
   const c=configForTarget(JSON.parse(fs.readFileSync(path.join(root,"wrangler.jsonc"),"utf8")),t.account,t.subdomain,kv);
+  // Wrangler 4.169.1 uploads source maps by default; never upload private maps.
+  c.upload_source_maps=false;
   fs.writeFileSync(path.join(root,filename),JSON.stringify(c,null,2)+"\n",{mode:0o600,flag:"wx"});return filename
 }
 function findFiles(root){
@@ -237,6 +239,18 @@ function makeAdapter(){
    deleteWorker:async()=>{await cf.api(script()+"?force=false","DELETE")},
    deleteKV:async id=>{need(hex32(id),"KV_DELETE_ID");await cf.api(kvPath()+"/"+id,"DELETE")},audit}
 }
+function verifyEnvironmentPolicy(e,p){
+  need(e.name==="ai-gw-01-hosted"&&e.deployment_branch_policy?.protected_branches===false&&e.deployment_branch_policy?.custom_branch_policies===true,"ENVIRONMENT_BRANCH_POLICY");
+  const rr=e.protection_rules?.filter(x=>x.type==="required_reviewers");
+  need(rr?.length===1&&rr[0].prevent_self_review===false&&rr[0].reviewers?.length===1&&rr[0].reviewers[0].type==="User"&&rr[0].reviewers[0].reviewer?.login==="VahramSargsyan","ENVIRONMENT_REVIEWER_POLICY");
+  need(p.total_count===1&&p.branch_policies?.length===1&&p.branch_policies[0].name==="main"&&p.branch_policies[0].type==="branch","ENVIRONMENT_MAIN_ONLY");
+}
+async function environmentGuard(){
+  const t=token("GH_ENV_READ_TOKEN"),url=GH+"/repos/VahramSargsyan/vbos-clean/environments/ai-gw-01-hosted";
+  const e=await readJson(await request(url,{headers:ghHeaders(t)}));
+  const p=await readJson(await request(url+"/deployment-branch-policies?per_page=100",{headers:ghHeaders(t)}));
+  verifyEnvironmentPolicy(e,p);console.log("HOSTED_ENVIRONMENT_POLICY_PASS");
+}
 function guard(){
   need(env.GITHUB_REPOSITORY==="VahramSargsyan/vbos-clean"&&env.GITHUB_REF==="refs/heads/main"&&env.GITHUB_EVENT_NAME==="workflow_dispatch"&&env.GITHUB_ACTOR==="VahramSargsyan"&&env.GITHUB_TRIGGERING_ACTOR==="VahramSargsyan"&&env.GITHUB_RUN_ATTEMPT==="1"&&!env.RUNNER_DEBUG,"EXECUTION_GATE");
   need(/^[a-f0-9]{40}$/.test(env.GITHUB_SHA??"")&&env.GITHUB_SHA===env.AI_GW_APPROVED_SHA,"EXACT_SOURCE_GATE");
@@ -250,6 +264,9 @@ async function adapterTests(){
   yes(activeDeployment({result:{deployments:[{id:dep,strategy:"percentage",versions:[{version_id:ver,percentage:100}]}]}}).versionId===ver);
   await no(()=>activeDeployment({result:{deployments:[{id:dep,strategy:"percentage",versions:[{version_id:ver,percentage:99}]}]}}));
   await no(()=>activeDeployment({result:{deployments:[]}}));
+  const e={name:"ai-gw-01-hosted",deployment_branch_policy:{protected_branches:false,custom_branch_policies:true},protection_rules:[{type:"required_reviewers",prevent_self_review:false,reviewers:[{type:"User",reviewer:{login:"VahramSargsyan"}}]}]};
+  const p={total_count:1,branch_policies:[{name:"main",type:"branch"}]};
+  verifyEnvironmentPolicy(e,p);yes(true);await no(()=>verifyEnvironmentPolicy(e,{total_count:1,branch_policies:[{name:"*",type:"branch"}]}));await no(()=>verifyEnvironmentPolicy({...e,protection_rules:[]},p));
   const secret={GOOGLE_CLIENT_ID:"fixture.apps.googleusercontent.com",GOOGLE_CLIENT_SECRET:"test-fixture-secret",OWNER_GOOGLE_SUB:"123456",CONTROL_SECRET:"a".repeat(64)};
   yes(Object.keys(validateSecrets(secret)).length===4);await no(()=>validateSecrets({...secret,OWNER_GOOGLE_SUB:123456}));await no(()=>validateSecrets({...secret,CONTROL_SECRET:"short"}));
   const buf=Buffer.from("fixture");yes(await moduleDigest(new Response(buf,{headers:{"Content-Type":"application/javascript+module"}}))===digest(buf));
@@ -277,6 +294,7 @@ async function main(){
   const phase=process.argv[2];
   if(phase==="selftest"){const n=await selftest(),m=await adapterTests();console.log("ORCHESTRATION_MOCK_ASSERTIONS",n);console.log("ADAPTER_MOCK_ASSERTIONS",m);return}
   guard();
+  if(phase==="policy"){await environmentGuard();return}
   if(phase==="archive"){const p=path.join(env.RUNNER_TEMP,"ai-gw-01-private.zip");await downloadArchive(p,token("AI_GW_PRIVATE_JOURNAL_TOKEN"));return}
   const stage=await runPhase(makeAdapter(),phase);console.log("HOSTED_PHASE_STATE_"+stage);
 }
