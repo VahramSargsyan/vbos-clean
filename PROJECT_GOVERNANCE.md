@@ -13,7 +13,7 @@ PROFILE: STABLE_MAIN. Source code for Clean resides at repository root; historic
 
 For each complete block: extend the relevant existing README Build Packet with scope, source commit, owner, TEST, risk, migrations, verification, rollback and STOP. First use npm run verify:source; then available npm test and isolated PostgreSQL E2E; then guarded exact-source deployment, readback and owner mobile acceptance.
 Don't conflate static checks with runtime tests. Don't mutate a database just to make a source-repository split pass. Retain existing service and credentials until rollback is tested.
-No GitHub Actions runs until the owner restores that budget. Use read-only and non-Actions verification; if required tests cannot be executed, mark the block BLOCKED/NOT_RUN, not accepted.
+The owner restored permission to use GitHub Actions on 2026-12-01. For already authorized blocks, use standard runners for reproducible CI, builds and isolated runtime checks when the zero-additional-cost path is established; ordinary in-scope runs need no separate per-run consent. Keep mandatory checks and minimize unnecessary reruns, paid runners, storage and fan-out. Unknown billing or required spend: stop before incurring cost. Do not publish private artifacts or expose credentials; use least-privilege scoped secrets, trusted workflow refs and reviewed actions. Hosted resource changes, deployment, protected data, migrations, new executors, Codex and PROD retain their separate authorization and release gates. This policy does not extend an existing Build Packet or lift its explicit task-specific restrictions automatically. If required tests cannot be executed, report BLOCKED/NOT_RUN, not accepted.
 
 ## L1 presentation-only fast lane (owner-requested)
 
