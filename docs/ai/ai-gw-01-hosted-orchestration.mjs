@@ -5,7 +5,7 @@ const hex32=x=>typeof x==="string"&&/^[a-f0-9]{32}$/.test(x), uuid=x=>typeof x==
 function origin(j){return "https://"+NAME+"."+j.subdomain+".workers.dev"}
 function valid(j){
   need(j&&j.schema===1&&j.worker===NAME&&j.archive===ARCHIVE&&j.bundle===BUNDLE&&hex32(j.account)&&dns(j.subdomain)&&Array.isArray(j.events)&&j.events.length>=1&&j.events.length<=100,"JOURNAL_INVALID");
-  const allowed={INIT:["KV_PENDING"],KV_PENDING:["KV_CREATED"],KV_CREATED:["WORKER_PENDING","DELETE_KV_PENDING"],WORKER_PENDING:["DEPLOYED_CLOSED","DELETE_KV_PENDING"],DEPLOYED_CLOSED:["ARM_PENDING","REVOKE_PENDING"],ARM_PENDING:["ARMED","REVOKE_PENDING"],ARMED:["REVOKE_PENDING"],REVOKE_PENDING:["REVOKED"],REVOKED:["DELETE_WORKER_PENDING"],DELETE_WORKER_PENDING:["WORKER_DELETED"],WORKER_DELETED:["DELETE_KV_PENDING"],DELETE_KV_PENDING:["CLEANED"],CLEANED:[]};
+  const allowed={INIT:["KV_PENDING","CLEANED"],KV_PENDING:["KV_CREATED"],KV_CREATED:["WORKER_PENDING","DELETE_KV_PENDING"],WORKER_PENDING:["DEPLOYED_CLOSED","DELETE_KV_PENDING"],DEPLOYED_CLOSED:["ARM_PENDING","REVOKE_PENDING"],ARM_PENDING:["ARMED","REVOKE_PENDING"],ARMED:["REVOKE_PENDING"],REVOKE_PENDING:["REVOKED"],REVOKED:["DELETE_WORKER_PENDING"],DELETE_WORKER_PENDING:["WORKER_DELETED"],WORKER_DELETED:["DELETE_KV_PENDING"],DELETE_KV_PENDING:["CLEANED"],CLEANED:[]};
   const keys=["schema","worker","archive","bundle","account","subdomain","stage","events","kvId","doId","deploymentId","versionId"];
   need(Object.keys(j).every(k=>keys.includes(k)),"JOURNAL_UNEXPECTED_FIELD");
   need(j.events[0].stage==="INIT"&&j.stage===j.events.at(-1).stage,"JOURNAL_HISTORY");
@@ -41,14 +41,20 @@ async function runPhase(a,phase){
     await a.revokedProbe(j);await mark("REVOKED");
   }
   if(phase==="deploy"){
-    need(!j,"JOURNAL_ALREADY_EXISTS_NO_REDEPLOY");await a.free();await a.credentials();const i=await a.inventory();
-    need(i.workers.length===0&&i.kv.length===0&&i.dos.length===0&&i.domains.length===0,"ACCOUNT_NOT_EMPTY");
-    await a.dryRun(t,"0".repeat(32));
-    const v=valid({schema:1,worker:NAME,archive:ARCHIVE,bundle:BUNDLE,...t,stage:"INIT",events:[{stage:"INIT",...a.stamp()}]});
-    slot=await a.save(null,v);need(JSON.stringify(slot.value)===JSON.stringify(v),"JOURNAL_READBACK");j=slot.value;
-    await mark("KV_PENDING");const id=await a.createKV();need(hex32(id),"KV_ID");await mark("KV_CREATED",{kvId:id});
-    const afterKV=await a.inventory();onlyPilot(afterKV,j);absentWorker(afterKV);need(afterKV.kv.length===1,"KV_READBACK");
-    await a.dryRun(t,id);await mark("WORKER_PENDING");await a.upload(j);
+    // A new dispatch may resume only checkpoints with no ambiguous in-flight mutation.
+    need(!j||["INIT","KV_CREATED"].includes(j.stage),"JOURNAL_ALREADY_EXISTS_NO_REDEPLOY");
+    await a.free();await a.credentials();const i=await a.inventory();
+    if(!j||j.stage==="INIT"){
+      need(i.workers.length===0&&i.kv.length===0&&i.dos.length===0&&i.domains.length===0,"ACCOUNT_NOT_EMPTY");
+      await a.dryRun(t,"0".repeat(32));
+      if(!j){
+        const v=valid({schema:1,worker:NAME,archive:ARCHIVE,bundle:BUNDLE,...t,stage:"INIT",events:[{stage:"INIT",...a.stamp()}]});
+        slot=await a.save(null,v);need(JSON.stringify(slot.value)===JSON.stringify(v),"JOURNAL_READBACK");j=slot.value;
+      }
+      await mark("KV_PENDING");const id=await a.createKV();need(hex32(id),"KV_ID");await mark("KV_CREATED",{kvId:id});
+    }
+    const afterKV=await a.inventory();onlyPilot(afterKV,j);absentWorker(afterKV);need(afterKV.kv.length===1&&afterKV.domains.length===0,"KV_READBACK");
+    await a.dryRun(t,j.kvId);await mark("WORKER_PENDING");await a.upload(j);
     const p=await verify();await a.closedProbe(j);
     await mark("DEPLOYED_CLOSED",{deploymentId:p.deploymentId,versionId:p.versionId,doId:p.doId});
     return j.stage
@@ -73,6 +79,7 @@ async function runPhase(a,phase){
     return j.stage
   }
   // Rollback of known resources only. Unknown pending create/delete stays blocked until reconciliation.
+  if(j.stage==="INIT"){const i=await a.inventory();absentWorker(i);need(i.kv.length===0&&i.domains.length===0,"ACCOUNT_NOT_EMPTY");await mark("CLEANED");return j.stage}
   if(["DEPLOYED_CLOSED","ARM_PENDING","ARMED","REVOKE_PENDING","REVOKED"].includes(j.stage)){
     await revoke();await verify();const i=await a.inventory();onlyPilot(i,j);need(i.domains.length===0,"DOMAIN_PRESENT");await mark("DELETE_WORKER_PENDING");
     await a.deleteWorker();const after=await a.inventory();absentWorker(after);need(after.domains.length===0,"DOMAIN_PRESENT");await mark("WORKER_DELETED")
@@ -85,12 +92,12 @@ async function selftest(){
  const id="b".repeat(32),did="c".repeat(32),dep="12345678-1234-1234-1234-123456789abc",ver="22345678-1234-1234-1234-123456789abc";let n=0;
  const ok=(v)=>{need(v,"TEST_FAILURE");n++};const rejects=async(fn)=>{let b=false;try{await fn()}catch{b=true}ok(b)};
  function mock(fail=""){
-  let slot=null,kv=[],workers=[],dos=[],gate="closed",calls=[],seq=0;
+  let slot=null,kv=[],workers=[],dos=[],gate="closed",calls=[],seq=0,once=true;
   const t={account:"a".repeat(32),subdomain:"fixture"};
   const a={calls,slot:()=>slot,target:async()=>t,stamp:()=>({at:"2026-12-01T00:00:00Z",run:"1"}),load:async()=>slot,
-   save:async(s,v)=>{need(s===slot,"CAS");if(fail==="journal"&&v.stage==="KV_PENDING")throw Error("CAS");slot={value:JSON.parse(JSON.stringify(v)),sha:String(++seq)};return slot},
+   save:async(s,v)=>{need(s===slot,"CAS");if(fail==="journal"&&v.stage==="KV_PENDING")throw Error("CAS");if(fail==="init-once"&&v.stage==="KV_PENDING"&&once){once=false;throw Error("CAS")}slot={value:JSON.parse(JSON.stringify(v)),sha:String(++seq)};return slot},
    free:async()=>{if(fail==="paid")throw Error("PAID")},credentials:async()=>{},inventory:async()=>({kv:[...kv],workers:[...workers],dos:[...dos],domains:[]}),
-   dryRun:async()=>{},createKV:async()=>{calls.push("create");kv=[{id,title:NAME+"-oauth"}];if(fail==="kv")throw Error("timeout");return id},
+   dryRun:async(t,k)=>{if(fail==="kv-created-once"&&k===id&&once){once=false;throw Error("DRY_RUN")}},createKV:async()=>{calls.push("create");kv=[{id,title:NAME+"-oauth"}];if(fail==="kv")throw Error("timeout");return id},
    upload:async()=>{calls.push("upload");workers=[{id:NAME}];dos=[{id:did,script:NAME,class:"AccessGate",use_sqlite:true}];if(fail==="upload")throw Error("timeout")},
    prove:async()=>{need(workers.length===1&&kv.length===1&&dos.length===1,"NO_RESOURCE");return {deploymentId:dep,versionId:fail==="drift"?"32345678-1234-1234-1234-123456789abc":ver,doId:did}},
    closedProbe:async()=>need(gate==="closed","NOT_CLOSED"),armedProbe:async()=>need(gate==="armed","NOT_ARMED"),revokedProbe:async()=>need(gate==="revoked","NOT_REVOKED"),
@@ -103,6 +110,8 @@ async function selftest(){
  ok(await runPhase(a,"arm")==="ARMED");await rejects(()=>runPhase(a,"arm"));ok(await runPhase(a,"revoke")==="REVOKED");await rejects(()=>runPhase(a,"arm"));ok(await runPhase(a,"rollback")==="CLEANED");ok(a.calls.join(",")==="create,upload,arm,revoke,deleteWorker,deleteKV");await rejects(()=>runPhase(a,"deploy"));
  a=mock("paid");await rejects(()=>runPhase(a,"deploy"));ok(a.calls.length===0&&a.slot()===null);
  a=mock("journal");await rejects(()=>runPhase(a,"deploy"));ok(a.calls.length===0);
+ a=mock("init-once");await rejects(()=>runPhase(a,"deploy"));ok(a.slot().value.stage==="INIT");ok(await runPhase(a,"deploy")==="DEPLOYED_CLOSED");ok(a.calls.filter(x=>x==="create").length===1);
+ a=mock("kv-created-once");await rejects(()=>runPhase(a,"deploy"));ok(a.slot().value.stage==="KV_CREATED");ok(await runPhase(a,"deploy")==="DEPLOYED_CLOSED");ok(a.calls.filter(x=>x==="create").length===1);
  a=mock("kv");await rejects(()=>runPhase(a,"deploy"));ok(a.slot().value.stage==="KV_PENDING");await rejects(()=>runPhase(a,"deploy"));await rejects(()=>runPhase(a,"rollback"));ok(a.calls.join(",")==="create");
  a=mock("upload");await rejects(()=>runPhase(a,"deploy"));ok(a.slot().value.stage==="WORKER_PENDING");ok(await runPhase(a,"reconcile")==="DEPLOYED_CLOSED");ok(a.calls.filter(x=>x==="upload").length===1);
  a=mock("arm");await runPhase(a,"deploy");await rejects(()=>runPhase(a,"arm"));ok(a.slot().value.stage==="ARM_PENDING");ok(await runPhase(a,"revoke")==="REVOKED");
