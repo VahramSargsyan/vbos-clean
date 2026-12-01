@@ -63,7 +63,12 @@ async function runPhase(a,phase){
   if(phase==="audit"){await a.audit(j);return j.stage}
   if(phase==="arm"){
     need(j.stage==="DEPLOYED_CLOSED","ARM_ONCE_ONLY");await a.free();await verify();await a.closedProbe(j);await mark("ARM_PENDING");
-    await a.control(j,"arm",200,"armed");await a.armedProbe(j);await mark("ARMED");return j.stage
+    try{await a.control(j,"arm",200,"armed");await a.armedProbe(j);await mark("ARMED");return j.stage}catch{
+      // An uncertain arm may already have opened access. Verify identity, then revoke independently of journal availability.
+      try{await verify();await a.control(j,"revoke",200,"revoked");await a.revokedProbe(j)}catch{throw Error("ARM_FAILURE_REVOKE_UNVERIFIED")}
+      try{await mark("REVOKE_PENDING");await mark("REVOKED")}catch{throw Error("ARM_FAILURE_REVOKED_JOURNAL_UNCERTAIN")}
+      throw Error("ARM_FAILURE_REVOKED")
+    }
   }
   if(phase==="revoke"){await revoke();return j.stage}
   if(phase==="reconcile"){
@@ -95,12 +100,12 @@ async function selftest(){
   let slot=null,kv=[],workers=[],dos=[],gate="closed",calls=[],seq=0,once=true;
   const t={account:"a".repeat(32),subdomain:"fixture"};
   const a={calls,slot:()=>slot,target:async()=>t,stamp:()=>({at:"2026-12-01T00:00:00Z",run:"1"}),load:async()=>slot,
-   save:async(s,v)=>{need(s===slot,"CAS");if(fail==="journal"&&v.stage==="KV_PENDING")throw Error("CAS");if(fail==="init-once"&&v.stage==="KV_PENDING"&&once){once=false;throw Error("CAS")}slot={value:JSON.parse(JSON.stringify(v)),sha:String(++seq)};return slot},
+   save:async(s,v)=>{need(s===slot,"CAS");if(fail==="arm-journal"&&v.stage==="ARMED")throw Error("CAS");if(fail==="journal"&&v.stage==="KV_PENDING")throw Error("CAS");if(fail==="init-once"&&v.stage==="KV_PENDING"&&once){once=false;throw Error("CAS")}slot={value:JSON.parse(JSON.stringify(v)),sha:String(++seq)};return slot},
    free:async()=>{if(fail==="paid")throw Error("PAID")},credentials:async()=>{},inventory:async()=>({kv:[...kv],workers:[...workers],dos:[...dos],domains:[]}),
    dryRun:async(t,k)=>{if(fail==="kv-created-once"&&k===id&&once){once=false;throw Error("DRY_RUN")}},createKV:async()=>{calls.push("create");kv=[{id,title:NAME+"-oauth"}];if(fail==="kv")throw Error("timeout");return id},
    upload:async()=>{calls.push("upload");workers=[{id:NAME}];dos=[{id:did,script:NAME,class:"AccessGate",use_sqlite:true}];if(fail==="upload")throw Error("timeout")},
    prove:async()=>{need(workers.length===1&&kv.length===1&&dos.length===1,"NO_RESOURCE");return {deploymentId:dep,versionId:fail==="drift"?"32345678-1234-1234-1234-123456789abc":ver,doId:did}},
-   closedProbe:async()=>need(gate==="closed","NOT_CLOSED"),armedProbe:async()=>need(gate==="armed","NOT_ARMED"),revokedProbe:async()=>need(gate==="revoked","NOT_REVOKED"),
+   closedProbe:async()=>need(gate==="closed","NOT_CLOSED"),armedProbe:async()=>need(gate==="armed"&&fail!=="arm-probe","NOT_ARMED"),revokedProbe:async()=>need(gate==="revoked","NOT_REVOKED"),
    control:async(j,s)=>{calls.push(s);gate=s==="revoke"?"revoked":"armed";if(fail==="arm"&&s==="arm")throw Error("timeout")},
    deleteWorker:async()=>{calls.push("deleteWorker");workers=[];dos=[];if(fail==="delete")throw Error("timeout")},
    deleteKV:async(x)=>{need(x===id,"WRONG_KV");calls.push("deleteKV");kv=[];if(fail==="deleteKV")throw Error("timeout")},audit:async()=>{}};
@@ -114,7 +119,7 @@ async function selftest(){
  a=mock("kv-created-once");await rejects(()=>runPhase(a,"deploy"));ok(a.slot().value.stage==="KV_CREATED");ok(await runPhase(a,"deploy")==="DEPLOYED_CLOSED");ok(a.calls.filter(x=>x==="create").length===1);
  a=mock("kv");await rejects(()=>runPhase(a,"deploy"));ok(a.slot().value.stage==="KV_PENDING");await rejects(()=>runPhase(a,"deploy"));await rejects(()=>runPhase(a,"rollback"));ok(a.calls.join(",")==="create");
  a=mock("upload");await rejects(()=>runPhase(a,"deploy"));ok(a.slot().value.stage==="WORKER_PENDING");ok(await runPhase(a,"reconcile")==="DEPLOYED_CLOSED");ok(a.calls.filter(x=>x==="upload").length===1);
- a=mock("arm");await runPhase(a,"deploy");await rejects(()=>runPhase(a,"arm"));ok(a.slot().value.stage==="ARM_PENDING");ok(await runPhase(a,"revoke")==="REVOKED");
+ for(const fail of ["arm","arm-probe","arm-journal"]){a=mock(fail);await runPhase(a,"deploy");await rejects(()=>runPhase(a,"arm"));ok(a.slot().value.stage==="REVOKED");ok(a.calls.slice(-2).join(",")==="arm,revoke");ok(await runPhase(a,"revoke")==="REVOKED");}
  a=mock("delete");await runPhase(a,"deploy");await rejects(()=>runPhase(a,"rollback"));ok(a.slot().value.stage==="DELETE_WORKER_PENDING");ok(await runPhase(a,"reconcile")==="WORKER_DELETED");ok(await runPhase(a,"rollback")==="CLEANED");ok(a.calls.filter(x=>x==="deleteWorker").length===1);
  a=mock("deleteKV");await runPhase(a,"deploy");await rejects(()=>runPhase(a,"rollback"));ok(a.slot().value.stage==="DELETE_KV_PENDING");ok(await runPhase(a,"reconcile")==="CLEANED");ok(a.calls.filter(x=>x==="deleteKV").length===1);
  return n
