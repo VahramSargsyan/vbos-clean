@@ -19,7 +19,7 @@ const env=process.env;
 function token(name){const t=env[name];need(typeof t==="string"&&t.length>=16&&t.length<=2048&&!/\s/.test(t),"CREDENTIAL_MISSING_OR_INVALID");return t}
 async function request(url,options={},fetcher=fetch){return await fetcher(url,{...options,redirect:"manual",signal:AbortSignal.timeout(30000)})}
 async function bounded(r,max){
-  need(r.body,"RESPONSE_BODY_MISSING");const len=r.headers.get("content-length");
+  if(!r.body)return Buffer.alloc(0);const len=r.headers.get("content-length");
   if(len!==null)need(/^\d+$/.test(len)&&Number(len)<=max,"RESPONSE_TOO_LARGE");
   const rd=r.body.getReader(),chunks=[];let total=0;
   try{while(true){const v=await rd.read();if(v.done)break;total+=v.value.length;need(total<=max,"RESPONSE_TOO_LARGE");chunks.push(Buffer.from(v.value))}}finally{await rd.cancel().catch(()=>{})}
@@ -95,7 +95,13 @@ function cfClient(t,fetcher=fetch){
     }
     throw Error("CF_PAGINATION_LIMIT")
   }
-  return {api,raw,list};
+  async function remove(suffix){
+    const r=await raw(suffix,"DELETE");need(r.status===200||r.status===204,"CF_DELETE_UNCERTAIN");
+    const body=await bounded(r,65536);
+    if(body.length)need(JSON.parse(body.toString("utf8")).success===true,"CF_DELETE_UNCERTAIN");
+    // The state machine independently reads inventory before recording deletion.
+  }
+  return {api,raw,list,remove};
 }
 function activeDeployment(x){
   const d=x.result?.deployments?.[0];need(d&&uuid(d.id)&&d.strategy==="percentage"&&Array.isArray(d.versions)&&d.versions.length===1&&d.versions[0].percentage===100&&uuid(d.versions[0].version_id),"ACTIVE_VERSION_NOT_EXACT");
@@ -154,6 +160,8 @@ function preview(t,kv){
 }
 function uploader(j,cfToken){
   const root=sourceRoot();verifyBytes(root);
+  const expected=configForTarget(JSON.parse(fs.readFileSync(path.join(root,"wrangler.jsonc"),"utf8")),j.account,j.subdomain,j.kvId);expected.upload_source_maps=false;
+  need(JSON.stringify(JSON.parse(fs.readFileSync(path.join(root,"wrangler.hosted.json"),"utf8")))===JSON.stringify(expected),"HOSTED_CONFIG_DRIFT");
   const secrets=validateSecrets(env),p=path.join(root,"hosted-secrets.json");
   fs.writeFileSync(p,JSON.stringify(secrets),{mode:0o600,flag:"wx"});
   try{wrangler(root,["deploy","--config","wrangler.hosted.json","--no-bundle","--secrets-file",p],{token:cfToken,account:j.account})}
@@ -236,8 +244,8 @@ function makeAdapter(){
   return {target,load:store.load,save:store.save,stamp:()=>({at:new Date().toISOString(),run:env.GITHUB_RUN_ID}),free,credentials:async()=>{validateSecrets(env)},inventory,dryRun:preview,
    createKV:async()=>{const k=(await cf.api(kvPath(),"POST",{title:NAME+"-oauth"})).result;need(hex32(k.id)&&k.title===NAME+"-oauth","KV_CREATE_READBACK");return k.id},
    upload:j=>uploader(j,ct),prove,closedProbe,armedProbe,revokedProbe,control,
-   deleteWorker:async()=>{await cf.api(script()+"?force=false","DELETE")},
-   deleteKV:async id=>{need(hex32(id),"KV_DELETE_ID");await cf.api(kvPath()+"/"+id,"DELETE")},audit}
+   deleteWorker:async()=>{await cf.remove(script()+"?force=false")},
+   deleteKV:async id=>{need(hex32(id),"KV_DELETE_ID");await cf.remove(kvPath()+"/"+id)},audit}
 }
 function verifyEnvironmentPolicy(e,p){
   need(e.name==="ai-gw-01-hosted"&&e.deployment_branch_policy?.protected_branches===false&&e.deployment_branch_policy?.custom_branch_policies===true,"ENVIRONMENT_BRANCH_POLICY");
@@ -274,6 +282,8 @@ async function adapterTests(){
   form.append("extra.js",new Blob([buf],{type:"application/javascript+module"}),"extra.js");await no(()=>moduleDigest(new Response(form)));
   await no(()=>moduleDigest(new Response("unexpected",{headers:{"Content-Type":"text/html"}})));
   await no(()=>bounded(new Response("012345"),5));
+  const deletes=cfClient("mock",async()=>new Response(null,{status:204}));await deletes.remove("/fixture");yes(true);
+  const failedDelete=cfClient("mock",async()=>Response.json({success:false},{status:200}));await no(()=>failedDelete.remove("/fixture"));
   // Real journal serialization/CAS with fake HTTP only; no external calls.
   const j={schema:1,worker:NAME,archive:ARCHIVE,bundle:BUNDLE,account:"a".repeat(32),subdomain:"fixture",stage:"INIT",events:[{stage:"INIT",at:"2026-12-01T00:00:00Z",run:"1"}]};
   let stored=null,put=0;const fixture=async(u,o)=>{
