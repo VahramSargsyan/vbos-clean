@@ -43,10 +43,10 @@ assert.ok(css.includes('html[data-theme] input'),'Both themes must cover inputs 
 const linksArea=nav.match(/<div class="drawer-links">([\s\S]*?)<div class="drawer-footer">/)?.[1];
 assert.ok(linksArea && html.includes('href="/menu-groups.css"'));
 const quickArea=linksArea.split('<details')[0];
-assert.deepEqual([...quickArea.matchAll(/data-tab="([^"]+)"/g)].map(x=>x[1]),['today','myWork','knowledge','schedule','crm','orders']);
+assert.deepEqual([...quickArea.matchAll(/data-tab="([^"]+)"/g)].map(x=>x[1]),['today','myWork','schedule','crm','orders']);
 const groups=[...linksArea.matchAll(/<details class="nav-group" name="vbos-nav-group">\s*<summary><span class="nav-group-label">([^<]+)<\/span><span class="nav-chevron" aria-hidden="true">▼<\/span><\/summary>\s*<div class="nav-submenu">([\s\S]*?)<\/div>\s*<\/details>/g)];
 assert.deepEqual(groups.map(x=>x[1]),['Клиенты и продажи','Исполнение и история','Финансы и отчёты','Инструменты']);
-const groupIds=[['clients','objects','catalog','masters'],['workers','history','historyOrders','historyCrm'],['finance','capital','analytics','report'],['estimator','engineering','serviceReference']];
+const groupIds=[['clients','objects','catalog','masters'],['workers','history','historyOrders','historyCrm'],['finance','capital','analytics','report'],['estimator','engineering','serviceReference','knowledge']];
 for(let i=0;i<groups.length;i++){
   assert.deepEqual([...groups[i][2].matchAll(/data-tab="([^"]+)"/g)].map(x=>x[1]),groupIds[i]);
 }
@@ -157,3 +157,19 @@ assert.ok(contrast('#C4BFB5','#111418')>=7);
 assert.ok(contrast('#24282B','#F6F4EF')>=7);
 assert.ok(contrast('#D2B06A','#151719')>=7);
 console.log('VBOS_GRAPHITE_PEARL_BRASS_UI_V2_TOKENS_RESPONSIVE_CONTRAST_PASS');
+
+// UI task 01: preserve dark-only component token overrides and text contrast.
+const sopCss=read('public/knowledge.css');
+const p3Css=read('public/finance-p3-transaction-editor.css');
+const p4Css=read('public/finance-p4-native-entity-results.css');
+assert.ok(sopCss.includes('html[data-theme="dark"] .knowledge-title-row,\nhtml[data-theme="dark"] .knowledge-dialog{background:var(--s1);border-color:var(--hairline);color:var(--ink)}'));
+assert.ok(sopCss.includes('html[data-theme="dark"] .knowledge-code{color:var(--accent)}'));
+assert.ok(sopCss.includes('html[data-theme="dark"] .knowledge-stage-chips button.active{border-color:var(--accent);color:var(--accent);'));
+assert.ok(p3Css.includes('html[data-theme="dark"] .finance-p3-editor{background:var(--s1);border-color:var(--hairline)}'));
+assert.ok(p3Css.includes('html[data-theme="dark"] .finance-p3-warning{border-inline-start-color:var(--warning)}'));
+assert.ok(p4Css.includes('html[data-theme="dark"] .finance-p4-metric{background:var(--s2);color:var(--ink)}'));
+assert.ok(p4Css.includes('html[data-theme="dark"] .finance-p4-metric span{color:var(--mute);opacity:1}'));
+for(const surface of ['#111418','#171B20','#1D2228','#242A31']){
+ for(const ink of ['#F4F1E8','#AAA69D','#D2B06A'])assert.ok(contrast(ink,surface)>=4.5);
+}
+console.log('UI_TASK01_DARK_SOP_FINANCE_TOKENS_AND_TOOLS_MENU_PASS');
