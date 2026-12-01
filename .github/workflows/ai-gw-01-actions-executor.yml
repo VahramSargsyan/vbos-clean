@@ -137,10 +137,13 @@ jobs:
           name="ai-gw-01-synthetic-20261201"
           stage="credentials"
           try:
-              token=os.environ["CF_READ_TOKEN"]; account=os.environ["CF_ACCOUNT_ID"]
-              assert token and re.fullmatch(r"[a-f0-9]{32}",account) and not os.environ.get("RUNNER_DEBUG")
+              stage="debug_disabled"
+              assert not os.environ.get("RUNNER_DEBUG")
+              stage="token_present"
+              token=os.environ.get("CF_READ_TOKEN","").strip()
+              assert token and not any(c.isspace() for c in token)
+              hint=os.environ.get("CF_ACCOUNT_ID","").strip().lower()
               opener=u.build_opener(NoRedirect)
-              base="/accounts/"+account
               def get(path):
                   with opener.open(u.Request("https://api.cloudflare.com/client/v4"+path,headers={"Authorization":"Bearer "+token,"Accept":"application/json"},method="GET"),timeout=20) as r:
                       result=json.load(r)
@@ -162,8 +165,18 @@ jobs:
                   raise ValueError("pagination cap")
               stage="token"
               assert get("/user/tokens/verify")["result"]["status"]=="active"
+              stage="account_discovery"
+              accounts=listing("/accounts")
+              assert len(accounts)==1
+              account=accounts[0]["id"]
+              assert isinstance(account,str) and re.fullmatch(r"[a-f0-9]{32}",account)
+              stage="account_hint_match"
+              if re.fullmatch(r"[a-f0-9]{32}",hint):
+                  assert hint==account
+              base="/accounts/"+account
               stage="account"
               assert get(base)["result"]["id"]==account
+              print("ACCOUNT_ID_DISCOVERY_PASS (unique account; no identifier logged)")
               stage="workers_subdomain"
               sub=get(base+"/workers/subdomain")["result"]["subdomain"]
               assert re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?",sub)
@@ -178,6 +191,9 @@ jobs:
               print("ACCOUNT_READ_ACCESS_AND_CANDIDATE_INVENTORY_PASS")
               print("BILLING_SUBSCRIPTION_READ_PASS (no account data logged)")
               print("PLAN_QUOTA_WRITE_RIGHTS_NOT_VERIFIED: dashboard and separately scoped future approval required")
+          except urllib.error.HTTPError as e:
+              print("BLOCKED: Cloudflare read-only stage "+stage+" HTTP "+str(e.code))
+              raise SystemExit(1)
           except Exception:
               print("BLOCKED: Cloudflare read-only stage "+stage)
               raise SystemExit(1)
