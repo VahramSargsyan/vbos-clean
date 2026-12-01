@@ -55,6 +55,7 @@ jobs:
           test "$(node -p 'process.versions.node.split(".")[0]')" = 24
           for f in docs/ai/ai-gw-01-hosted-*.mjs; do node --check "$f"; done
           node docs/ai/ai-gw-01-hosted-executor.mjs selftest
+          node docs/ai/ai-gw-01-hosted-private-probe.mjs selftest
   hosted:
     needs: verify
     if: github.event_name == 'workflow_dispatch' && github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/main' && github.actor == 'VahramSargsyan' && github.triggering_actor == 'VahramSargsyan' && github.run_attempt == '1' && inputs.phase != 'verify'
