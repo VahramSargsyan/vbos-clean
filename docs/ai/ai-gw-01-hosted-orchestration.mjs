@@ -69,7 +69,7 @@ async function runPhase(a,phase){
       absentWorker(i);need(i.domains.length===0,"DOMAIN_PRESENT");await mark("WORKER_DELETED")
     }else if(j.stage==="DELETE_KV_PENDING"){
       absentWorker(i);need(i.kv.length===0&&i.domains.length===0,"KV_PRESENT");await mark("CLEANED")
-    }else{await a.audit(j)}
+    }else{await a.audit(j);need(!j.stage.endsWith("_PENDING"),"RECONCILIATION_REQUIRED")}
     return j.stage
   }
   // Rollback of known resources only. Unknown pending create/delete stays blocked until reconciliation.
@@ -77,7 +77,7 @@ async function runPhase(a,phase){
     await revoke();await verify();const i=await a.inventory();onlyPilot(i,j);need(i.domains.length===0,"DOMAIN_PRESENT");await mark("DELETE_WORKER_PENDING");
     await a.deleteWorker();const after=await a.inventory();absentWorker(after);need(after.domains.length===0,"DOMAIN_PRESENT");await mark("WORKER_DELETED")
   }
-  need(["KV_CREATED","WORKER_PENDING","WORKER_DELETED"].includes(j.stage),"ROLLBACK_RECONCILE_REQUIRED");
+  need(["KV_CREATED","WORKER_DELETED"].includes(j.stage),"ROLLBACK_RECONCILE_REQUIRED");
   const i=await a.inventory();absentWorker(i);onlyPilot(i,j);need(i.domains.length===0&&i.kv.length===1&&i.kv[0].id===j.kvId,"KV_DELETE_IDENTITY");
   await mark("DELETE_KV_PENDING");await a.deleteKV(j.kvId);const final=await a.inventory();absentWorker(final);need(final.kv.length===0&&final.domains.length===0,"CLEANUP_NOT_PROVEN");await mark("CLEANED");return j.stage
 }
