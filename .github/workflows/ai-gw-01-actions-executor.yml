@@ -131,11 +131,24 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os,re,json,urllib.request as u,urllib.parse
+          import os,re,json,urllib.request as u,urllib.parse,urllib.error
           class NoRedirect(u.HTTPRedirectHandler):
               def redirect_request(self,*args,**kw): return None
+          class ApiFailure(Exception):
+              def __init__(self,status,codes):
+                  self.status=status; self.codes=codes
           name="ai-gw-01-synthetic-20261201"
           stage="credentials"
+          def error_codes(result):
+              rows=result.get("errors",[]) if isinstance(result,dict) else []
+              return sorted({row["code"] for row in rows if isinstance(row,dict) and type(row.get("code")) is int and 1000<=row["code"]<=999999})[:8] if isinstance(rows,list) else []
+          def report_failure(label,exc):
+              if isinstance(exc,ApiFailure):
+                  print("BLOCKED: "+label+" HTTP "+str(exc.status)+" CF_CODES="+(",".join(map(str,exc.codes)) or "UNKNOWN"))
+                  if label=="workers_subdomain" and 10007 in exc.codes:
+                      print("WORKERS_SUBDOMAIN_REGISTRATION_REQUIRED")
+              else:
+                  print("BLOCKED: "+label+" (response, collision, pagination or transport check failed)")
           try:
               stage="debug_disabled"
               assert not os.environ.get("RUNNER_DEBUG")
@@ -145,9 +158,15 @@ jobs:
               hint=os.environ.get("CF_ACCOUNT_ID","").strip().lower()
               opener=u.build_opener(NoRedirect)
               def get(path):
-                  with opener.open(u.Request("https://api.cloudflare.com/client/v4"+path,headers={"Authorization":"Bearer "+token,"Accept":"application/json"},method="GET"),timeout=20) as r:
-                      result=json.load(r)
-                  assert result["success"] is True
+                  try:
+                      with opener.open(u.Request("https://api.cloudflare.com/client/v4"+path,headers={"Authorization":"Bearer "+token,"Accept":"application/json"},method="GET"),timeout=15) as r:
+                          status=r.status; result=json.load(r)
+                  except urllib.error.HTTPError as e:
+                      try: codes=error_codes(json.loads(e.read(65536)))
+                      except Exception: codes=[]
+                      raise ApiFailure(e.code,codes) from None
+                  if not isinstance(result,dict) or result.get("success") is not True:
+                      raise ApiFailure(status,error_codes(result))
                   return result
               def listing(path):
                   rows=[]
@@ -155,13 +174,13 @@ jobs:
                       q=get(path+"?"+urllib.parse.urlencode({"page":page,"per_page":50}))
                       batch=q["result"]; assert isinstance(batch,list)
                       rows.extend(batch); info=q.get("result_info") or {}
+                      assert not info.get("cursor")
                       if "total_count" in info:
                           if len(rows)>=info["total_count"]: return rows
                       elif "total_pages" in info:
                           if page>=info["total_pages"]: return rows
                       elif len(batch)<50:
                           return rows
-                      assert not info.get("cursor")
                   raise ValueError("pagination cap")
               stage="token"
               assert get("/user/tokens/verify")["result"]["status"]=="active"
@@ -177,26 +196,45 @@ jobs:
               stage="account"
               assert get(base)["result"]["id"]==account
               print("ACCOUNT_ID_DISCOVERY_PASS (unique account; no identifier logged)")
-              stage="workers_subdomain"
+          except Exception as e:
+              report_failure(stage,e)
+              raise SystemExit(1)
+          failed=[]
+          def check(label,fn):
+              try:
+                  fn()
+                  print(label.upper()+"_PASS")
+              except Exception as e:
+                  failed.append(label)
+                  report_failure(label,e)
+          def subdomain():
               sub=get(base+"/workers/subdomain")["result"]["subdomain"]
-              assert re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?",sub)
-              stage="worker_inventory"
+              assert isinstance(sub,str) and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",sub)
+          def workers():
               assert all(row["id"]!=name for row in listing(base+"/workers/scripts"))
-              stage="kv_inventory"
+          def kv():
               assert all(row["title"]!=name+"-oauth" for row in listing(base+"/storage/kv/namespaces"))
-              stage="do_inventory"
+          def durable():
               assert all(row.get("script")!=name and row.get("name")!=name for row in listing(base+"/workers/durable_objects/namespaces"))
-              stage="billing_read"
-              assert isinstance(get(base+"/subscriptions")["result"],list)
-              print("ACCOUNT_READ_ACCESS_AND_CANDIDATE_INVENTORY_PASS")
-              print("BILLING_SUBSCRIPTION_READ_PASS (no account data logged)")
-              print("PLAN_QUOTA_WRITE_RIGHTS_NOT_VERIFIED: dashboard and separately scoped future approval required")
-          except urllib.error.HTTPError as e:
-              print("BLOCKED: Cloudflare read-only stage "+stage+" HTTP "+str(e.code))
+          def billing():
+              rows=get(base+"/subscriptions")["result"]
+              assert isinstance(rows,list)
+              if not rows:
+                  print("SUBSCRIPTIONS_EMPTY (not proof of Workers Free)")
+              elif any(isinstance(row.get("price"),(int,float)) and row["price"]>0 for row in rows):
+                  print("POSITIVE_SUBSCRIPTION_PRICE_PRESENT (not proof of Workers plan)")
+              else:
+                  print("SUBSCRIPTIONS_PRESENT (Workers plan not established)")
+          check("workers_subdomain",subdomain)
+          check("worker_inventory",workers)
+          check("kv_inventory",kv)
+          check("do_inventory",durable)
+          check("billing_read",billing)
+          print("PLAN_QUOTA_WRITE_RIGHTS_NOT_VERIFIED: dashboard and separately scoped future approval required")
+          if failed:
+              print("ACCOUNT_PREFLIGHT_PARTIAL: "+",".join(failed))
               raise SystemExit(1)
-          except Exception:
-              print("BLOCKED: Cloudflare read-only stage "+stage)
-              raise SystemExit(1)
+          print("ACCOUNT_READ_ACCESS_AND_CANDIDATE_INVENTORY_PASS")
           PY
   hosted_mutation_locked:
     # No credentials or executable mutations; separate reviewed approval required.
