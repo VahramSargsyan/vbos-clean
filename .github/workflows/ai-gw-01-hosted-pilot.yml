@@ -1,0 +1,159 @@
+# AI-GW-01: separate guarded hosted lane; previous read-only workflow is unchanged.
+name: AI-GW-01 guarded hosted pilot
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ai-gw-01-hosted-pilot.yml'
+      - 'docs/ai/ai-gw-01-hosted-*.mjs'
+      - 'docs/ai/AI_GW_01_HOSTED_EXECUTOR.md'
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "verify is secret-free; deploy creates only closed pilot; arm, revoke, rollback, reconcile, audit"
+        type: choice
+        required: true
+        default: verify
+        options: [verify, deploy, arm, revoke, rollback, reconcile, audit]
+      free_confirmed:
+        description: "I checked current Workers Free plan and all relevant quota headroom; no paid upgrade"
+        type: boolean
+        required: true
+        default: false
+permissions: {}
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ai-gw-01-hosted-check-{0}', github.event.pull_request.number) || 'ai-gw-01-isolated-pilot' }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+env:
+  CI: "true"
+  WRANGLER_SEND_METRICS: "false"
+  npm_config_registry: https://registry.npmjs.org/
+  npm_config_strict_ssl: "true"
+  npm_config_fetch_retries: "0"
+  npm_config_fetch_timeout: "30000"
+jobs:
+  verify:
+    if: (github.event_name == 'pull_request' && github.repository == 'VahramSargsyan/vbos-clean' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/main' && github.actor == 'VahramSargsyan' && github.triggering_actor == 'VahramSargsyan' && github.run_attempt == '1')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - name: Secret-free exact candidate tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(node -p 'process.versions.node.split(".")[0]')" = 24
+          npm run verify:source
+          for f in docs/ai/ai-gw-01-hosted-*.mjs; do node --check "$f"; done
+          node docs/ai/ai-gw-01-hosted-executor.mjs selftest
+          node docs/ai/ai-gw-01-hosted-private-probe.mjs selftest
+  hosted:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/main' && github.actor == 'VahramSargsyan' && github.triggering_actor == 'VahramSargsyan' && github.run_attempt == '1' && inputs.phase != 'verify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: ai-gw-01-hosted
+    permissions:
+      contents: read
+      actions: read
+    env:
+      AI_GW_APPROVED_SHA: ${{ vars.AI_GW_APPROVED_SHA }}
+      AI_GW_FREE_CONFIRMED: ${{ inputs.free_confirmed }}
+      AI_GW_PHASE: ${{ inputs.phase }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - name: Exact SHA and protected environment policy readback
+        env:
+          GH_ENV_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node docs/ai/ai-gw-01-hosted-executor.mjs policy
+      - name: Recover qualified archive privately
+        if: inputs.phase == 'deploy'
+        env:
+          AI_GW_PRIVATE_JOURNAL_TOKEN: ${{ secrets.AI_GW_PRIVATE_JOURNAL_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node docs/ai/ai-gw-01-hosted-executor.mjs archive
+      - name: Safe archive extraction and qualified CLI install without cloud or journal secrets
+        if: inputs.phase == 'deploy'
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os, pathlib, hashlib, zipfile, stat
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          archive=root/"ai-gw-01-private.zip"
+          target=root/"ai-gw-01-private"
+          assert archive.stat().st_size==1490327
+          assert hashlib.sha256(archive.read_bytes()).hexdigest()=="32f1c5fa8509bce565d2d10c0d2a1dc2b1720f56d590740bc600e98bd959a0b8"
+          target.mkdir(mode=0o700,exist_ok=False)
+          with zipfile.ZipFile(archive) as z:
+              rows=z.infolist()
+              assert len(rows)==132 and len({m.filename for m in rows})==132
+              assert sum(m.file_size for m in rows)<32*1024*1024
+              assert z.testzip() is None
+              for m in rows:
+                  p=pathlib.PurePosixPath(m.filename)
+                  assert not p.is_absolute() and ".." not in p.parts and p.parts[0]=="ai-gw-01-synthetic" and not stat.S_ISLNK(m.external_attr>>16)
+              z.extractall(target)
+          print("PRIVATE_ARCHIVE_EXTRACTION_PASS")
+          PY
+          cd "$RUNNER_TEMP/ai-gw-01-private/ai-gw-01-synthetic"
+          sha256sum --check --strict --quiet FINAL_SHA256SUMS >/dev/null 2>&1
+          printf '%s\n' '6159b8fcc3a1c3fd29182ef4b7bc1007fcd00ce1470a3213b943f5291e2fba36  package-lock.json' '7be4c8e08e1e683b0ecafb30d68fe2c5e95c870eb4268c49b0b089889d4737fb  dist/index.js' | sha256sum --check --strict --quiet
+          export HOME="$(mktemp -d)" npm_config_userconfig="$RUNNER_TEMP/ai-gw-01-private/npmrc" npm_config_globalconfig="$RUNNER_TEMP/ai-gw-01-private/globalnpmrc"
+          trap 'rm -rf -- "$HOME"' EXIT
+          unset CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL CLOUDFLARE_ACCOUNT_ID CF_API_TOKEN CF_API_KEY CF_ACCOUNT_ID NODE_TLS_REJECT_UNAUTHORIZED NPM_TOKEN NODE_AUTH_TOKEN GITHUB_TOKEN GH_TOKEN
+          npm ci --strict-peer-deps --no-audit --no-fund >"$RUNNER_TEMP/ai-gw-01-private/install.log" 2>&1 || { echo "BLOCKED: qualified CLI install"; exit 1; }
+          printf '%s\n' '6159b8fcc3a1c3fd29182ef4b7bc1007fcd00ce1470a3213b943f5291e2fba36  package-lock.json' '7be4c8e08e1e683b0ecafb30d68fe2c5e95c870eb4268c49b0b089889d4737fb  dist/index.js' | sha256sum --check --strict --quiet
+          node -e 'if(require("./node_modules/wrangler/package.json").version!=="4.169.1")process.exit(1)'
+          echo "QUALIFIED_CLI_READY"
+      - name: Journaled closed deployment
+        if: inputs.phase == 'deploy'
+        env:
+          AI_GW_PRIVATE_JOURNAL_TOKEN: ${{ secrets.AI_GW_PRIVATE_JOURNAL_TOKEN }}
+          AI_GW_CF_WRITE_TOKEN: ${{ secrets.AI_GW_CF_WRITE_TOKEN }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          OWNER_GOOGLE_SUB: ${{ secrets.OWNER_GOOGLE_SUB }}
+          CONTROL_SECRET: ${{ secrets.CONTROL_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node docs/ai/ai-gw-01-hosted-executor.mjs deploy
+      - name: Journaled control, recovery or cleanup
+        if: inputs.phase != 'deploy'
+        env:
+          AI_GW_PRIVATE_JOURNAL_TOKEN: ${{ secrets.AI_GW_PRIVATE_JOURNAL_TOKEN }}
+          AI_GW_CF_WRITE_TOKEN: ${{ secrets.AI_GW_CF_WRITE_TOKEN }}
+          CONTROL_SECRET: ${{ secrets.CONTROL_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$AI_GW_PHASE" in arm|revoke|rollback|reconcile|audit) ;; *) exit 1 ;; esac
+          node docs/ai/ai-gw-01-hosted-executor.mjs "$AI_GW_PHASE"
+      - name: Remove private temporary files
+        if: always()
+        run: |
+          set -euo pipefail
+          test -n "$RUNNER_TEMP"
+          rm -rf -- "$RUNNER_TEMP/ai-gw-01-private" "$RUNNER_TEMP/ai-gw-01-private.zip"
