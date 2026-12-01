@@ -1,0 +1,191 @@
+# PR #40: no cloud mutations in this revision.
+name: AI-GW-01 bounded manual executor
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "smoke (no secrets); artifact/account require separate approval"
+        type: choice
+        required: true
+        default: smoke
+        options: [smoke, artifact, account]
+permissions: {}
+concurrency:
+  group: ai-gw-01-isolated-pilot
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+env:
+  CI: "true"
+  WRANGLER_SEND_METRICS: "false"
+  npm_config_registry: https://registry.npmjs.org/
+  npm_config_strict_ssl: "true"
+  npm_config_fetch_retries: "0"
+  npm_config_fetch_timeout: "30000"
+jobs:
+  smoke:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/main' && github.actor == 'VahramSargsyan' && github.triggering_actor == 'VahramSargsyan' && github.run_attempt == '1' && inputs.phase == 'smoke'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - name: Secret-free runner and registry smoke
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          node -e 'if(process.versions.node.split(".")[0]!=="24")process.exit(1);console.log("NODE24_PASS")'
+          python3 -c 'import hashlib; assert hashlib.sha256(b"abc").hexdigest()=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; print("PYTHON_SHA256_PASS")'
+          test "$(npm view wrangler@4.169.1 version --json)" = '"4.169.1"'
+          echo "WRANGLER_REGISTRY_VERSION_PASS"
+          echo "ACTIONS_SMOKE_PASS (no archive install, OAuth, cloud auth or cloud mutation)"
+  artifact:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/main' && github.actor == 'VahramSargsyan' && github.triggering_actor == 'VahramSargsyan' && github.run_attempt == '1' && inputs.phase == 'artifact'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: ai-gw-01-artifact-read
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - name: Download and authenticate private archive
+        env:
+          ARCHIVE_READ_TOKEN: ${{ secrets.AI_GW_ARCHIVE_READ_TOKEN }}
+          ARCHIVE_REPO: ${{ vars.AI_GW_ARCHIVE_REPO }}
+          ARCHIVE_ASSET_ID: ${{ vars.AI_GW_ARCHIVE_ASSET_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os, re, hashlib, json, urllib.request as u, urllib.error, urllib.parse, zipfile, pathlib, stat, io
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kw): return None
+          try:
+              token=os.environ["ARCHIVE_READ_TOKEN"]
+              repo=os.environ["ARCHIVE_REPO"]
+              asset=os.environ["ARCHIVE_ASSET_ID"]
+              assert token and re.fullmatch(r"VahramSargsyan/[A-Za-z0-9_.-]+",repo) and repo.lower()!="vahramsargsyan/vbos-clean"
+              assert re.fullmatch(r"[1-9][0-9]{0,19}",asset)
+              assert not os.environ.get("RUNNER_DEBUG")
+              opener=u.build_opener(NoRedirect)
+              def request(path,accept):
+                  return opener.open(u.Request("https://api.github.com"+path,headers={"Authorization":"Bearer "+token,"Accept":accept,"X-GitHub-Api-Version":"2022-11-28"}),timeout=30)
+              with request("/repos/"+repo,"application/vnd.github+json") as r: meta=json.load(r)
+              assert meta["private"] is True and meta["full_name"].lower()==repo.lower()
+              try:
+                  response=request("/repos/"+repo+"/releases/assets/"+asset,"application/octet-stream")
+              except urllib.error.HTTPError as e:
+                  assert e.code in (302,303,307)
+                  url=e.headers["Location"]; p=urllib.parse.urlsplit(url)
+                  assert p.scheme=="https" and p.hostname in {"release-assets.githubusercontent.com","objects.githubusercontent.com","github-releases.githubusercontent.com"} and not p.username and not p.password and p.port in (None,443)
+                  response=opener.open(u.Request(url),timeout=45)
+              with response: data=response.read(1490328)
+              assert len(data)==1490327 and hashlib.sha256(data).hexdigest()=="32f1c5fa8509bce565d2d10c0d2a1dc2b1720f56d590740bc600e98bd959a0b8"
+              root=pathlib.Path(os.environ["RUNNER_TEMP"])/"ai-gw-01-private"
+              root.mkdir(mode=0o700,exist_ok=False)
+              with zipfile.ZipFile(io.BytesIO(data)) as z:
+                  assert len(z.infolist())==132 and z.testzip() is None
+                  for m in z.infolist():
+                      p=pathlib.PurePosixPath(m.filename)
+                      assert not p.is_absolute() and ".." not in p.parts and p.parts[0]=="ai-gw-01-synthetic" and not stat.S_ISLNK(m.external_attr>>16)
+                  z.extractall(root)
+              print("PRIVATE_ARCHIVE_SHA256_PASS")
+          except Exception:
+              print("BLOCKED: private archive authorization, delivery or identity check failed")
+              raise SystemExit(1)
+          PY
+      - name: Verify exact lock and bundle, install qualified CLI
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/ai-gw-01-private/ai-gw-01-synthetic"
+          test "$(uname -m)" = x86_64
+          node -e 'if(process.versions.node.split(".")[0]!=="24")process.exit(1)'
+          sha256sum --check --strict --quiet FINAL_SHA256SUMS >/dev/null 2>&1
+          printf '%s\n' '6159b8fcc3a1c3fd29182ef4b7bc1007fcd00ce1470a3213b943f5291e2fba36  package-lock.json' '7be4c8e08e1e683b0ecafb30d68fe2c5e95c870eb4268c49b0b089889d4737fb  dist/index.js' | sha256sum --check --strict --quiet
+          export HOME="$(mktemp -d)" npm_config_userconfig="$RUNNER_TEMP/ai-gw-01-private/npmrc" npm_config_globalconfig="$RUNNER_TEMP/ai-gw-01-private/globalnpmrc"
+          trap 'rm -rf -- "$HOME"' EXIT
+          unset CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL CLOUDFLARE_ACCOUNT_ID CF_API_TOKEN CF_API_KEY CF_ACCOUNT_ID NODE_TLS_REJECT_UNAUTHORIZED NPM_TOKEN NODE_AUTH_TOKEN
+          npm ci --strict-peer-deps --no-audit --no-fund >"$RUNNER_TEMP/ai-gw-01-private/install.log" 2>&1 || { echo "BLOCKED: exact CLI install failed"; exit 1; }
+          printf '%s\n' '6159b8fcc3a1c3fd29182ef4b7bc1007fcd00ce1470a3213b943f5291e2fba36  package-lock.json' '7be4c8e08e1e683b0ecafb30d68fe2c5e95c870eb4268c49b0b089889d4737fb  dist/index.js' | sha256sum --check --strict --quiet
+          node -e 'if(require("./node_modules/wrangler/package.json").version!=="4.169.1")process.exit(1)'
+          ./node_modules/.bin/wrangler --version >"$RUNNER_TEMP/ai-gw-01-private/cli.log" 2>&1
+          ./node_modules/.bin/wrangler deploy --help >"$RUNNER_TEMP/ai-gw-01-private/deploy-help.log" 2>&1
+          ./node_modules/.bin/wrangler kv namespace create --help >"$RUNNER_TEMP/ai-gw-01-private/kv-help.log" 2>&1
+          echo "EXACT_ARTIFACT_AND_CLI_PASS (no E2E or deployment)"
+      - name: Remove private files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ai-gw-01-private"
+  account:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/main' && github.actor == 'VahramSargsyan' && github.triggering_actor == 'VahramSargsyan' && github.run_attempt == '1' && inputs.phase == 'account'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ai-gw-01-account-read
+    steps:
+      - name: Cloudflare GET-only account and inventory checks
+        env:
+          CF_READ_TOKEN: ${{ secrets.AI_GW_CF_READ_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.AI_GW_CF_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,re,json,urllib.request as u,urllib.parse
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kw): return None
+          name="ai-gw-01-synthetic-20261201"
+          stage="credentials"
+          try:
+              token=os.environ["CF_READ_TOKEN"]; account=os.environ["CF_ACCOUNT_ID"]
+              assert token and re.fullmatch(r"[a-f0-9]{32}",account) and not os.environ.get("RUNNER_DEBUG")
+              opener=u.build_opener(NoRedirect)
+              base="/accounts/"+account
+              def get(path):
+                  with opener.open(u.Request("https://api.cloudflare.com/client/v4"+path,headers={"Authorization":"Bearer "+token,"Accept":"application/json"},method="GET"),timeout=20) as r:
+                      result=json.load(r)
+                  assert result["success"] is True
+                  return result
+              def listing(path):
+                  rows=[]
+                  for page in range(1,11):
+                      q=get(path+"?"+urllib.parse.urlencode({"page":page,"per_page":50}))
+                      batch=q["result"]; assert isinstance(batch,list)
+                      rows.extend(batch); info=q.get("result_info") or {}
+                      if "total_count" in info:
+                          if len(rows)>=info["total_count"]: return rows
+                      elif "total_pages" in info:
+                          if page>=info["total_pages"]: return rows
+                      elif len(batch)<50:
+                          return rows
+                      assert not info.get("cursor")
+                  raise ValueError("pagination cap")
+              stage="token"
+              assert get("/user/tokens/verify")["result"]["status"]=="active"
+              stage="account"
+              assert get(base)["result"]["id"]==account
+              stage="workers_subdomain"
+              sub=get(base+"/workers/subdomain")["result"]["subdomain"]
+              assert re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?",sub)
+              stage="worker_inventory"
+              assert all(row["id"]!=name for row in listing(base+"/workers/scripts"))
+              stage="kv_inventory"
+              assert all(row["title"]!=name+"-oauth" for row in listing(base+"/storage/kv/namespaces"))
+              stage="do_inventory"
+              assert all(row.get("script")!=name and row.get("name")!=name for row in listing(base+"/workers/durable_objects/namespaces"))
+              stage="billing_read"
+              assert isinstance(get(base+"/subscriptions")["result"],list)
+              print("ACCOUNT_READ_ACCESS_AND_CANDIDATE_INVENTORY_PASS")
+              print("BILLING_SUBSCRIPTION_READ_PASS (no account data logged)")
+              print("PLAN_QUOTA_WRITE_RIGHTS_NOT_VERIFIED: dashboard and separately scoped future approval required")
+          except Exception:
+              print("BLOCKED: Cloudflare read-only stage "+stage)
+              raise SystemExit(1)
+          PY
+  hosted_mutation_locked:
+    # No credentials or executable mutations; separate reviewed approval required.
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
