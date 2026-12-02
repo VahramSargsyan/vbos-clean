@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: "github.event.head_commit.message == 'test(materials): qualify recipe integration and owner forms'"
+    if: "github.event.head_commit.message == 'test(materials): qualify final source HTTP and disposable restore'"
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
@@ -27,6 +27,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       MAT01_TEST_DATABASE_URL: postgresql://postgres:synthetic_mat01_only@127.0.0.1:5432/vbos_material_ci
+      TEST_DATABASE_URL: postgresql://postgres:synthetic_mat01_only@127.0.0.1:5432/vbos_mvp_ci
       MAT01_IMPORT_TEST_DATABASE_URL: postgresql://postgres:synthetic_mat01_only@127.0.0.1:5432/vbos_material_ci
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +47,14 @@ jobs:
           node --check material-catalog-actions.mjs
           node --test tests/material-catalog-contract.test.mjs tests/material-catalog-view.test.mjs tests/material-catalog-owner-view.test.mjs
           node tests/material-catalog-import.pg.e2e.mjs
+          # Backup and restore only the synthetic local service container.
+          container_id="${{ job.services.postgres.id }}"
+          test -n "$container_id"
+          docker exec "$container_id" pg_dump -U postgres -d vbos_material_ci -Fc > "$RUNNER_TEMP/mat01-synthetic.dump"
+          docker exec "$container_id" createdb -U postgres vbos_mat01_restore_ci
+          docker exec -i "$container_id" pg_restore -U postgres -d vbos_mat01_restore_ci --exit-on-error < "$RUNNER_TEMP/mat01-synthetic.dump"
+          node tests/material-catalog-restore.pg.e2e.mjs
+          rm -f "$RUNNER_TEMP/mat01-synthetic.dump"
           # Reset ONLY this ephemeral localhost DB between independent fixture suites.
           reset_mat01() {
             node --input-type=module <<'NODE'
@@ -67,6 +76,16 @@ jobs:
           node tests/material-catalog-purchase.pg.e2e.mjs
           reset_mat01
           node tests/material-catalog-actions.pg.e2e.mjs
-          echo "MAT01_OWNER_RECIPE_EXACT_SHA=$GITHUB_SHA"
+          reset_mat01
+          node tests/material-catalog-http.pg.e2e.mjs
+          echo "MAT01_FINAL_EXACT_SHA=$GITHUB_SHA"
       - name: Full source regression after server route change
         run: npm test
+      - name: Full existing application disposable PG17 E2E
+        run: |
+          set -euo pipefail
+          container_id="${{ job.services.postgres.id }}"
+          test -n "$container_id"
+          docker exec "$container_id" createdb -U postgres vbos_mvp_ci
+          npm run test:e2e
+          echo "MAT01_FULL_REPOSITORY_PG17_E2E_PASS=$GITHUB_SHA"
