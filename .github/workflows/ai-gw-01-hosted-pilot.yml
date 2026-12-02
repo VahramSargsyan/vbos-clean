@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: "verify is secret-free; deploy creates only closed pilot; arm, revoke, rollback, reconcile, audit"
+        description: "verify is secret-free; deploy creates only closed pilot; arm, revoke, rollback, reconcile, audit, repair-observability"
         type: choice
         required: true
         default: verify
-        options: [verify, deploy, arm, revoke, rollback, reconcile, audit]
+        options: [verify, deploy, arm, revoke, rollback, reconcile, audit, repair-observability]
       free_confirmed:
         description: "I checked current Workers Free plan and all relevant quota headroom; no paid upgrade"
         type: boolean
@@ -140,8 +140,17 @@ jobs:
           set -euo pipefail
           umask 077
           node docs/ai/ai-gw-01-hosted-executor.mjs deploy
+      - name: Repair observability on the closed synthetic Worker
+        if: inputs.phase == 'repair-observability'
+        env:
+          AI_GW_PRIVATE_JOURNAL_TOKEN: ${{ secrets.AI_GW_PRIVATE_JOURNAL_TOKEN }}
+          AI_GW_CF_WRITE_TOKEN: ${{ secrets.AI_GW_CF_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node docs/ai/ai-gw-01-hosted-executor.mjs repair-observability
       - name: Journaled control, recovery or cleanup
-        if: inputs.phase != 'deploy'
+        if: inputs.phase != 'deploy' && inputs.phase != 'repair-observability'
         env:
           AI_GW_PRIVATE_JOURNAL_TOKEN: ${{ secrets.AI_GW_PRIVATE_JOURNAL_TOKEN }}
           AI_GW_CF_WRITE_TOKEN: ${{ secrets.AI_GW_CF_WRITE_TOKEN }}

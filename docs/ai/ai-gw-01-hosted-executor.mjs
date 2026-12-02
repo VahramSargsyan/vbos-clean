@@ -167,6 +167,32 @@ function uploader(j,cfToken){
   try{wrangler(root,["deploy","--config","wrangler.hosted.json","--no-bundle","--secrets-file",p],{token:cfToken,account:j.account})}
   finally{fs.rmSync(p,{force:true})}
 }
+// Dedicated one-shot repair: no journal writes and no change to the normal proof.
+async function repairObservability(a){
+  const t=await a.target(), slot=await a.load(), j=valid(slot?.value);
+  need(j.stage==="WORKER_PENDING","OBSERVABILITY_REPAIR_STATE");
+  need(j.account===t.account&&j.subdomain===t.subdomain,"ACCOUNT_CHANGED");
+  const before=await a.proveIdentity(j);
+  await a.closedProbe(j);
+  const read=async()=>{
+    const s=await a.readObservability();
+    need(s&&s.logpush===false&&(s.tail_consumers==null||(Array.isArray(s.tail_consumers)&&s.tail_consumers.length===0)),"OBSERVABILITY_REPAIR_EXPORTS");
+    return s.observability;
+  };
+  const current=await read();
+  if(current!==null)need(current?.enabled===false,"OBSERVABILITY_REPAIR_UNEXPECTED");
+  const unchanged=p=>need(p.deploymentId===before.deploymentId&&p.versionId===before.versionId&&p.doId===before.doId,"OBSERVABILITY_REPAIR_DRIFT");
+  if(current===null){
+    // Reconfirm the target immediately before the only possible write.
+    unchanged(await a.proveIdentity(j));
+    await a.disableObservability();
+  }
+  const after=await read();
+  need(after?.enabled===false&&!["logs","traces","issues","agents"].some(k=>after[k]?.enabled===true)&&after.logs?.invocation_logs!==true,"OBSERVABILITY_REPAIR_READBACK");
+  unchanged(await a.prove(j));
+  await a.closedProbe(j);
+  return current===null?"UPDATED":"ALREADY_DISABLED";
+}
 function makeAdapter(){
   const jt=token("AI_GW_PRIVATE_JOURNAL_TOKEN"),ct=token("AI_GW_CF_WRITE_TOKEN"),store=journalStore(jt),cf=cfClient(ct);
   let base,t;
@@ -187,17 +213,24 @@ function makeAdapter(){
     need(env.AI_GW_FREE_CONFIRMED==="true","FRESH_FREE_QUOTA_CONFIRMATION_REQUIRED");
     const r=await get(base+"/subscriptions");need(Array.isArray(r)&&r.length===0,"SUBSCRIPTIONS_CHANGED_STOP");
   }
-  async function prove(j){
+  const readObservability=()=>get(script()+"/script-settings");
+  async function inspect(j,checkObservability){
     const i=await inventory();need(i.workers.length===1&&i.workers[0].id===NAME&&i.kv.length===1&&i.kv[0].title===NAME+"-oauth"&&i.kv[0].id===j.kvId&&i.domains.length===0,"INVENTORY_DRIFT");
     need(i.dos.length===1&&i.dos[0].script===NAME&&i.dos[0].class==="AccessGate"&&i.dos[0].use_sqlite===true&&hex32(i.dos[0].id),"SQLITE_DO_IDENTITY");
     const p={...activeDeployment(await cf.api(script()+"/deployments")),doId:i.dos[0].id};
     verifyVersion(await get(script()+"/versions/"+p.versionId),j,p);
     const sub=await get(script()+"/subdomain");need(sub.enabled===true&&sub.previews_enabled===false,"ROUTING_MISMATCH");
-    const settings=await get(script()+"/script-settings");need(settings.observability?.enabled===false,"OBSERVABILITY_MISMATCH");
+    if(checkObservability){
+      const settings=await readObservability();need(settings.observability?.enabled===false,"OBSERVABILITY_MISMATCH");
+    }
     need(await moduleDigest(await cf.raw(script()+"/content/v2"))===BUNDLE,"DEPLOYED_MODULE_DIGEST_MISMATCH");
     const post=activeDeployment(await cf.api(script()+"/deployments"));
     need(post.deploymentId===p.deploymentId&&post.versionId===p.versionId,"ACTIVE_VERSION_CHANGED_DURING_READBACK");return p
   }
+  // Normal callers must always obtain the original explicit disabled proof.
+  const prove=j=>inspect(j,true);
+  const proveIdentity=j=>inspect(j,false);
+  const disableObservability=()=>cf.api(script()+"/script-settings","PATCH",{observability:{enabled:false}});
   async function probe(j,p,opts={}){
     need(p.startsWith("/")&&!p.startsWith("//")&&!p.includes("\\"),"PROBE_PATH");return request(origin(j)+p,opts)
   }
@@ -243,7 +276,7 @@ function makeAdapter(){
   }
   return {target,load:store.load,save:store.save,stamp:()=>({at:new Date().toISOString(),run:env.GITHUB_RUN_ID}),free,credentials:async()=>{validateSecrets(env)},inventory,dryRun:preview,
    createKV:async()=>{const k=(await cf.api(kvPath(),"POST",{title:NAME+"-oauth"})).result;need(hex32(k.id)&&k.title===NAME+"-oauth","KV_CREATE_READBACK");return k.id},
-   upload:j=>uploader(j,ct),prove,closedProbe,armedProbe,revokedProbe,control,
+   upload:j=>uploader(j,ct),prove,proveIdentity,readObservability,disableObservability,closedProbe,armedProbe,revokedProbe,control,
    deleteWorker:async()=>{await cf.remove(script()+"?force=false")},
    deleteKV:async id=>{need(hex32(id),"KV_DELETE_ID");await cf.remove(kvPath()+"/"+id)},audit}
 }
@@ -284,6 +317,39 @@ async function adapterTests(){
   await no(()=>bounded(new Response("012345"),5));
   const deletes=cfClient("mock",async()=>new Response(null,{status:204}));await deletes.remove("/fixture");yes(true);
   const failedDelete=cfClient("mock",async()=>Response.json({success:false},{status:200}));await no(()=>failedDelete.remove("/fixture"));
+  // Repair fixtures cover state/identity, single write, and fail-closed readback.
+  const observation=(o,logpush=false)=>({observability:o,logpush,tail_consumers:null});
+  const anchor={deploymentId:dep,versionId:ver,doId:"d".repeat(32)};
+  const disabled={enabled:false};
+  const repairFixture=(settings,opts={})=>{
+    const target={account:"a".repeat(32),subdomain:"fixture"},calls=[];
+    const j={schema:1,worker:NAME,archive:ARCHIVE,bundle:BUNDLE,...target,kvId:"b".repeat(32),stage:"WORKER_PENDING",
+      events:["INIT","KV_PENDING","KV_CREATED","WORKER_PENDING"].map((stage,i)=>({stage,at:"2026-12-01T00:00:00Z",run:String(i+1)})),...opts.journal};
+    const a={
+      target:async()=>opts.target??target,load:async()=>({value:j}),
+      proveIdentity:async()=>{calls.push("identity");return opts.identity??anchor},
+      prove:async()=>{calls.push("strict");return opts.post??anchor},
+      closedProbe:async()=>{calls.push("closed");need(!opts.open,"MOCK_NOT_CLOSED")},
+      readObservability:async()=>{calls.push("read");return settings.shift()},
+      disableObservability:async()=>{calls.push("patch");need(!opts.patchFailed,"MOCK_PATCH_FAILED")},
+    };return {a,calls};
+  };
+  let f=repairFixture([observation(null),observation(disabled)]);
+  yes(await repairObservability(f.a)==="UPDATED");yes(f.calls.join(",")==="identity,closed,read,identity,patch,read,strict,closed");
+  f=repairFixture([observation(disabled),observation(disabled)]);yes(await repairObservability(f.a)==="ALREADY_DISABLED");yes(!f.calls.includes("patch"));
+  for(const bad of [observation(undefined),observation({enabled:true}),observation(null,true),{...observation(null),tail_consumers:[{}]}]){
+    f=repairFixture([bad]);await no(()=>repairObservability(f.a));yes(!f.calls.includes("patch"));
+  }
+  for(const opts of [{journal:{stage:"DEPLOYED_CLOSED"}},{target:{account:"c".repeat(32),subdomain:"fixture"}},{open:true}]){
+    f=repairFixture([observation(null)],opts);await no(()=>repairObservability(f.a));yes(!f.calls.includes("patch"));
+  }
+  for(const bad of [null,{enabled:true},{enabled:false,traces:{enabled:true}}]){
+    f=repairFixture([observation(null),observation(bad)]);await no(()=>repairObservability(f.a));yes(f.calls.filter(x=>x==="patch").length===1&&!f.calls.includes("strict"));
+  }
+  f=repairFixture([observation(null),observation(disabled)],{post:{...anchor,versionId:dep}});
+  await no(()=>repairObservability(f.a));yes(f.calls.filter(x=>x==="patch").length===1);
+  f=repairFixture([observation(null)],{patchFailed:true});
+  await no(()=>repairObservability(f.a));yes(f.calls.at(-1)==="patch"&&f.calls.filter(x=>x==="patch").length===1);
   // Real journal serialization/CAS with fake HTTP only; no external calls.
   const j={schema:1,worker:NAME,archive:ARCHIVE,bundle:BUNDLE,account:"a".repeat(32),subdomain:"fixture",stage:"INIT",events:[{stage:"INIT",at:"2026-12-01T00:00:00Z",run:"1"}]};
   let stored=null,put=0;const fixture=async(u,o)=>{
@@ -306,6 +372,9 @@ async function main(){
   guard();
   if(phase==="policy"){await environmentGuard();return}
   if(phase==="archive"){const p=path.join(env.RUNNER_TEMP,"ai-gw-01-private.zip");await downloadArchive(p,token("AI_GW_PRIVATE_JOURNAL_TOKEN"));return}
+  if(phase==="repair-observability"){
+    const result=await repairObservability(makeAdapter());console.log("HOSTED_OBSERVABILITY_REPAIR_"+result);return;
+  }
   const stage=await runPhase(makeAdapter(),phase);console.log("HOSTED_PHASE_STATE_"+stage);
 }
 main().catch(e=>{const s=typeof e?.message==="string"&&/^[A-Z0-9_]{1,80}$/.test(e.message)?e.message:"UNCLASSIFIED_FAILURE";console.error("BLOCKED:",s);process.exitCode=1});
