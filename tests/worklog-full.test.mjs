@@ -154,7 +154,7 @@ test('UI behavior: invalid fields retain data; only acknowledged save clears ent
 
 test('WorkLog legacy taxonomy Category → Action → Service preserves canonical serviceId',()=>{
  assert.match(server,/readWorkLogServiceReferences\(pool,AppError\)/);
- assert.match(writer,/requireActiveWorkLogServiceTx\(client,f\.serviceId,AppError\)/);
+ assert.match(writer,/requireActiveWorkLogServiceTx\(client,\{\.\.\.taxonomy,serviceId:f\.serviceId\},AppError\)/);
  assert.match(ui,/data-full-worklog-tax-category/);
  assert.match(ui,/data-full-worklog-tax-action/);
  assert.match(ui,/Фактическая работа/);
@@ -163,15 +163,16 @@ test('WorkLog legacy taxonomy Category → Action → Service preserves canonica
   {service_id:'s1',service_name:'Трубы',category:'Сантехника',action_code:'MOUNT',status:'active'},
   {service_id:'s2',service_name:'Радиатор',category:'Сантехника',action_code:'INSTALL',status:'active'},
   {service_id:'s3',service_name:'Проводка',category:'Электрика',action_code:'REPAIR',status:'active'},
-  {service_id:'s4',service_name:'Архивная',category:'Сантехника',action_code:null,status:'archived'}
+  {service_id:'s4',service_name:'Архивная',category:'Сантехника',action_code:'INSTALL',status:'archived'},
+  {service_id:'s5',service_name:'Без классификации',category:'Сантехника',action_code:null,status:'active'}
  ]},esc:x=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')});
  vm.runInContext(ui,context);
  assert.equal(vm.runInContext("fullWorkLogTaxRows('').length",context),3);
- assert.equal(vm.runInContext("fullWorkLogTaxRows('s4').length",context),4);
+ assert.equal(vm.runInContext("fullWorkLogTaxRows('s4').length",context),3);
  const choices=vm.runInContext("fullWorkLogTaxServices(fullWorkLogTaxRows(''),'Сантехника','MOUNT','')",context);
  assert.match(choices,/Трубы/);
  assert.doesNotMatch(choices,/Радиатор|Проводка|Архивная/);
- assert.match(vm.runInContext("fullWorkLogTaxServices([],'','','SRV-2026-9999')",context),/value="SRV-2026-9999" selected/);
+ assert.doesNotMatch(vm.runInContext("fullWorkLogTaxServices([],'','','SRV-2026-9999')",context),/SRV-2026-9999/);
  const actions=vm.runInContext("fullWorkLogTaxActions(fullWorkLogTaxRows(''),'Сантехника')",context);
  assert.deepEqual(Array.from(actions,row=>Array.from(row)[0]),['MOUNT','INSTALL']);
  const categorySelect={value:'',innerHTML:''},actionSelect={value:'',innerHTML:''},serviceSelect={value:'',innerHTML:''};
@@ -186,7 +187,18 @@ test('WorkLog legacy taxonomy Category → Action → Service preserves canonica
  assert.equal(actionSelect.value,'INSTALL');
  assert.equal(serviceSelect.value,'s2','copy previous must preserve canonical serviceId');
  assert.match(serviceSelect.innerHTML,/Радиатор/);
- assert.doesNotMatch(ui,/name="taxCategory"|name="taxAction"/);
+ assert.match(ui,/name="category" data-full-worklog-tax-category/);
+ assert.match(ui,/name="actionCode" data-full-worklog-tax-action/);
+ assert.match(ui,/name="serviceId" disabled/);
+ assert.equal(vm.runInContext("fullWorkLogTaxPreselect(sampleForm,'s4')",context),false);
+ assert.equal(vm.runInContext("fullWorkLogTaxPreselect(sampleForm,'s5')",context),false);
+ categorySelect.value='Электрика';
+ vm.runInContext("fullWorkLogTaxSync(sampleForm,'category')",context);
+ assert.equal(actionSelect.value,'');assert.equal(serviceSelect.value,'');assert.equal(serviceSelect.disabled,true);
+ actionSelect.value='REPAIR';vm.runInContext("fullWorkLogTaxSync(sampleForm,'action')",context);
+ assert.match(serviceSelect.innerHTML,/Проводка/);assert.doesNotMatch(serviceSelect.innerHTML,/Трубы|Радиатор/);
+ serviceSelect.value='s1';vm.runInContext("fullWorkLogTaxSync(sampleForm,'service')",context);
+ assert.equal(serviceSelect.value,'','foreign ID must not reconstruct its own category');
 });
 
 
@@ -509,4 +521,11 @@ test('WorkDay start from My Work does not require daily A1 or write to its recor
   assert.equal(button.disabled,false);
   assert.equal(sandbox.dailyA1.item,item,'Existing A1 is neither created nor overwritten');
  }
+});
+
+test('UI02 closes reduced creation and keeps historical edit separate',()=>{
+ const reduced=server.slice(server.indexOf("case 'log_create':"),server.indexOf("default:throw new AppError(404,'Неизвестная операция.')"));
+ assert.match(reduced,/SELECT l\.\* FROM public\.mvp_work_logs/);assert.doesNotMatch(reduced,/INSERT|UPDATE/);
+ assert.doesNotMatch(app,/form\('log_create'/);
+ assert.match(ui,/data-full-worklog-tax-replace/);assert.match(writer,/f\.serviceId=original;return/);
 });

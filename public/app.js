@@ -467,7 +467,7 @@ function todayLegacyWorkView(){
        '</div>'
      )).join('')
    )+'</section>';
- s+=form('log_create','+ Записать выполненную работу',select('orderId','Заказ',orderOptions,false)+formField('title','Что выполнено','text',true,'maxlength="180" placeholder="Например, монтаж труб"')+formField('minutes','Время, минут','number',true,'min="1" max="1440"')+formField('quantity','Объём','number',false,'min="0" step="0.001"')+formField('unit','Единица','text',false,'placeholder="м, шт, м²"')+formField('notes','Примечание','textarea'));
+ s+='<section class="card"><button type="button" class="primary wide-button" data-open-my-work>Записать фактическую работу в «Моя работа»</button></section>';
  s+='<section class="card"><h2>Сегодняшние работы</h2>'+(!todayLogs.length?'<p class="muted">Пока нет записей.</p>':todayLogs.map(x=>record(x.title,(ids('orders',x.order_id)?.title||'Без заказа')+' · '+fmt(x.minutes)+' мин'+(x.quantity!==null?' · '+fmt(x.quantity)+' '+x.unit:''),'<p class="small muted">'+esc(x.notes)+'</p>')).join(''))+'</section>';
  s+='<section class="card"><h2>Интервалы сегодня</h2>'+(!finished.length?'<p class="muted">Пока нет интервалов.</p>':finished.map(x=>record(ids('orders',x.order_id)?.title||'Без заказа',when(x.started_at)+' — '+(x.ended_at?when(x.ended_at):'идёт'),'<p class="small">'+esc(x.description)+'</p>')).join(''))+'</section>';
  return s;

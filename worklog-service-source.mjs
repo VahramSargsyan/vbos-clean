@@ -1,6 +1,6 @@
 // WorkLog compatibility only; the historical V12 API and immutable snapshot are unchanged.
 import {mastersServicesAuthority} from './masters-authority.mjs';
-import {REFERENCE_BATCH,REFERENCE_SOURCE_MANIFEST,REFERENCE_SOURCE_MODIFIED} from './service-reference.mjs';
+import {REFERENCE_BATCH,REFERENCE_SOURCE_MANIFEST,REFERENCE_SOURCE_MODIFIED,ACTION_LABELS} from './service-reference.mjs';
 
 async function sourceTx(db,E){
  const schema=(await db.query("SELECT to_regclass('public.mvp_masters_services_authority') IS NOT NULL AS authority_exists,to_regclass('public.mvp_services_catalog') IS NOT NULL AS catalog_exists,to_regclass('public.mvp_master_prices_catalog') IS NOT NULL AS prices_exists")).rows[0];
@@ -37,17 +37,18 @@ export async function readWorkLogServiceReferences(pool,E){
  }finally{db.release();}
 }
 
-export async function requireActiveWorkLogServiceTx(db,serviceId,E){
- if(!serviceId)return;
+export async function requireActiveWorkLogServiceTx(db,{category,actionCode,serviceId},E){
+ if(typeof category!=='string'||!category.trim()||category.length>200||typeof actionCode!=='string'||!Object.hasOwn(ACTION_LABELS,actionCode)||typeof serviceId!=='string'||!serviceId||serviceId.length>100)
+  throw new E(400,'Выбери категорию, вид работ и услугу каталога.');
  let source;
  try{source=await sourceTx(db,E);}
  catch(err){if(!['42P01','42703','55P03'].includes(err?.code))throw err;throw new E(503,'Источник услуг недоступен.');}
  // Lock the canonical row through the WorkLog commit so an archive cannot race validation.
  const r=await db.query(source==='CLEAN'?
-  "SELECT service_id FROM public.mvp_services_catalog WHERE service_id=$1 AND status='active' LIMIT 1 FOR SHARE":
-  "SELECT service_id FROM public.mvp_services_reference WHERE service_id=$1 AND status='active' AND batch_id=$2 LIMIT 1",
-  source==='CLEAN'?[serviceId]:[serviceId,REFERENCE_BATCH]);
- if(!r.rowCount)throw new E(409,'Услуга не найдена в активном проверенном справочнике.');
+  "SELECT service_id FROM public.mvp_services_catalog WHERE service_id=$1 AND status='active' AND btrim(category)=$2 AND action_code=$3 LIMIT 1 FOR SHARE":
+  "SELECT service_id FROM public.mvp_services_reference WHERE service_id=$1 AND status='active' AND btrim(category)=$2 AND action_code=$3 AND batch_id=$4 LIMIT 1 FOR SHARE",
+  source==='CLEAN'?[serviceId,category,actionCode]:[serviceId,category,actionCode,REFERENCE_BATCH]);
+ if(!r.rowCount)throw new E(409,'Услуга не соответствует выбранной категории и виду работ в активном проверенном каталоге.');
 }
 
 // Estimator uses the same verified local catalog gate; WorkLog behavior unchanged.

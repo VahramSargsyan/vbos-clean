@@ -14,16 +14,16 @@ const FULL_WORKLOG_GAPS=[
  ['helper','Помощник'],['project','Проект / чертёж'],['reschedule','Перенос'],
  ['coordination','Согласование'],['travel','Дорога'],['coffee','Кофе'],['other','Другое']];
 
-/* WorkLog v1.7.32 legacy taxonomy UI: only serviceId enters the existing writer. */
+/* UI-02: canonical catalog tuple; all new assignments require classified active rows. */
 const FULL_WORKLOG_ACTIONS=Object.freeze({
  MOUNT:'Монтаж',INSTALL:'Установка',DISMANTLE:'Демонтаж',CONNECT:'Подключение',
  REPAIR:'Ремонт',DIAGNOSE:'Диагностика',PREPARE:'Подготовка',CLEANUP:'Уборка',
  LOGISTICS:'Перенос / подъём',OTHER:'Другое'
 });
-function fullWorkLogTaxCode(row){return String(row?.action_code||'').trim().toUpperCase()||'__UNRESOLVED__';}
-function fullWorkLogTaxRows(selectedId=''){
- const id=String(selectedId||'');
- return (data?.workLogServiceReferences||[]).filter(row=>row.status==='active'||String(row.service_id)===id);
+function fullWorkLogTaxCode(row){return String(row?.action_code||'').trim();}
+function fullWorkLogTaxRows(){
+ return (data?.workLogServiceReferences||[]).filter(row=>row.status==='active'&&
+  String(row.category||'').trim()&&Object.hasOwn(FULL_WORKLOG_ACTIONS,fullWorkLogTaxCode(row)));
 }
 function fullWorkLogTaxCategories(rows){
  return [...new Set(rows.map(row=>String(row.category||'').trim()).filter(Boolean))]
@@ -32,78 +32,58 @@ function fullWorkLogTaxCategories(rows){
 function fullWorkLogTaxActions(rows,category){
  if(!category)return [];
  const found=new Set(rows.filter(row=>String(row.category||'').trim()===category).map(fullWorkLogTaxCode));
- const order=[...Object.keys(FULL_WORKLOG_ACTIONS),...found];
- return [...new Set(order)].filter(code=>found.has(code)).map(code=>[
-  code,FULL_WORKLOG_ACTIONS[code]||(code==='__UNRESOLVED__'?'Не классифицировано (legacy)':code)]);
+ return Object.entries(FULL_WORKLOG_ACTIONS).filter(([code])=>found.has(code));
 }
 function fullWorkLogTaxServices(rows,category,action,selectedId){
- const id=String(selectedId||'');
- const options=rows.filter(row=>(
-  category&&action&&String(row.category||'').trim()===category&&fullWorkLogTaxCode(row)===action
- )||(id&&String(row.service_id)===id));
+ const options=rows.filter(row=>category&&action&&String(row.category||'').trim()===category&&fullWorkLogTaxCode(row)===action);
  options.sort((a,b)=>String(a.service_name||'').localeCompare(String(b.service_name||''),'ru'));
- const values=options.map(row=>[
-  String(row.service_id),String(row.service_name||row.service_id)+(row.status==='active'?'':' · Архив')
- ]);
- // An existing reference outside the current page must never become an empty form value.
- if(id&&!values.some(row=>row[0]===id))values.push([id,id+' · вне текущего списка']);
- return fullWorkLogOptions(values,id,'Не связывать с каталогом');
+ return fullWorkLogOptions(options.map(row=>[String(row.service_id),String(row.service_name||row.service_id)+' · '+row.service_id]),selectedId,
+  !category?'Сначала выбери категорию':!action?'Сначала выбери вид работ':'Выбери услугу');
 }
 function fullWorkLogTaxPreselect(form,id){
- const serviceId=String(id||'');
- if(!form||!serviceId)return false;
- const catEl=form.querySelector('[data-full-worklog-tax-category]');
- const actEl=form.querySelector('[data-full-worklog-tax-action]');
- const svcEl=form.elements?.serviceId;
+ const catEl=form?.querySelector('[data-full-worklog-tax-category]');
+ const actEl=form?.querySelector('[data-full-worklog-tax-action]');
+ const svcEl=form?.elements?.serviceId;
  if(!catEl||!actEl||!svcEl)return false;
- const rows=fullWorkLogTaxRows(serviceId);
- const item=rows.find(row=>String(row.service_id)===serviceId);
+ const rows=fullWorkLogTaxRows(),item=rows.find(row=>String(row.service_id)===String(id||''));
  if(!item)return false;
- const category=String(item.category||'').trim(),action=fullWorkLogTaxCode(item);
- catEl.innerHTML=fullWorkLogOptions(fullWorkLogTaxCategories(rows),category,'Не связывать с каталогом');
+ const category=String(item.category).trim(),action=fullWorkLogTaxCode(item);
+ catEl.innerHTML=fullWorkLogOptions(fullWorkLogTaxCategories(rows),category,'Выбери категорию');
  catEl.value=category;
- actEl.innerHTML=fullWorkLogOptions(fullWorkLogTaxActions(rows,category),action,
-  category?'Выбери вид работ':'Сначала выбери категорию');
- actEl.value=action;actEl.disabled=!category;
- svcEl.innerHTML=fullWorkLogTaxServices(rows,category,action,serviceId);
- svcEl.value=serviceId;
+ actEl.innerHTML=fullWorkLogOptions(fullWorkLogTaxActions(rows,category),action,'Выбери вид работ');
+ actEl.value=action;actEl.disabled=false;
+ svcEl.innerHTML=fullWorkLogTaxServices(rows,category,action,id);svcEl.value=String(id);svcEl.disabled=false;
  return true;
 }
-
 function fullWorkLogTaxSync(form,changed='service'){
  if(!form)return;
- const catEl=form.querySelector('[data-full-worklog-tax-category]');
- const actEl=form.querySelector('[data-full-worklog-tax-action]');
- const svcEl=form.elements?.serviceId;
+ const catEl=form.querySelector('[data-full-worklog-tax-category]'),actEl=form.querySelector('[data-full-worklog-tax-action]'),svcEl=form.elements?.serviceId;
  if(!catEl||!actEl||!svcEl)return;
+ const toggle=form.querySelector('[data-full-worklog-tax-replace]'),wrap=form.querySelector('[data-full-worklog-tax-fields]');
+ const keep=Boolean(toggle&&!toggle.checked);
+ if(wrap)wrap.hidden=keep;
+ catEl.disabled=keep;catEl.required=!keep;actEl.required=!keep;svcEl.required=!keep;
+ if(keep){actEl.disabled=true;svcEl.disabled=true;return;}
  let cat=catEl.value,act=actEl.value,id=String(svcEl.value||'');
- const rows=fullWorkLogTaxRows(id);
- if(changed==='category'){act='';id='';}
- else if(changed==='action')id='';
- else if(changed==='service'&&id){
-  const item=rows.find(row=>String(row.service_id)===id);
-  if(item){cat=String(item.category||'').trim();act=fullWorkLogTaxCode(item);}
- }
+ const rows=fullWorkLogTaxRows();
  const cats=fullWorkLogTaxCategories(rows);
  if(!cats.some(row=>row[0]===cat)){cat='';act='';id='';}
- catEl.innerHTML=fullWorkLogOptions(cats,cat,'Не связывать с каталогом');
- catEl.value=cat;
+ catEl.innerHTML=fullWorkLogOptions(cats,cat,'Выбери категорию');catEl.value=cat;
  const acts=fullWorkLogTaxActions(rows,cat);
  if(!acts.some(row=>row[0]===act)){act='';id='';}
  actEl.innerHTML=fullWorkLogOptions(acts,act,cat?'Выбери вид работ':'Сначала выбери категорию');
  actEl.value=act;actEl.disabled=!cat;
- svcEl.innerHTML=fullWorkLogTaxServices(rows,cat,act,id);
- svcEl.value=id;
+ if(!rows.some(row=>String(row.service_id)===id&&String(row.category).trim()===cat&&fullWorkLogTaxCode(row)===act))id='';
+ svcEl.innerHTML=fullWorkLogTaxServices(rows,cat,act,id);svcEl.value=id;svcEl.disabled=!cat||!act;
 }
 if(typeof document!=='undefined')document.addEventListener('change',event=>{
  const target=event.target;
- if(!target?.matches?.('[data-full-worklog-tax-category], [data-full-worklog-tax-action], form[data-full-worklog-form] [name="serviceId"]'))return;
+ if(!target?.matches?.('[data-full-worklog-tax-replace], [data-full-worklog-tax-category], [data-full-worklog-tax-action], form[data-full-worklog-form] [name="serviceId"]'))return;
  const form=target.closest('form[data-full-worklog-form]');if(!form)return;
  form.dataset.workflowDirty='1';
  fullWorkLogTaxSync(form,target.matches('[data-full-worklog-tax-category]')?'category':
   target.matches('[data-full-worklog-tax-action]')?'action':'service');
 },true);
-
 
 /* Advisory only: this reuses the canonical, owner-authenticated WorkLog gap read.
  * No hidden frontend guess is treated as proof; writer remains authoritative.
@@ -243,6 +223,11 @@ function fullWorkLogValidate(form){
  const invalid=controls.find(el=>el.willValidate&&!el.checkValidity());
  if(invalid)return {ok:false,message:fullWorkLogFieldError(form,invalid)};
  const f=form.elements;
+ const category=form.querySelector('[data-full-worklog-tax-category]'),action=form.querySelector('[data-full-worklog-tax-action]'),toggle=form.querySelector('[data-full-worklog-tax-replace]');
+ if(category&&action&&(!toggle||toggle.checked)){
+  if(!fullWorkLogTaxRows().some(row=>String(row.category).trim()===category.value&&fullWorkLogTaxCode(row)===action.value&&String(row.service_id)===f.serviceId?.value))
+   return {ok:false,message:fullWorkLogFieldError(form,!category.value?category:!action.value?action:f.serviceId,'выбери действительную категорию, вид работ и услугу.')};
+ }
  if(Number(f.quantity?.value||0)>0&&!f.unit?.value)
   return {ok:false,message:fullWorkLogFieldError(form,f.unit,'выбери единицу измерения для количества.')};
  const toMinutes=value=>/^\d{2}:\d{2}$/.test(value||'')?
@@ -279,7 +264,7 @@ function fullWorkLogSaveConfirmed(form,result,type){
   form.reset();
   for(const name of ['startClock','endClock','location','workType','workDetail','quantity',
    'points','nodes','meters','lossReason','reworkReason','comment','notes','gapReason',
-   'successorGapReason','serviceId']){
+   'successorGapReason','serviceId','category','actionCode']){
    const el=form.elements?.namedItem?.(name);
    if(el)el.value='';
   }
@@ -296,10 +281,8 @@ function fullWorkLogForm(orderId,date,record){
  const time=v=>String(v||'').slice(0,5);
  const workers=(data?.workers||[]).filter(w=>w.status==='active'||w.id===d?.worker_id)
   .map(w=>[w.id,w.name||w.id]);
- const references=fullWorkLogTaxRows(value('service_id'));
- const selectedReference=references.find(s=>String(s.service_id)===String(value('service_id')))||null;
- const selectedCategory=String(selectedReference?.category||'').trim();
- const selectedAction=selectedReference?fullWorkLogTaxCode(selectedReference):'';
+ const references=fullWorkLogTaxRows();
+ const originalService=String(value('service_id')||'');
  const mode=value('performer_mode','OWNER');
  const start=time(value('start_clock',currentYerevanTime()));
  const day=String(edit?record.day_date||date:date).slice(0,10);
@@ -324,14 +307,15 @@ function fullWorkLogForm(orderId,date,record){
   '<p class="full-worklog-gap-feedback muted small" data-full-gap-feedback role="status" aria-live="polite" hidden></p>'+
   '<button type="button" data-full-gap-retry hidden>Повторить проверку пауз</button>'+
   (data?.workLogServiceReferencesUnavailable?'<p role="status" class="muted small">Справочник услуг не подтверждён. Связанные услуги временно недоступны.</p>':data?.workLogServiceReferencesTruncated?'<p role="status" class="muted small">Показаны первые 200 услуг каталога.</p>':'')+
-  '<label>Категория<select data-full-worklog-tax-category>'+
-   fullWorkLogOptions(fullWorkLogTaxCategories(references),selectedCategory,'Не связывать с каталогом')+
-  '</select></label>'+
-  '<label>Вид работ<select data-full-worklog-tax-action'+(selectedCategory?'':' disabled')+'>'+
-   fullWorkLogOptions(fullWorkLogTaxActions(references,selectedCategory),selectedAction,
-    selectedCategory?'Выбери вид работ':'Сначала выбери категорию')+
-  '</select></label>'+
-  select('serviceId','Услуга',fullWorkLogTaxServices(references,selectedCategory,selectedAction,value('service_id')),false)+
+  (edit?'<p class="muted">Сохранённая связь: '+esc(originalService||'Без связи (историческая запись)')+'</p>'+
+   '<label><input type="checkbox" data-full-worklog-tax-replace> Изменить связь с каталогом</label>':'')+
+  '<div class="grid" data-full-worklog-tax-fields'+(edit?' hidden':'')+'>'+
+  '<label>Категория<select name="category" data-full-worklog-tax-category'+(edit?' disabled':' required')+'>'+
+   fullWorkLogOptions(fullWorkLogTaxCategories(references),'','Выбери категорию')+'</select></label>'+
+  '<label>Вид работ<select name="actionCode" data-full-worklog-tax-action disabled'+(edit?'':' required')+'>'+
+   fullWorkLogOptions([],'','Сначала выбери категорию')+'</select></label>'+
+  '<label>Услуга<select name="serviceId" disabled'+(edit?'':' required')+'>'+
+   fullWorkLogTaxServices(references,'','','')+'</select></label></div>'+
   editText('location','Зона / помещение',value('location'),'text','required maxlength="300" placeholder="Кухня, подвал, ванная…"')+
   editText('workType','Фактическая работа',value('work_type',record?.title||''),'text','required maxlength="180" placeholder="Что сделал: монтаж труб, замена стояка…"')+
   editText('quantity','Результат: количество',record?.quantity??'','number','min="0" step="0.001" inputmode="decimal"')+

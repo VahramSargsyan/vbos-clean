@@ -89,12 +89,13 @@ function worklogDraftRestore(form){
  if(typeof fullWorkLogTaxSync==='function'){
   const category=form.querySelector('[data-full-worklog-tax-category]');
   const action=form.querySelector('[data-full-worklog-tax-action]');
-  if(!d.fields.serviceId&&category&&d.fields.taxCategory){
+  if(category&&d.fields.taxCategory){
    category.value=String(d.fields.taxCategory);
    fullWorkLogTaxSync(form,'category');
    if(action&&d.fields.taxAction){
     action.value=String(d.fields.taxAction);
     fullWorkLogTaxSync(form,'action');
+    if(d.fields.serviceId&&form.elements?.serviceId){form.elements.serviceId.value=String(d.fields.serviceId);fullWorkLogTaxSync(form,'service');}
    }
   }else fullWorkLogTaxSync(form,'service');
  }
@@ -132,7 +133,7 @@ function worklogDraftAutosave(form){
  for(const name of WORKLOG_DRAFT_FIELDS){
   const el=form.elements?.namedItem?.(name);if(el)fields[name]=String(el.value??'');
  }
- // The category/action selectors have no form names because they are not writer fields.
+ // Category/action remain in the v1 local draft fields for backward-compatible restore; named controls also enter the new validated payload.
  const category=form.querySelector('[data-full-worklog-tax-category]');
  const action=form.querySelector('[data-full-worklog-tax-action]');
  if(category)fields.taxCategory=String(category.value??'');

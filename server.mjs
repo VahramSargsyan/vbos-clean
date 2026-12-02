@@ -474,8 +474,11 @@ async function action(type,p){
    [uuid(p.id),safeRevision(p.revision),safeDate(p.dayDate),maybeUuid(p.orderId),f.title,f.minutes,f.quantity,f.unit,f.notes]);break;
  }
  case 'log_create': {
-   const f=workFields(p);
-   r=await q('INSERT INTO public.mvp_work_logs(request_key,day_date,order_id,title,minutes,quantity,unit,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(request_key) DO UPDATE SET request_key=EXCLUDED.request_key RETURNING *',[key,dayYerevan(),maybeUuid(p.orderId),f.title,f.minutes,f.quantity,f.unit,f.notes]);break;
+   // Historical reduced request replay only. All new facts use work_log_full_create.
+   workFields(p);maybeUuid(p.orderId);
+   r=await q('SELECT l.* FROM public.mvp_work_logs l WHERE l.request_key=$1 AND NOT EXISTS (SELECT 1 FROM public.mvp_work_log_details d WHERE d.work_log_id=l.id)',[key]);
+   if(!r.rowCount)throw new AppError(409,'Используй полную форму фактической работы с категорией, видом работ и услугой каталога.');
+   return {saved:true,item:r.rows[0],deduplicated:true};
  }
  default:throw new AppError(404,'Неизвестная операция.');
  }
