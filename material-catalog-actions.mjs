@@ -30,7 +30,7 @@ function attributes(input){
  if(!Array.isArray(input)||input.length<1||input.length>100)fail(400,'INVALID_ATTRIBUTES');
  const seen=new Set();
  return input.map(raw=>{
-  const a=object(raw),key=txt(a.key,80),type=a.type,unit=a.unit==null?'':String(a.unit).trim(),ordinal=a.ordinal??1,confidence=a.confidence;
+  const a=object(raw),key=txt(a.key,80),type=a.type,unit=a.unit==null?'':typeof a.unit==='string'?a.unit.trim():fail(400,'INVALID_ATTRIBUTE_UNIT'),ordinal=a.ordinal??1,confidence=a.confidence;
   if(!/^[A-Z][A-Z0-9_]{0,79}$/.test(key)||!['number','text','boolean'].includes(type)||unit.length>30||!Number.isInteger(ordinal)||ordinal<1||ordinal>100||!['confirmed','proposed','unknown'].includes(confidence)||seen.has(key+'|'+ordinal))fail(400,'INVALID_ATTRIBUTE');
   seen.add(key+'|'+ordinal);
   let value=null;
