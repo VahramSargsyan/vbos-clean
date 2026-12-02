@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {Pool} from 'pg';
-import {sourceRecipeRows,materialSnapshotDigest,prepareMaterialSnapshot,rehearseMaterialImport} from '../material-catalog-import.mjs';
+import {sourceRecipeRows,materialSnapshotDigest,prepareMaterialSnapshot,rehearseMaterialImport,compareMaterialSnapshots,materialEnrichmentDigest} from '../material-catalog-import.mjs';
 import {materialCatalogAction} from '../material-catalog-actions.mjs';
 import {estimatorCardsRead,estimatorCardAction} from '../estimator-cards.mjs';
 import {calculatePlumbingEstimateBatch} from '../public/estimate-plumbing.mjs';
@@ -30,7 +30,8 @@ for(const x of recipes){
  t.EstimatorCardMaterialRefs.push({...common,cardMaterialRefId:id('CMR',t.EstimatorCardMaterialRefs.length+1),refKey:'SOURCE|'+cardKey+'|'+k,cardKey,materialLineId:'',sourceMaterialKey:k,materialId:byName.get(k),sourceType:'SYSTEM_SOURCE',sourceRef:'synthetic'});
 }
 const snapshot={sourceSystem:'SYNTHETIC',asOf:stamp,tables:t,counters:{2099:'40'}};
-const approval={snapshotSha256:materialSnapshotDigest(snapshot),reconciliationReceiptSha256:'a'.repeat(64),redirect:{from:byName.get(key('Тройник Ø110 45°','шт')),to:byName.get(key('Тройник Ø110-110-110 45°','шт')),evidenceSha256:'b'.repeat(64)}};
+const enrichment=[{materialId:t.EstimatorMaterials[0].materialId,evidenceSha256:'c'.repeat(64),classification:{manufacturingMaterial:{value:'SYNTHETIC',confidence:'confirmed',evidenceSha256:'c'.repeat(64)}},attributes:[{key:'DIAMETER',type:'number',unit:'mm',confidence:'confirmed',value:'20',evidenceSha256:'c'.repeat(64)},{key:'MATERIAL',type:'text',unit:'',confidence:'proposed',value:'SYNTHETIC',evidenceSha256:'d'.repeat(64)},{key:'THREAD',type:'text',unit:'',confidence:'unknown',value:null}],aliases:[{name:'Փորձ',languageCode:'hy',evidenceSha256:'c'.repeat(64)}]}];
+const approval={enrichment,enrichmentSha256:materialEnrichmentDigest(enrichment),snapshotSha256:materialSnapshotDigest(snapshot),reconciliationReceiptSha256:'a'.repeat(64),redirect:{from:byName.get(key('Тройник Ø110 45°','шт')),to:byName.get(key('Тройник Ø110-110-110 45°','шт')),evidenceSha256:'b'.repeat(64)}};
 const approved=s=>({...approval,snapshotSha256:materialSnapshotDigest(s)});
 const prepare=(s,a=approval)=>prepareMaterialSnapshot(s,a);
 try{
@@ -41,6 +42,9 @@ try{
  assert.equal(t.EstimatorMaterials.length,29);
  const changed=structuredClone(snapshot);changed.tables.EstimatorMaterials[0].notes='changed';
  assert.throws(()=>prepare(changed),/SNAPSHOT_DRIFT/);
+ assert.equal(compareMaterialSnapshots(snapshot,structuredClone(snapshot)).equal,true);
+ const compared=compareMaterialSnapshots(snapshot,changed);assert.equal(compared.equal,false);assert.deepEqual(compared.differences,[{table:'EstimatorMaterials',id:t.EstimatorMaterials[0].materialId,field:'notes'}]);
+ const badEnrichment=structuredClone(approval);badEnrichment.enrichment[0].classification.manufacturingMaterial.confidence='proposed';badEnrichment.enrichmentSha256=materialEnrichmentDigest(badEnrichment.enrichment);assert.throws(()=>prepare(snapshot,badEnrichment),/UNCONFIRMED_CLASSIFICATION/);
  const missing=structuredClone(snapshot);delete missing.tables.EstimatorMaterials[0].notes;
  assert.throws(()=>materialSnapshotDigest(missing),/FIELD_COVERAGE/);
  const unknown=structuredClone(snapshot);unknown.tables.EstimatorBrands.push({id:'unknown'});
@@ -64,11 +68,17 @@ try{
  const a=(await pool.query('SELECT phase,snapshot_sha256 FROM public.mvp_material_authority')).rows[0];
  assert.equal(a.phase,'BLOCKED');assert.equal(a.snapshot_sha256,approval.snapshotSha256);
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.mvp_material_identities WHERE is_canonical')).rows[0].n,28);
- assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.mvp_material_aliases')).rows[0].n,29);
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.mvp_material_aliases WHERE legacy_record IS NOT NULL')).rows[0].n,29);
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.mvp_material_specs')).rows[0].n,29);
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.mvp_material_source_refs')).rows[0].n,84);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM public.mvp_material_aliases WHERE origin='OWNER_IMPORT'")).rows[0].n,1);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM public.mvp_material_attributes")).rows[0].n,3);
+ assert.equal((await pool.query("SELECT manufacturing_material FROM public.mvp_material_identities WHERE material_id=$1",[enrichment[0].materialId])).rows[0].manufacturing_material,'SYNTHETIC');
+ console.log('MAT01_PRIVATE_FIELD_COMPARE_OWNER_CONFIDENCE_ENRICHMENT_PASS');
  await pool.query("UPDATE public.mvp_material_identities SET legacy_record=jsonb_set(legacy_record,'{notes}','\"tampered\"') WHERE material_id=$1",[t.EstimatorMaterials[0].materialId]);
  await assert.rejects(run(),/READBACK_SOURCE/);
+ await pool.query('UPDATE public.mvp_material_identities SET legacy_record=$2 WHERE material_id=$1',[t.EstimatorMaterials[0].materialId,JSON.stringify(t.EstimatorMaterials[0])]);
+ assert.equal((await run()).replayed,true);
  console.log('MAT01_PRIVATE_IMPORT_SYNTHETIC_29_28_29_29_84_FULL_FIELD_REPLAY_ROLLBACK_PASS');
  await pool.query(readFileSync(new URL('../migrations/0035_estimator_card_editor_TEST_ONLY.sql',import.meta.url),'utf8'));
  const cards=()=>estimatorCardsRead({pool,AppError:ApiError});

@@ -862,7 +862,7 @@ function plumbingWorkspace(lead){
 var estimatorSubtab='calculator';
 var materialCatalogUI={module:null,forms:null,editor:null,saving:false,filters:{status:'active'},items:[],nextCursor:null,detail:null,loading:false,loaded:false,error:'',authority:null};
 function materialRenderIfOpen(){
- if(tab==='estimator'&&estimatorSubtab==='materials')render();
+ if(tab==='estimator'&&estimatorSubtab==='materials'){render();materialRestoreOwnerForm();}
 }
 async function loadMaterialCatalog(append=false){
  const s=materialCatalogUI;
@@ -946,7 +946,7 @@ async function materialSubmitOwnerForm(){
   ed.requestKey??=crypto.randomUUID();ed.pendingSignature=signature;
   s.saving=true;s.error='';materialEditorRender();
   const purchase=ed.mode==='purchase',url='/api/estimator/materials/'+(purchase?'purchase':'action');
-  const out=await api(url,{requestKey:ed.requestKey,payload,...(purchase?{}:{type:ed.mode})});
+  const out=await api(url,{requestKey:ed.requestKey,payload,...(purchase?{}:{type:ed.mode==='duplicate'?'proposal_draft':ed.mode})});
   if(out?.saved!==true)throw Error('Сохранение не подтверждено.');
   s.editor=null;s.saving=false;
   if(ed.material)await loadMaterialDetail(ed.material.material_id,ed.mode==='purchase'?'prices':'identities');else await loadMaterialCatalog(false);
@@ -4089,7 +4089,7 @@ $('#content').addEventListener('click',async e=>{
  if(estimatorSubtabButton){
   const choice=estimatorSubtabButton.dataset.estimatorSubtab;
   if(!['calculator','prices','cards','materials'].includes(choice))return;
-  try{estimatorSaveVisibleWizard();}catch(error){plumbingShowStepError(error);return;}
+  try{if(estimatorSubtab==='materials'&&materialCatalogUI.editor)materialCaptureOwnerForm();estimatorSaveVisibleWizard();}catch(error){plumbingShowStepError(error);return;}
   estimatorSubtab=choice;render();if(choice==='prices')void loadEstimatorPricebook();if(choice==='materials'&&!materialCatalogUI.loaded)void loadMaterialCatalog();window.scrollTo(0,0);return;
  }
  if(e.target.closest('button[data-estimator-retry]')){

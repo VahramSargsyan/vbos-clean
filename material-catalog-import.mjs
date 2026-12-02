@@ -59,6 +59,61 @@ export function snapshotManifest(tables){
  for(const k of emptyTables){if(!Array.isArray(tables[k])||tables[k].length!==0)fail('NONEMPTY_UNSUPPORTED_TABLE');out[k]={count:0,sha256:digest([])};}
  return out;
 }
+// Private comparison: no values are returned in mismatch reports. Null and
+// empty string remain different; adapters must not silently normalize source values.
+export function compareMaterialSnapshots(left,right){
+ const a=snapshotManifest(left.tables),b=snapshotManifest(right.tables),differences=[];
+ let comparedFields=0;
+ for(let i=0;i<keys.length;i++){
+  const name=keys[i],id=ids[i],lm=new Map(left.tables[name].map(x=>[x[id],x])),rm=new Map(right.tables[name].map(x=>[x[id],x]));
+  for(const key of new Set([...lm.keys(),...rm.keys()])){
+   const x=lm.get(key),y=rm.get(key);
+   if(!x||!y){differences.push({table:name,id:key,field:'__ROW__'});continue;}
+   for(const field of schema[name]){comparedFields++;if(x[field]!==y[field])differences.push({table:name,id:key,field});}
+  }
+ }
+ for(const year of new Set([...Object.keys(left.counters||{}),...Object.keys(right.counters||{})]))if(left.counters?.[year]!==right.counters?.[year])differences.push({table:'COUNTERS',id:year,field:'lastValue'});
+ const receiptSha256=digest({left:materialSnapshotDigest(left),right:materialSnapshotDigest(right),differences});
+ return {equal:differences.length===0,comparedFields,differences,receiptSha256,leftManifest:a,rightManifest:b};
+}
+function ownerEnrichment(approval,index,specs){
+ const input=approval.enrichment??[];
+ if(!Array.isArray(input)||input.length>29)fail('ENRICHMENT_REVIEW');
+ if(input.length&&approval.enrichmentSha256!==digest(input))fail('ENRICHMENT_DIGEST');
+ const map=new Map(),attrTypes=new Map(),aliases=[];
+ for(const x of input){
+  if(!x||!index.has(x.materialId)||map.has(x.materialId)||!sha(x.evidenceSha256))fail('ENRICHMENT_REVIEW');
+  const classification=x.classification??{};
+  if(typeof classification!=='object'||Array.isArray(classification)||Object.keys(classification).some(k=>!['systemCode','categoryCode','productType','manufacturingMaterial'].includes(k)))fail('ENRICHMENT_CLASSIFICATION');
+  // Only confirmed owner decisions are allowed in identity projection.
+  const confirmed={};for(const [k,v] of Object.entries(classification)){if(v.confidence!=='confirmed'||!sha(v.evidenceSha256))fail('UNCONFIRMED_CLASSIFICATION');confirmed[k]=need(v.value,120);}
+  const spec=specs.find(s=>s.materialId===x.materialId),attrs=[],seen=new Set();
+  for(const a of x.attributes??[]){
+   if(!a||!/^[A-Z][A-Z0-9_]{0,79}$/.test(a.key)||!['number','text','boolean'].includes(a.type)||typeof a.unit!=='string'||a.unit.length>30||!['confirmed','proposed','unknown'].includes(a.confidence))fail('ENRICHMENT_ATTRIBUTE');
+   const ordinal=a.ordinal??1;if(!Number.isInteger(ordinal)||ordinal<1||ordinal>100||seen.has(a.key+'|'+ordinal))fail('ENRICHMENT_ATTRIBUTE');seen.add(a.key+'|'+ordinal);
+   const t=a.type+'|'+a.unit;if(attrTypes.has(a.key)&&attrTypes.get(a.key)!==t)fail('ENRICHMENT_ATTRIBUTE_CONTRACT');attrTypes.set(a.key,t);
+   if(a.confidence==='unknown'){if(a.value!==null)fail('ENRICHMENT_UNKNOWN_VALUE');}
+   else{
+    if(!sha(a.evidenceSha256))fail('ENRICHMENT_ATTRIBUTE_EVIDENCE');
+    if(a.type==='number'&&(typeof a.value!=='string'||!/^[-]?\d{1,18}(?:\.\d{1,12})?$/.test(a.value)))fail('ENRICHMENT_NUMBER');
+    if(a.type==='text')need(a.value,500);
+    if(a.type==='boolean'&&typeof a.value!=='boolean')fail('ENRICHMENT_BOOLEAN');
+   }
+   attrs.push({specId:spec.materialSpecId,key:a.key,type:a.type,unit:a.unit,ordinal,confidence:a.confidence,value:a.value,evidence:a.confidence==='unknown'?null:a.evidenceSha256});
+  }
+  if(attrs.length>100)fail('ENRICHMENT_ATTRIBUTE_LIMIT');
+  const aliasList=x.aliases??[];if(!Array.isArray(aliasList)||aliasList.length>20)fail('ENRICHMENT_ALIAS_LIMIT');
+  for(const a of aliasList){
+   const name=need(a.name);if(!['ru','hy','en'].includes(a.languageCode)||!sha(a.evidenceSha256))fail('ENRICHMENT_ALIAS');
+   const aliasId='MAL-IMPORT-'+digest([x.materialId,name,a.languageCode]).slice(0,40);
+   if(aliases.some(y=>y.aliasId===aliasId))fail('ENRICHMENT_ALIAS_DUPLICATE');
+   aliases.push({aliasId,materialId:x.materialId,name,languageCode:a.languageCode,evidence:a.evidenceSha256});
+  }
+  map.set(x.materialId,{confirmed,attrs});
+ }
+ return {map,aliases,digest:digest(input)};
+}
+export function materialEnrichmentDigest(input){return digest(input);}
 export function prepareMaterialSnapshot(snapshot,approval){
  if(!snapshot||!approval||!sha(approval.snapshotSha256)||!sha(approval.reconciliationReceiptSha256))fail('REVIEW_REQUIRED');
  const manifest=snapshotManifest(snapshot.tables);
@@ -71,6 +126,10 @@ export function prepareMaterialSnapshot(snapshot,approval){
  const redirect=approval.redirect;
  if(!redirect||!sha(redirect.evidenceSha256)||redirect.from===redirect.to)fail('REDIRECT_REVIEW');
  if(snapshot.sourceSystem!=='SYNTHETIC'&&(redirect.from!=='MAT-2026-0029'||redirect.to!=='MAT-2026-0008'))fail('REDIRECT_POLICY');
+ if(snapshot.sourceSystem!=='SYNTHETIC'){
+  const expected=Array.from({length:29},(_,i)=>'MAT-2026-'+String(i+1).padStart(4,'0')).sort();
+  if(materials.map(m=>m.materialId).sort().join('|')!==expected.join('|'))fail('HISTORICAL_ID_DRIFT');
+ }
  const rawIndex=new Map(materials.map(m=>[m.materialId,m]));
  if(!rawIndex.has(redirect.from)||!rawIndex.has(redirect.to))fail('REDIRECT_REVIEW');
  const index=buildMaterialIndex(materials.map(m=>{
@@ -105,15 +164,16 @@ export function prepareMaterialSnapshot(snapshot,approval){
   return [Number(year),value];
  });
  if(Object.keys(maxima).some(y=>!Object.hasOwn(snapshot.counters,y)))fail('COUNTER_COVERAGE');
- const authorityDigest=digest({checksum,redirect,receipt:approval.reconciliationReceiptSha256});
- return {manifest,checksum,authorityDigest,index,materials,aliases,specs,sourceRefs,counters,redirect,sourceSystem:snapshot.sourceSystem,asOf:snapshot.asOf};
+ const enrichment=ownerEnrichment(approval,index,specs);
+ const authorityDigest=digest({checksum,redirect,receipt:approval.reconciliationReceiptSha256,enrichment:enrichment.digest});
+ return {manifest,checksum,authorityDigest,index,materials,aliases,specs,sourceRefs,counters,redirect,enrichment,sourceSystem:snapshot.sourceSystem,asOf:snapshot.asOf};
 }
 export function materialSnapshotDigest(snapshot){
  return digest({sourceSystem:snapshot.sourceSystem,asOf:snapshot.asOf,manifest:snapshotManifest(snapshot.tables),counters:snapshot.counters});
 }
 async function verifyRows(c,p){
  for(const [table,id,expected,project] of [
-  ['identities','material_id',p.materials,m=>({name:m.materialName,base_unit:m.unit,status:m.materialId===p.redirect.from?'redirect':'active',redirect_to:m.materialId===p.redirect.from?p.redirect.to:null,category_code:m.category,origin:p.sourceSystem})],
+  ['identities','material_id',p.materials,m=>({name:m.materialName,base_unit:m.unit,status:m.materialId===p.redirect.from?'redirect':'active',redirect_to:m.materialId===p.redirect.from?p.redirect.to:null,category_code:p.enrichment.map.get(m.materialId)?.confirmed.categoryCode??m.category,system_code:p.enrichment.map.get(m.materialId)?.confirmed.systemCode??null,product_type:p.enrichment.map.get(m.materialId)?.confirmed.productType??null,manufacturing_material:p.enrichment.map.get(m.materialId)?.confirmed.manufacturingMaterial??null,origin:p.sourceSystem})],
   ['aliases','alias_id',p.aliases,a=>({material_id:a.materialId,original_name:a.aliasName,lookup_key:normalizeMaterialLookup(a.aliasName),origin:p.sourceSystem,status:a.status,evidence_ref:a.sourceRef||null})],
   ['specs','spec_id',p.specs,s=>({material_id:s.materialId,revision:1,origin:p.sourceSystem})],
   ['source_refs','ref_id',p.sourceRefs.map(x=>x.raw),r=>{const f=p.sourceRefs.find(x=>x.raw===r);return {material_id:r.materialId,base_unit:f.recipe.unit,original_card_key:r.cardKey,card_key:f.recipe.cardKey,source_line_id:f.sourceLineId,original_name:f.recipe.name,section:f.recipe.section,recipe_blob:blob,quantity:f.recipe.quantity};}]
@@ -121,11 +181,21 @@ async function verifyRows(c,p){
   const sourceKey={identities:'materialId',aliases:'aliasId',specs:'materialSpecId',source_refs:'cardMaterialRefId'}[table];
   const rows=(await c.query('SELECT * FROM public.mvp_material_'+table)).rows;
   const map=new Map(rows.map(x=>[x[id],x]));
-  if(rows.length!==expected.length)fail('READBACK_COUNT');
+  if(rows.length!==expected.length+(table==='aliases'?p.enrichment.aliases.length:0))fail('READBACK_COUNT');
   for(const item of expected){
    const row=map.get(item[sourceKey]);if(!row||stable(row.legacy_record)!==stable(item))fail('READBACK_SOURCE');
    for(const [k,v] of Object.entries(project(item)))if(row[k]!==v)fail('READBACK_PROJECTION');
   }
+ }
+ const native=(await c.query("SELECT alias_id,material_id,original_name,lookup_key,language_code,evidence_ref,status,origin FROM public.mvp_material_aliases WHERE origin='OWNER_IMPORT'")).rows;
+ if(native.length!==p.enrichment.aliases.length)fail('READBACK_ENRICHMENT_ALIAS');
+ for(const a of p.enrichment.aliases){const n=native.find(r=>r.alias_id===a.aliasId);if(!n||n.material_id!==a.materialId||n.original_name!==a.name||n.lookup_key!==normalizeMaterialLookup(a.name)||n.language_code!==a.languageCode||n.evidence_ref!==a.evidence||n.status!=='active')fail('READBACK_ENRICHMENT_ALIAS');}
+ const attrs=(await c.query('SELECT spec_id,attribute_key,value_type,unit,ordinal,confidence,number_value::text,text_value,boolean_value,evidence_ref FROM public.mvp_material_attributes')).rows;
+ const wanted=[...p.enrichment.map.values()].flatMap(x=>x.attrs);
+ if(attrs.length!==wanted.length)fail('READBACK_ENRICHMENT_ATTR');
+ for(const a of wanted){
+  const n=attrs.find(r=>r.spec_id===a.specId&&r.attribute_key===a.key&&r.ordinal===a.ordinal);
+  if(!n||n.value_type!==a.type||n.unit!==a.unit||n.confidence!==a.confidence||n.evidence_ref!==a.evidence||(n.number_value??n.text_value??n.boolean_value)!==a.value)fail('READBACK_ENRICHMENT_ATTR');
  }
  const seq=(await c.query('SELECT year,last_value::text FROM public.mvp_material_sequences')).rows;
  if(seq.length!==p.counters.length||p.counters.some(([y,n])=>!seq.some(x=>x.year===y&&BigInt(x.last_value)===BigInt(n))))fail('READBACK_COUNTER');
@@ -153,9 +223,17 @@ export async function rehearseMaterialImport({pool,snapshot,approval,importKey})
    if((await c.query('SELECT EXISTS(SELECT 1 FROM public.mvp_material_'+table+') AS occupied')).rows[0].occupied)fail('TARGET_OCCUPIED');
   }
   const sorted=p.materials.slice().sort((a,b)=>Number(a.materialId===p.redirect.from)-Number(b.materialId===p.redirect.from));
-  for(const m of sorted)await c.query('INSERT INTO public.mvp_material_identities(material_id,name,base_unit,category_code,status,redirect_to,origin,legacy_record,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[m.materialId,m.materialName,m.unit,m.category,m.materialId===p.redirect.from?'redirect':'active',m.materialId===p.redirect.from?p.redirect.to:null,p.sourceSystem,JSON.stringify(m),m.createdAt,m.updatedAt]);
+  for(const m of sorted){
+   const x=p.enrichment.map.get(m.materialId)?.confirmed??{};
+   await c.query('INSERT INTO public.mvp_material_identities(material_id,name,base_unit,category_code,system_code,product_type,manufacturing_material,status,redirect_to,origin,legacy_record,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',[m.materialId,m.materialName,m.unit,x.categoryCode??m.category,x.systemCode??null,x.productType??null,x.manufacturingMaterial??null,m.materialId===p.redirect.from?'redirect':'active',m.materialId===p.redirect.from?p.redirect.to:null,p.sourceSystem,JSON.stringify(m),m.createdAt,m.updatedAt]);
+  }
   for(const a of p.aliases)await c.query('INSERT INTO public.mvp_material_aliases(alias_id,material_id,original_name,lookup_key,origin,evidence_ref,status,legacy_record) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[a.aliasId,a.materialId,a.aliasName,normalizeMaterialLookup(a.aliasName),p.sourceSystem,a.sourceRef||null,a.status,JSON.stringify(a)]);
   for(const s of p.specs)await c.query('INSERT INTO public.mvp_material_specs(spec_id,material_id,revision,origin,legacy_record) VALUES($1,$2,1,$3,$4)',[s.materialSpecId,s.materialId,p.sourceSystem,JSON.stringify(s)]);
+  for(const x of p.enrichment.map.values())for(const a of x.attrs){
+   await c.query('INSERT INTO public.mvp_material_attribute_types VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[a.key,a.type,a.unit]);
+   await c.query('INSERT INTO public.mvp_material_attributes(spec_id,attribute_key,value_type,unit,ordinal,confidence,number_value,text_value,boolean_value,evidence_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[a.specId,a.key,a.type,a.unit,a.ordinal,a.confidence,a.type==='number'?a.value:null,a.type==='text'?a.value:null,a.type==='boolean'?a.value:null,a.evidence]);
+  }
+  for(const a of p.enrichment.aliases)await c.query("INSERT INTO public.mvp_material_aliases(alias_id,material_id,original_name,lookup_key,language_code,origin,evidence_ref) VALUES($1,$2,$3,$4,$5,'OWNER_IMPORT',$6)",[a.aliasId,a.materialId,a.name,normalizeMaterialLookup(a.name),a.languageCode,a.evidence]);
   for(const f of p.sourceRefs){const r=f.raw,x=f.recipe;await c.query('INSERT INTO public.mvp_material_source_refs(ref_id,material_id,base_unit,original_card_key,card_key,source_line_id,original_name,section,quantity,recipe_blob,legacy_record) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[r.cardMaterialRefId,r.materialId,x.unit,r.cardKey,x.cardKey,f.sourceLineId,x.name,x.section,x.quantity,blob,JSON.stringify(r)]);}
   for(const [y,n] of p.counters)await c.query('INSERT INTO public.mvp_material_sequences(year,last_value) VALUES($1,$2)',[y,n]);
   await verifyRows(c,p);
