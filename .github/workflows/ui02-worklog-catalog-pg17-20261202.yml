@@ -26,12 +26,12 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       CI: 'true'
-      UI02_SOURCE_SHA: 626baefa9d3fd69a9bf38f2475797317b627704a
+      UI02_SOURCE_SHA: 684ef46c638dd8308fb9f6dfff8c39df04f9db0b
       TEST_DATABASE_URL: postgresql://postgres:synthetic_ui02_only@127.0.0.1:5432/vbos_mvp_ci
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 626baefa9d3fd69a9bf38f2475797317b627704a
+          ref: 684ef46c638dd8308fb9f6dfff8c39df04f9db0b
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
