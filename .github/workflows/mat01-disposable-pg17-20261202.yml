@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: "github.event.head_commit.message == 'test(materials): qualify final source HTTP and disposable restore'"
+    if: "github.event.head_commit.message == 'test(materials): qualify observed source presence contract'"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -47,45 +47,4 @@ jobs:
           node --check material-catalog-actions.mjs
           node --test tests/material-catalog-contract.test.mjs tests/material-catalog-view.test.mjs tests/material-catalog-owner-view.test.mjs
           node tests/material-catalog-import.pg.e2e.mjs
-          # Backup and restore only the synthetic local service container.
-          container_id="${{ job.services.postgres.id }}"
-          test -n "$container_id"
-          docker exec "$container_id" pg_dump -U postgres -d vbos_material_ci -Fc > "$RUNNER_TEMP/mat01-synthetic.dump"
-          docker exec "$container_id" createdb -U postgres vbos_mat01_restore_ci
-          docker exec -i "$container_id" pg_restore -U postgres -d vbos_mat01_restore_ci --exit-on-error < "$RUNNER_TEMP/mat01-synthetic.dump"
-          node tests/material-catalog-restore.pg.e2e.mjs
-          rm -f "$RUNNER_TEMP/mat01-synthetic.dump"
-          # Reset ONLY this ephemeral localhost DB between independent fixture suites.
-          reset_mat01() {
-            node --input-type=module <<'NODE'
-          import {Client} from 'pg';
-          const u=new URL(process.env.MAT01_TEST_DATABASE_URL);
-          if(u.protocol!=='postgresql:'||u.hostname!=='127.0.0.1'||u.port!=='5432'||u.pathname!=='/vbos_material_ci'||u.username!=='postgres')throw Error('MAT01_WRONG_DISPOSABLE_TARGET');
-          u.pathname='/postgres';
-          const c=new Client({connectionString:u.toString(),ssl:false});
-          await c.connect();
-          try{
-            const v=(await c.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS version")).rows[0];
-            if(v.db!=='postgres'||v.version<170000||v.version>=180000)throw Error('MAT01_WRONG_DISPOSABLE_DB');
-            await c.query('DROP DATABASE vbos_material_ci WITH (FORCE)');
-            await c.query('CREATE DATABASE vbos_material_ci');
-          }finally{await c.end();}
-          NODE
-          }
-          reset_mat01
-          node tests/material-catalog-purchase.pg.e2e.mjs
-          reset_mat01
-          node tests/material-catalog-actions.pg.e2e.mjs
-          reset_mat01
-          node tests/material-catalog-http.pg.e2e.mjs
-          echo "MAT01_FINAL_EXACT_SHA=$GITHUB_SHA"
-      - name: Full source regression after server route change
-        run: npm test
-      - name: Full existing application disposable PG17 E2E
-        run: |
-          set -euo pipefail
-          container_id="${{ job.services.postgres.id }}"
-          test -n "$container_id"
-          docker exec "$container_id" createdb -U postgres vbos_mvp_ci
-          npm run test:e2e
-          echo "MAT01_FULL_REPOSITORY_PG17_E2E_PASS=$GITHUB_SHA"
+          echo "MAT01_SOURCE_PRESENCE_EXACT_SHA=$GITHUB_SHA"

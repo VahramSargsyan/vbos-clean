@@ -14,7 +14,7 @@ const pool=new Pool({connectionString:url.toString(),ssl:false});
 const ddl=readFileSync(new URL('../migrations/material_catalog_v1_CANDIDATE_TEST_ONLY.sql',import.meta.url),'utf8');
 const stamp='2099-01-01T00:00:00.000Z',common={createdAt:stamp,updatedAt:stamp,status:'active',clientRequestId:'SYNTHETIC'};
 const key=(n,u)=>[n,u].map(x=>x.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()).join('|');
-const recipes=sourceRecipeRows(),t={EstimatorMaterials:[],EstimatorMaterialAliases:[],EstimatorMaterialSpecs:[],EstimatorCardMaterialRefs:[],EstimatorSuppliers:[],EstimatorMaterialVariants:[],EstimatorMaterialPriceFacts:[],EstimatorCardMaterials:[],EstimatorBrands:[],EstimatorMaterialPriceHistory:[]};
+const recipes=sourceRecipeRows(),t={EstimatorMaterials:[],EstimatorMaterialAliases:[],EstimatorMaterialSpecs:[],EstimatorCardMaterialRefs:[],EstimatorSuppliers:[],EstimatorMaterialVariants:[],EstimatorMaterialPriceFacts:[],EstimatorCardMaterials:[],EstimatorBrands:[],EstimatorMaterialPriceHistory:null};
 const id=(p,n)=>p+'-2099-'+String(n).padStart(4,'0');
 const byName=new Map();
 for(const x of recipes){
@@ -43,6 +43,14 @@ try{
  const changed=structuredClone(snapshot);changed.tables.EstimatorMaterials[0].notes='changed';
  assert.throws(()=>prepare(changed),/SNAPSHOT_DRIFT/);
  assert.equal(compareMaterialSnapshots(snapshot,structuredClone(snapshot)).equal,true);
+ const present=structuredClone(snapshot);present.tables.EstimatorMaterialPriceHistory=[];
+ assert.notEqual(materialSnapshotDigest(present),materialSnapshotDigest(snapshot));
+ assert.deepEqual(compareMaterialSnapshots(snapshot,present).differences,[{table:'EstimatorMaterialPriceHistory',id:null,field:'__PRESENCE__'}]);
+ assert.equal(prepare(snapshot).manifest.EstimatorMaterialPriceHistory.presence,'ABSENT');
+ const unobserved=structuredClone(snapshot);delete unobserved.tables.EstimatorMaterialPriceHistory;
+ assert.throws(()=>materialSnapshotDigest(unobserved),/TABLE_COVERAGE/);
+ const nonempty=structuredClone(snapshot);nonempty.tables.EstimatorMaterialPriceHistory=[{x:'unexpected'}];
+ assert.throws(()=>materialSnapshotDigest(nonempty),/NONEMPTY_UNSUPPORTED_TABLE/);
  const compared=compareMaterialSnapshots(snapshot,changed);assert.equal(compared.equal,false);assert.deepEqual(compared.differences,[{table:'EstimatorMaterials',id:t.EstimatorMaterials[0].materialId,field:'notes'}]);
  const badEnrichment=structuredClone(approval);badEnrichment.enrichment[0].classification.manufacturingMaterial.confidence='proposed';badEnrichment.enrichmentSha256=materialEnrichmentDigest(badEnrichment.enrichment);assert.throws(()=>prepare(snapshot,badEnrichment),/UNCONFIRMED_CLASSIFICATION/);
  const missing=structuredClone(snapshot);delete missing.tables.EstimatorMaterials[0].notes;

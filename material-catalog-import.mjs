@@ -14,7 +14,8 @@ const schema={
  EstimatorMaterialSpecs:['materialSpecId','materialId','createdAt','updatedAt','status','systemCode','classCode','subtypeCode','diameter','materialTypeCode','structureKey','sourceType','notes','clientRequestId','angleDeg'],
  EstimatorCardMaterialRefs:['cardMaterialRefId','createdAt','updatedAt','status','refKey','cardKey','materialLineId','sourceMaterialKey','materialId','sourceType','sourceRef','clientRequestId']
 };
-const emptyTables=['EstimatorSuppliers','EstimatorMaterialVariants','EstimatorMaterialPriceFacts','EstimatorCardMaterials','EstimatorBrands','EstimatorMaterialPriceHistory'];
+const emptyTables=['EstimatorSuppliers','EstimatorMaterialVariants','EstimatorMaterialPriceFacts','EstimatorCardMaterials','EstimatorBrands'];
+const absentTable='EstimatorMaterialPriceHistory';
 const ids=['materialId','aliasId','materialSpecId','cardMaterialRefId'];
 const keys=Object.keys(schema);
 const need=(v,max=500)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('TEXT');return v;};
@@ -41,7 +42,7 @@ export function sourceRecipeRows(){
  return result;
 }
 export function snapshotManifest(tables){
- if(!tables||typeof tables!=='object'||Array.isArray(tables)||Object.keys(tables).sort().join('|')!==keys.concat(emptyTables).sort().join('|'))fail('TABLE_COVERAGE');
+ if(!tables||typeof tables!=='object'||Array.isArray(tables)||Object.keys(tables).sort().join('|')!==keys.concat(emptyTables,absentTable).sort().join('|'))fail('TABLE_COVERAGE');
  const out={};
  for(let i=0;i<keys.length;i++){
   const k=keys[i],rows=tables[k],id=ids[i];
@@ -57,6 +58,10 @@ export function snapshotManifest(tables){
   out[k]={count:rows.length,sha256:digest(rows.slice().sort((a,b)=>a[id]<b[id]?-1:a[id]>b[id]?1:0))};
  }
  for(const k of emptyTables){if(!Array.isArray(tables[k])||tables[k].length!==0)fail('NONEMPTY_UNSUPPORTED_TABLE');out[k]={count:0,sha256:digest([])};}
+ // Null means proven absent in provider metadata, [] means present and empty.
+ // Do not silently treat absence as a successful empty-table query.
+ if(tables[absentTable]!==null&&(!Array.isArray(tables[absentTable])||tables[absentTable].length))fail('NONEMPTY_UNSUPPORTED_TABLE');
+ out[absentTable]=tables[absentTable]===null?{presence:'ABSENT',count:null,sha256:null}:{presence:'PRESENT',count:0,sha256:digest([])};
  return out;
 }
 // Private comparison: no values are returned in mismatch reports. Null and
@@ -73,6 +78,7 @@ export function compareMaterialSnapshots(left,right){
   }
  }
  for(const year of new Set([...Object.keys(left.counters||{}),...Object.keys(right.counters||{})]))if(left.counters?.[year]!==right.counters?.[year])differences.push({table:'COUNTERS',id:year,field:'lastValue'});
+ if(a[absentTable].presence!==b[absentTable].presence)differences.push({table:absentTable,id:null,field:'__PRESENCE__'});
  const receiptSha256=digest({left:materialSnapshotDigest(left),right:materialSnapshotDigest(right),differences});
  return {equal:differences.length===0,comparedFields,differences,receiptSha256,leftManifest:a,rightManifest:b};
 }
@@ -127,6 +133,7 @@ export function prepareMaterialSnapshot(snapshot,approval){
  if(!redirect||!sha(redirect.evidenceSha256)||redirect.from===redirect.to)fail('REDIRECT_REVIEW');
  if(snapshot.sourceSystem!=='SYNTHETIC'&&(redirect.from!=='MAT-2026-0029'||redirect.to!=='MAT-2026-0008'))fail('REDIRECT_POLICY');
  if(snapshot.sourceSystem!=='SYNTHETIC'){
+  if(snapshot.tables[absentTable]!==null)fail('SOURCE_SCHEMA_DRIFT');
   const expected=Array.from({length:29},(_,i)=>'MAT-2026-'+String(i+1).padStart(4,'0')).sort();
   if(materials.map(m=>m.materialId).sort().join('|')!==expected.join('|'))fail('HISTORICAL_ID_DRIFT');
  }
