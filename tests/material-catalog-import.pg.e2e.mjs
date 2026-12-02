@@ -4,6 +4,10 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {Pool} from 'pg';
 import {sourceRecipeRows,materialSnapshotDigest,prepareMaterialSnapshot,rehearseMaterialImport} from '../material-catalog-import.mjs';
+import {materialCatalogAction} from '../material-catalog-actions.mjs';
+import {estimatorCardsRead,estimatorCardAction} from '../estimator-cards.mjs';
+import {calculatePlumbingEstimateBatch} from '../public/estimate-plumbing.mjs';
+class ApiError extends Error{constructor(status,message){super(message);this.status=status;}}
 const url=new URL(process.env.MAT01_IMPORT_TEST_DATABASE_URL||'');
 if(url.hostname!=='127.0.0.1'||url.pathname!=='/vbos_material_ci'||url.protocol!=='postgresql:')throw Error('DISPOSABLE_ONLY');
 const pool=new Pool({connectionString:url.toString(),ssl:false});
@@ -66,4 +70,48 @@ try{
  await pool.query("UPDATE public.mvp_material_identities SET legacy_record=jsonb_set(legacy_record,'{notes}','\"tampered\"') WHERE material_id=$1",[t.EstimatorMaterials[0].materialId]);
  await assert.rejects(run(),/READBACK_SOURCE/);
  console.log('MAT01_PRIVATE_IMPORT_SYNTHETIC_29_28_29_29_84_FULL_FIELD_REPLAY_ROLLBACK_PASS');
+ await pool.query(readFileSync(new URL('../migrations/0035_estimator_card_editor_TEST_ONLY.sql',import.meta.url),'utf8'));
+ const cards=()=>estimatorCardsRead({pool,AppError:ApiError});
+ const initial=await cards();
+ assert.equal(initial.items.filter(x=>x.recipeMode==='SOURCE').flatMap(x=>x.materials).filter(x=>x.materialId&&x.sourceLineId).length,84);
+ const initialCard=initial.items.find(x=>x.cardKey==='WC');
+ assert.equal(initialCard.materials.length,9);
+ const line=initialCard.materials[0];
+ const calc=(items,key)=>calculatePlumbingEstimateBatch({tariff:'ECONOM',cards:[{cardKey:key,quantity:1,install:true,water:true,sewer:false}],cardCatalog:items,includeMaterials:true});
+ for(const key of new Set(recipes.map(r=>r.cardKey))){
+  const a=calc(initial.items,key),b=calc([],key);
+  assert.deepEqual(a.groups[0].lines,b.groups[0].lines);
+ }
+ const historical=JSON.stringify(calc(initial.items,'WC'));
+ // Seed an isolated saved-snapshot sentinel: catalog and recipe operations must not touch it.
+ await pool.query("CREATE TABLE public.mat01_test_saved_estimate(id int PRIMARY KEY,snapshot jsonb); INSERT INTO public.mat01_test_saved_estimate VALUES(1,'{}')");
+ await pool.query('UPDATE public.mat01_test_saved_estimate SET snapshot=$1 WHERE id=1',[historical]);
+ const action=(type,payload,requestKey=randomUUID())=>materialCatalogAction({pool,authorizeOwner:()=>true,actorId:'synthetic-owner',requestKey,type,payload:{evidenceRef:'synthetic evidence',...payload}});
+ const draftPayload={proposalType:'RECIPE_NORM',materialId:line.canonicalMaterialId,cardKey:'WC',baseRevision:0,payload:{description:'Synthetic measured use',workEvidenceRef:'synthetic work record',proposedQuantity:'2',sourceLineId:line.sourceLineId}};
+ await assert.rejects(action('proposal_draft',draftPayload),/MATERIAL_WRITER_BLOCKED/);
+ await pool.query("UPDATE public.mvp_material_authority SET phase='CLEAN',fence_receipt_sha256=repeat('b',64) WHERE id=1");
+ const draft=await action('proposal_draft',draftPayload);
+ const applyPayload={proposalId:draft.proposalId,proposalDigest:draft.proposalDigest,confirmed:true};
+ assert.equal((await cards()).items.find(x=>x.cardKey==='WC').revision,0);
+ await pool.query("CREATE FUNCTION public.mat01_test_recipe_abort() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SYNTHETIC_RECIPE_ABORT'; END $$");
+ await pool.query("CREATE TRIGGER mat01_test_recipe_abort BEFORE INSERT ON public.mvp_material_catalog_events FOR EACH ROW EXECUTE FUNCTION public.mat01_test_recipe_abort()");
+ const applyKey=randomUUID();
+ await assert.rejects(action('proposal_apply',applyPayload,applyKey),/SYNTHETIC_RECIPE_ABORT/);
+ assert.equal((await cards()).items.find(x=>x.cardKey==='WC').revision,0);
+ assert.equal((await pool.query('SELECT status FROM public.mvp_material_proposals WHERE proposal_id=$1',[draft.proposalId])).rows[0].status,'DRAFT');
+ await pool.query('DROP TRIGGER mat01_test_recipe_abort ON public.mvp_material_catalog_events; DROP FUNCTION public.mat01_test_recipe_abort()');
+ assert.equal((await action('proposal_apply',applyPayload,applyKey)).proposalStatus,'APPLIED');
+ assert.equal((await action('proposal_apply',applyPayload,applyKey)).deduplicated,true);
+ const after=await cards(),wc=after.items.find(x=>x.cardKey==='WC');
+ assert.equal(wc.revision,1);assert.equal(wc.recipeMode,'OWNER_OVERRIDE');
+ assert.equal(wc.materials[0].quantity,'2.000');assert.equal(wc.materials[0].materialId,line.materialId);
+ assert.equal(wc.materials[0].section,line.section);
+ assert.equal(calc(after.items,'WC').groups[0].lines.find(x=>x.description===line.name).quantity,'2.000');
+ const stale=await action('proposal_draft',draftPayload);
+ await assert.rejects(action('proposal_apply',{proposalId:stale.proposalId,proposalDigest:stale.proposalDigest,confirmed:true}),/STALE_RECIPE_REVISION/);
+ assert.deepEqual((await pool.query('SELECT snapshot FROM public.mat01_test_saved_estimate WHERE id=1')).rows[0].snapshot,JSON.parse(historical));
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.mvp_material_source_refs')).rows[0].n,84);
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.mvp_estimator_card_requests')).rows[0].n,1);
+ console.log('MAT01_84_LINKS_11_CARD_PARITY_CANONICAL_RECIPE_WRITER_ATOMIC_ROLLBACK_PASS');
+
 }finally{await pool.end();}

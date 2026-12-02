@@ -68,3 +68,26 @@ export async function materialCatalogDetail({pool,params,authorizeOwner}){
   return {ready:true,authority,requestedId:requested,material,section,items:page.map(({row_key,...item})=>section==='proposals'?{...item,proposal_digest:proposalDigest(item)}:item),nextCursor};
  }catch(e){try{await client.query('ROLLBACK');}catch{}throw e;}finally{client.release();}
 }
+
+// Bounded owner lookup for pickers and review queue; no raw legacy export.
+export async function materialCatalogLookup({pool,params,authorizeOwner}){
+ await owner(authorizeOwner);
+ const kind=param(params,'kind'),q=param(params,'q',500),limit=size(params),cursor=param(params,'cursor',120);
+ const sql={
+  suppliers:"SELECT supplier_id AS row_key,supplier_id AS id,name AS label FROM public.mvp_material_suppliers",
+  manufacturers:"SELECT manufacturer_id AS row_key,manufacturer_id AS id,name AS label FROM public.mvp_material_manufacturers",
+  variants:"SELECT variant_id AS row_key,variant_id AS id,name||' · '||material_id AS label,material_id FROM public.mvp_material_variants",
+  offers:"SELECT offer_id AS row_key,offer_id AS id,original_name||' · '||coalesce(supplier_sku,'') AS label,material_id,supplier_id FROM public.mvp_material_offers",
+  proposals:"SELECT proposal_id::text AS row_key,proposal_id::text AS id,proposal_type||' · '||coalesce(material_id,card_key,'новый материал') AS label,proposal_id,proposal_type,material_id,card_key,base_revision,payload,evidence_ref,created_by,status FROM public.mvp_material_proposals WHERE status='DRAFT'"
+ };
+ if(!Object.hasOwn(sql,kind))fail(400,'INVALID_LOOKUP');
+ const c=await pool.connect();
+ try{
+  await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  const authority=await phase(c);
+  const rows=(await c.query("SELECT * FROM ("+sql[kind]+") x WHERE row_key>$1 AND ($2='' OR position(lower($2) in lower(label))>0 OR position(lower($2) in lower(id))>0) ORDER BY row_key LIMIT $3",[cursor,q,limit+1])).rows;
+  const page=rows.slice(0,limit);
+  await c.query('COMMIT');
+  return {ready:true,authority,items:page.map(({row_key,...x})=>kind==='proposals'?{...x,proposal_digest:proposalDigest(x)}:x),nextCursor:rows.length>limit?page.at(-1).row_key:null};
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+}

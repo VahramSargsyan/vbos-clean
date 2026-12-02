@@ -97,6 +97,12 @@ async function materialSourceMetadata(db,items,AppError){
 }
 async function validateLinkedRecipe(db,materials,AppError){
  const lines=new Set();
+ if(materials.some(m=>m.materialId)){
+  const exists=(await db.query("SELECT to_regclass('public.mvp_material_authority') AS ref")).rows[0]?.ref;
+  if(!exists)fail(AppError,409,'Каталог материалов не установлен.');
+  const phase=(await db.query("SELECT phase FROM public.mvp_material_authority WHERE id=1")).rows[0]?.phase;
+  if(phase!=='CLEAN')fail(AppError,409,'Запись связанных рецептов пока закрыта.');
+ }
  for(const m of materials){
   if(m.sourceLineId){if(lines.has(m.sourceLineId))fail(AppError,400,'Повтор ID строки рецепта.');lines.add(m.sourceLineId);}
   if(!m.materialId)continue;

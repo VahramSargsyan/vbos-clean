@@ -21,7 +21,7 @@ import {estimateRead,estimateDraftAction} from './estimate-drafts.mjs';
 import {estimateAcceptHandoff} from './estimate-handoff.mjs';
 import {estimatorCardsRead,estimatorCardAction} from './estimator-cards.mjs';
 import {estimatorPricebookRead,estimatorPricebookAction} from './estimator-pricebook.mjs';
-import {materialCatalogPage,materialCatalogDetail} from './material-catalog-read.mjs';
+import {materialCatalogPage,materialCatalogDetail,materialCatalogLookup} from './material-catalog-read.mjs';
 import {commitMaterialPurchase} from './material-catalog-purchase.mjs';
 import {materialCatalogAction} from './material-catalog-actions.mjs';
 import {createLeadForExistingClient} from './crm-lead-intake.mjs';
@@ -777,13 +777,13 @@ async function handler(req,res){
    if(pathname==='/api/estimates'&&req.method==='GET')return json(res,200,await estimateRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));
    if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError}));
    // MAT-01: owner-only catalog reads and purchase registration; no automatic activation.
-   if((req.method==='GET'&&['/api/estimator/materials','/api/estimator/materials/detail'].includes(pathname))||
+   if((req.method==='GET'&&['/api/estimator/materials','/api/estimator/materials/detail','/api/estimator/materials/lookup'].includes(pathname))||
       (req.method==='POST'&&['/api/estimator/materials/purchase','/api/estimator/materials/action'].includes(pathname))){
     try{
      const authorizeOwner=()=>sessionValid(req);
      if(req.method==='GET'){
       const params=new URL(req.url,'http://localhost').searchParams;
-      const read=pathname.endsWith('/detail')?materialCatalogDetail:materialCatalogPage;
+      const read=pathname.endsWith('/detail')?materialCatalogDetail:pathname.endsWith('/lookup')?materialCatalogLookup:materialCatalogPage;
       return json(res,200,await read({pool,params,authorizeOwner}));
      }
      if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
