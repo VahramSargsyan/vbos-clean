@@ -860,6 +860,43 @@ function plumbingWorkspace(lead){
 // Preview never writes; associating a Lead enables the existing owner-only
 // PostgreSQL Estimate draft/save flow without adding a financial writer.
 var estimatorSubtab='calculator';
+var materialCatalogUI={module:null,filters:{status:'active'},items:[],nextCursor:null,detail:null,loading:false,loaded:false,error:'',authority:null};
+function materialRenderIfOpen(){
+ if(tab==='estimator'&&estimatorSubtab==='materials')render();
+}
+async function loadMaterialCatalog(append=false){
+ const s=materialCatalogUI;
+ if(s.loading)return;
+ s.loading=true;s.error='';if(!append){s.detail=null;s.items=[];s.nextCursor=null;s.loaded=false;}
+ materialRenderIfOpen();
+ try{
+  s.module??=await import('/material-catalog-view.mjs');
+  const p=new URLSearchParams(s.filters);
+  if(append&&s.nextCursor)p.set('cursor',s.nextCursor);
+  const r=await api('/api/estimator/materials?'+p.toString());
+  if(r?.ready!==true||!Array.isArray(r.items))throw Error('Каталог не готов.');
+  s.items=append?s.items.concat(r.items):r.items;s.nextCursor=r.nextCursor;s.loaded=true;s.authority=r.authority;
+ }catch(e){s.error=String(e.message||e);}
+ finally{s.loading=false;materialRenderIfOpen();}
+}
+async function loadMaterialDetail(id,section='identities',append=false){
+ const s=materialCatalogUI;
+ if(s.loading)return;
+ s.loading=true;s.error='';materialRenderIfOpen();
+ try{
+  const p=new URLSearchParams({materialId:id,section});
+  if(append&&s.detail?.nextCursor)p.set('cursor',s.detail.nextCursor);
+  const r=await api('/api/estimator/materials/detail?'+p.toString());
+  if(r?.ready!==true||!r.material||!Array.isArray(r.items))throw Error('Карточка не готова.');
+  if(append)r.items=s.detail.items.concat(r.items);
+  s.detail=r;
+ }catch(e){s.error=String(e.message||e);}
+ finally{s.loading=false;materialRenderIfOpen();}
+}
+function materialEstimatorMarkup(){
+ const s=materialCatalogUI;
+ return s.module?s.module.materialCatalogMarkup(s):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>';
+}
 var estimatorCardState={loaded:false,loading:false,error:'',items:[],editor:null,requestKey:null,saving:false};
 function estimatorCardCatalog(){return estimatorCardState.loaded?estimatorCardState.items:[];}
 async function loadEstimatorCards(force=false){
@@ -1110,11 +1147,12 @@ function estimatorSaveVisibleWizard(){
 function estimatorView(){
  const active=estimatorSubtab;
  const nav='<nav class="estimator-legacy-tabs" aria-label="Вкладки калькуляции">'+
-  [['calculator','Расчёт'],['prices','Цены'],['cards','Карточки']].map(([code,title])=>
+  [['calculator','Расчёт'],['prices','Цены'],['cards','Карточки'],['materials','Материалы']].map(([code,title])=>
    '<button type="button" data-estimator-subtab="'+code+'" class="'+(active===code?'active':'')+
    '" aria-current="'+(active===code?'page':'false')+'">'+title+'</button>').join('')+'</nav>';
  const head='<header class="estimator-section-head"><h1>Калькуляция</h1>'+
   '<p class="muted">Смета сантехнических работ · старый Estimator</p></header>'+nav;
+ if(active==='materials')return head+materialEstimatorMarkup();
  const mod=plumbingUI.module;
  if(!mod)return head+'<section class="card"><p class="muted" role="status">'+
   esc(plumbingUI.error||'Загружаю карточки и правила расчёта…')+'</p>'+
@@ -3385,6 +3423,9 @@ $('#content').addEventListener('submit',async e=>{
  if(e.target.matches('[data-knowledge-form]'))return; // SOP owns its form
  e.preventDefault();
  const f=e.target;
+ if(tab==='estimator'&&estimatorSubtab==='materials'&&f.id==='materialCatalogSearch'){
+  materialCatalogUI.filters=Object.fromEntries(new FormData(f));await loadMaterialCatalog(false);return;
+ }
  if(f.matches('[data-workflow-day-start]')){await workFlowModalSubmitDay(f,'start');return;}
  if(f.matches('[data-workflow-day-finish]')){await workFlowModalSubmitDay(f,'finish');return;}
  if(f.matches('[data-workflow-finish-presence-stop]')){
@@ -3856,6 +3897,15 @@ $('#content').addEventListener('click',async e=>{
  }
  if(e.target.closest('button[data-crm-interaction-more]')){await loadCrmInteractions(true);return;}
  if(tab==='estimator'){
+  if(estimatorSubtab==='materials'){
+   const s=materialCatalogUI,open=e.target.closest('button[data-mat-open]'),part=e.target.closest('button[data-mat-section]');
+   if(e.target.closest('button[data-mat-reload]')){await loadMaterialCatalog(false);return;}
+   if(e.target.closest('button[data-mat-more]')){if(s.nextCursor)await loadMaterialCatalog(true);return;}
+   if(e.target.closest('button[data-mat-back]')){s.detail=null;s.error='';render();return;}
+   if(open){await loadMaterialDetail(open.dataset.matOpen);return;}
+   if(part&&s.detail){await loadMaterialDetail(s.detail.requestedId,part.dataset.matSection);return;}
+   if(e.target.closest('button[data-mat-detail-more]')&&s.detail?.nextCursor){await loadMaterialDetail(s.detail.requestedId,s.detail.section,true);return;}
+  }
   if(e.target.closest('button[data-est-price-retry]')){
    void loadEstimatorPricebook(true);return;
   }
@@ -3941,9 +3991,9 @@ $('#content').addEventListener('click',async e=>{
  const estimatorSubtabButton=e.target.closest('button[data-estimator-subtab]');
  if(estimatorSubtabButton){
   const choice=estimatorSubtabButton.dataset.estimatorSubtab;
-  if(!['calculator','prices','cards'].includes(choice))return;
+  if(!['calculator','prices','cards','materials'].includes(choice))return;
   try{estimatorSaveVisibleWizard();}catch(error){plumbingShowStepError(error);return;}
-  estimatorSubtab=choice;render();if(choice==='prices')void loadEstimatorPricebook();window.scrollTo(0,0);return;
+  estimatorSubtab=choice;render();if(choice==='prices')void loadEstimatorPricebook();if(choice==='materials'&&!materialCatalogUI.loaded)void loadMaterialCatalog();window.scrollTo(0,0);return;
  }
  if(e.target.closest('button[data-estimator-retry]')){
   plumbingUI.error='';void ensurePlumbingCalculator();return;

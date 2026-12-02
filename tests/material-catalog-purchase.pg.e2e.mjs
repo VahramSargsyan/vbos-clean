@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {Pool} from 'pg';
 import {commitMaterialPurchase,normalizePurchase} from '../material-catalog-purchase.mjs';
+import {materialCatalogPage,materialCatalogDetail} from '../material-catalog-read.mjs';
 const url=new URL(process.env.MAT01_TEST_DATABASE_URL||'');
 if(url.protocol!=='postgresql:'||url.hostname!=='127.0.0.1'||url.pathname!=='/vbos_material_ci')throw Error('MAT01_DISPOSABLE_ONLY');
 const pool=new Pool({connectionString:url.toString(),ssl:false});
@@ -70,4 +71,19 @@ try{
  }finally{await isolated.query('ROLLBACK');isolated.release();}
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.mvp_material_purchases')).rows[0].n,3);
  console.log('MAT01_REDIRECT_AUTHORITY_PACK_PURCHASE_REPLAY_RACE_ROLLBACK_PRICE_HISTORY_PASS');
+ const page=p=>materialCatalogPage({pool,params:new URLSearchParams(p),authorizeOwner:()=>true});
+ const detail=p=>materialCatalogDetail({pool,params:new URLSearchParams(p),authorizeOwner:()=>true});
+ assert.equal((await page({q:'ՏԵՍՏ'})).items.length,2);
+ assert.equal((await page({q:'SKU1'})).items[0].material_id,a);
+ assert.equal((await page({q:b})).items[0].material_id,a);
+ const firstPage=await page({limit:'1'});
+ assert.equal(firstPage.items.length,1);assert.ok(firstPage.nextCursor);
+ assert.equal((await page({limit:'1',cursor:firstPage.nextCursor})).items[0].material_id,c);
+ const historic=await detail({materialId:b,section:'references'});
+ assert.equal(historic.material.material_id,a);assert.equal(historic.items[0].material_id,b);
+ const pricePage=await detail({materialId:a,section:'prices',limit:'1'});
+ assert.equal(pricePage.items.length,1);assert.ok(pricePage.nextCursor);
+ assert.notEqual((await detail({materialId:a,section:'prices',limit:'1',cursor:pricePage.nextCursor})).items[0].purchase_id,pricePage.items[0].purchase_id);
+ await assert.rejects(materialCatalogPage({pool,params:new URLSearchParams(),authorizeOwner:()=>false}),e=>e.status===403);
+ console.log('MAT01_CATALOG_SEARCH_PAGING_HISTORICAL_DETAIL_PASS');
 }finally{await pool.end();}
