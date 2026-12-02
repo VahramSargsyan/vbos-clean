@@ -17,7 +17,7 @@ export async function applyMaterialRecipeProposal(client,proposal){
  const materials=card.materials.map(({canonicalMaterialId,...row})=>({...row}));
  if(proposal.proposal_type==='RECIPE_COMPONENT'){
   if(!p.section||!p.proposedQuantity)fail('COMPONENT_SECTION_AND_QUANTITY_REQUIRED');
-  if(materials.some(x=>x.materialId===m.material_id))fail('POTENTIAL_DUPLICATE_COMPONENT_REVIEW_REQUIRED');
+  if(card.materials.some(x=>(x.canonicalMaterialId??x.materialId)===m.material_id))fail('POTENTIAL_DUPLICATE_COMPONENT_REVIEW_REQUIRED');
   materials.push({name:m.name,unit:m.base_unit,section:p.section,quantity:p.proposedQuantity,materialId:m.material_id,sourceLineId:'OWNER:'+randomUUID()});
  }else{
   const matches=materials.filter(x=>x.sourceLineId===p.sourceLineId);

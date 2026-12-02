@@ -77,7 +77,14 @@ try{
  const purchase=await commitMaterialPurchase({pool,authorizeOwner:()=>true,actorId:'synthetic-owner',requestKey:randomUUID(),raw});
  assert.equal(purchase.saved,true);
  assert.equal((await pool.query("SELECT normalized_quantity::text AS q FROM public.mvp_material_purchase_lines WHERE purchase_id=$1",[purchase.purchaseId])).rows[0].q,'6');
- assert.equal((await pool.query("SELECT count(*)::int AS n FROM public.mvp_material_catalog_events WHERE action='material_update'")).rows[0].n,1);
+ const duplicate=await run('proposal_draft',{proposalType:'DUPLICATE',materialId:b.materialId,baseRevision:1,payload:{otherMaterialId:a.materialId,targetRevision:6,reason:'Synthetic same fitting confirmed'}});
+ const duplicateResult=await run('proposal_apply',{proposalId:duplicate.proposalId,proposalDigest:duplicate.proposalDigest,confirmed:true});
+ assert.equal(duplicateResult.proposalStatus,'APPLIED');
+ assert.equal((await pool.query('SELECT redirect_to FROM public.mvp_material_identities WHERE material_id=$1',[b.materialId])).rows[0].redirect_to,a.materialId);
+ const other=await run('material_create',{name:'Another synthetic fitting',baseUnit:'шт'});
+ const unsafe=await run('proposal_draft',{proposalType:'DUPLICATE',materialId:a.materialId,baseRevision:6,payload:{otherMaterialId:other.materialId,targetRevision:1,reason:'Has dependencies'}});
+ await assert.rejects(run('proposal_apply',{proposalId:unsafe.proposalId,proposalDigest:unsafe.proposalDigest,confirmed:true}),/DUPLICATE_DEPENDENCIES_REQUIRE_REVIEW/);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM public.mvp_material_catalog_events WHERE action='material_update'")).rows[0].n,1);
  await assert.rejects(pool.query("DELETE FROM public.mvp_material_catalog_events WHERE request_key=$1",[key]),/MAT01_IMMUTABLE_PURCHASE/);
  assert.equal((await pool.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public' AND (tablename LIKE '%finance%' OR tablename LIKE '%stock%' OR tablename LIKE '%warehouse%')")).rows[0].n,0);
  console.log('MAT01_NATIVE_CATALOG_SEQUENCE_REVISION_ALIAS_SPEC_SUPPLIER_PACK_PROPOSAL_SHARED_LEDGER_PASS');

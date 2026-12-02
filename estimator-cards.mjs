@@ -79,6 +79,8 @@ async function materialSourceMetadata(db,items,AppError){
  const exists=(await db.query("SELECT to_regclass('public.mvp_material_source_refs') AS ref")).rows[0]?.ref;
  if(!exists)return items;
  const refs=(await db.query("SELECT f.card_key,f.source_line_id,f.original_name,f.base_unit,f.section,f.quantity::text,f.material_id,coalesce(m.redirect_to,m.material_id) AS canonical_id FROM public.mvp_material_source_refs f JOIN public.mvp_material_identities m USING(material_id) ORDER BY f.ref_id")).rows;
+ const linkedIds=[...new Set(items.filter(c=>c.recipeMode==='OWNER_OVERRIDE').flatMap(c=>c.materials.map(m=>m.materialId).filter(Boolean)))];
+ const canonical=new Map(linkedIds.length?(await db.query("SELECT material_id,coalesce(redirect_to,material_id) AS canonical_id FROM public.mvp_material_identities WHERE material_id=ANY($1::text[])",[linkedIds])).rows.map(x=>[x.material_id,x.canonical_id]):[]);
  for(const card of items){
   if(card.recipeMode==='SOURCE'&&card.sourceType==='SYSTEM'){
    const rows=refs.filter(f=>f.card_key===card.cardKey);
@@ -90,19 +92,26 @@ async function materialSourceMetadata(db,items,AppError){
     const f=matches[0];return {...m,section:f.section,materialId:f.material_id,canonicalMaterialId:f.canonical_id,sourceLineId:f.source_line_id};
    });
   }else if(card.recipeMode==='OWNER_OVERRIDE'){
-   card.materials=card.materials.map((m,i)=>({...m,sourceLineId:m.sourceLineId||'OWNER:'+card.cardKey+':'+card.revision+':'+i}));
+   card.materials=card.materials.map((m,i)=>{
+    if(m.materialId&&!canonical.has(m.materialId))fail(AppError,409,'Исторический ID связанного материала отсутствует.');
+    return {...m,...(m.materialId?{canonicalMaterialId:canonical.get(m.materialId)}:{}),sourceLineId:m.sourceLineId||'OWNER:'+card.cardKey+':'+card.revision+':'+i};
+   });
   }
  }
  return items;
 }
-async function validateLinkedRecipe(db,materials,AppError){
- const lines=new Set();
+async function lockLinkedRecipeAuthority(db,materials,AppError){
  if(materials.some(m=>m.materialId)){
   const exists=(await db.query("SELECT to_regclass('public.mvp_material_authority') AS ref")).rows[0]?.ref;
   if(!exists)fail(AppError,409,'Каталог материалов не установлен.');
-  const phase=(await db.query("SELECT phase FROM public.mvp_material_authority WHERE id=1")).rows[0]?.phase;
+  const phase=(await db.query("SELECT phase FROM public.mvp_material_authority WHERE id=1 FOR SHARE")).rows[0]?.phase;
   if(phase!=='CLEAN')fail(AppError,409,'Запись связанных рецептов пока закрыта.');
+  // Same order as catalog writer: authority -> material lock -> estimator lock.
+  await db.query('SELECT pg_advisory_xact_lock(20261202,4801)');
  }
+}
+async function validateLinkedRecipe(db,materials,AppError){
+ const lines=new Set();
  for(const m of materials){
   if(m.sourceLineId){if(lines.has(m.sourceLineId))fail(AppError,400,'Повтор ID строки рецепта.');lines.add(m.sourceLineId);}
   if(!m.materialId)continue;
@@ -160,6 +169,7 @@ export async function estimatorCardAction({pool,type,p,key,AppError,transactionC
    if(!old||old.action!==type||old.payload_sha256!==digest)fail(AppError,409,'Ключ сохранения уже использован для другой карточки.');
    if(!transactionClient)await client.query('COMMIT');return {...old.response,deduplicated:true};
   }
+  if(definition)await lockLinkedRecipeAuthority(client,definition.materials,AppError);
   await client.query('SELECT pg_advisory_xact_lock(20261114,3501)');
   let current=null;
   if(cardKey){

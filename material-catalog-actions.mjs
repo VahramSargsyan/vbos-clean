@@ -75,7 +75,7 @@ const normalize=(type,p)=>{
    // Draft only. Purchase evidence alone is not consumption evidence.
    payload={description:txt(raw.description,2000),workEvidenceRef:opt(raw.workEvidenceRef,500),proposedQuantity:raw.proposedQuantity==null?null:decimal(raw.proposedQuantity,true),sourceLineId:opt(raw.sourceLineId,500),section:opt(raw.section,80)};
   }else{
-   materialId=id(p.materialId);payload={otherMaterialId:id(raw.otherMaterialId),reason:txt(raw.reason,500)};
+   materialId=id(p.materialId);baseRevision=revision(p.baseRevision);payload={otherMaterialId:id(raw.otherMaterialId),targetRevision:revision(raw.targetRevision),reason:txt(raw.reason,500)};
    if(materialId===payload.otherMaterialId)fail(400,'SAME_ID');
   }
   return {proposalType,payload,materialId,cardKey,baseRevision,evidenceRef:e};
@@ -182,8 +182,8 @@ async function apply(c,type,p,actor){
   return {entityId:p.offerId,offerId:p.offerId,packRevision:row.revision,materialId:offer.material_id,before:current??null,after:row};
  }
  if(type==='proposal_draft'){
-  if(p.materialId)await material(c,p.materialId,p.proposalType.startsWith('RECIPE_')||p.proposalType==='DUPLICATE'?null:p.baseRevision);
-  if(p.proposalType==='DUPLICATE')await material(c,p.payload.otherMaterialId);
+  if(p.materialId)await material(c,p.materialId,p.proposalType.startsWith('RECIPE_')?null:p.baseRevision);
+  if(p.proposalType==='DUPLICATE')await material(c,p.payload.otherMaterialId,p.payload.targetRevision);
   const proposalId=randomUUID();
   const row=(await c.query('INSERT INTO public.mvp_material_proposals(proposal_id,proposal_type,material_id,card_key,base_revision,payload,evidence_ref,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',[proposalId,p.proposalType,p.materialId,p.cardKey,p.baseRevision,JSON.stringify(p.payload),p.evidenceRef,actor])).rows[0];
   return {entityId:proposalId,proposalId,proposalDigest:proposalDigest(row),materialId:p.materialId,before:null,after:row};
@@ -196,7 +196,15 @@ async function apply(c,type,p,actor){
    const op={MATERIAL:'material_create',ALIAS:'alias_add',SPEC:'spec_add'}[old.proposal_type];
    if(op)applied=await apply(c,op,old.payload,actor);
    else if(old.proposal_type.startsWith('RECIPE_'))applied=await applyMaterialRecipeProposal(c,old);
-   else fail(409,'PROPOSAL_APPLY_REQUIRES_DUPLICATE_CONTRACT');
+   else if(old.proposal_type==='DUPLICATE'){
+    const from=await material(c,old.material_id,old.base_revision),to=await material(c,old.payload.otherMaterialId,old.payload.targetRevision);
+    if(from.base_unit!==to.base_unit)fail(409,'DUPLICATE_UNIT_CONFLICT');
+    // Never reparent existing variants/offers or inbound historical redirects implicitly.
+    const dependent=(await c.query("SELECT EXISTS(SELECT 1 FROM public.mvp_material_identities WHERE redirect_to=$1) OR EXISTS(SELECT 1 FROM public.mvp_material_variants WHERE material_id=$1) AS blocked",[from.material_id])).rows[0];
+    if(dependent.blocked)fail(409,'DUPLICATE_DEPENDENCIES_REQUIRE_REVIEW');
+    const updated=(await c.query("UPDATE public.mvp_material_identities SET status='redirect',redirect_to=$2,revision=revision+1,updated_at=now() WHERE material_id=$1 RETURNING *",[from.material_id,to.material_id])).rows[0];
+    applied={materialId:from.material_id,canonicalMaterialId:to.material_id,before:from,after:updated,targetRevision:to.revision};
+   }else fail(409,'UNKNOWN_PROPOSAL_TYPE');
   }
   const row=(await c.query('UPDATE public.mvp_material_proposals SET status=$2,reviewed_by=$3,reviewed_at=now() WHERE proposal_id=$1 RETURNING *',[p.proposalId,applied?'APPLIED':'REJECTED',actor])).rows[0];
   return {entityId:p.proposalId,proposalId:p.proposalId,materialId:applied?.materialId??old.material_id,proposalStatus:row.status,before:old,after:{proposal:row,applied}};

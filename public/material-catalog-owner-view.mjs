@@ -4,7 +4,7 @@ const input=(name,label,value='',attrs='')=>'<label>'+esc(label)+'<input name="'
 const select=(name,label,choices,value='')=>'<label>'+esc(label)+'<select name="'+name+'">'+choices.map(([k,t])=>'<option value="'+esc(k)+'"'+(String(k)===String(value)?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>';
 const check=(name,label)=>'<label><input type="checkbox" name="'+name+'" required> '+esc(label)+'</label>';
 const money=(name,label,required=false)=>input(name,label,'','inputmode="decimal" '+(required?'required':''));
-const modes=[['material_create','Новый материал'],['material_update','Редактировать материал'],['alias_add','Новое название'],['spec_add','Характеристика'],['supplier_create','Поставщик'],['manufacturer_create','Производитель'],['variant_create','Вариант изделия'],['offer_create','Артикул поставщика'],['pack_add','Упаковка'],['purchase','Закупка'],['proposals','Предложения AI']];
+const modes=[['material_create','Новый материал'],['material_update','Редактировать материал'],['alias_add','Новое название'],['spec_add','Характеристика'],['supplier_create','Поставщик'],['manufacturer_create','Производитель'],['variant_create','Вариант изделия'],['offer_create','Артикул поставщика'],['pack_add','Упаковка'],['purchase','Закупка'],['duplicate','Предложить объединение ID'],['proposals','Предложения AI']];
 const labels={systemCode:'Система',categoryCode:'Категория',productType:'Тип',manufacturingMaterial:'Материал изготовления'};
 const columns={systemCode:'system_code',categoryCode:'category_code',productType:'product_type',manufacturingMaterial:'manufacturing_material'};
 const optional=v=>v==null||String(v).trim()===''?null:String(v).trim();
@@ -45,6 +45,7 @@ export function ownerFormsMarkup(state){
  if(mode==='variant_create')body=input('name','Название варианта','','required')+input('manufacturerId','ID производителя')+'<button type="button" data-mat-picker="manufacturers" data-mat-field="manufacturerId">Найти производителя</button>'+input('manufacturerCode','Код производителя')+input('barcode','Штрихкод');
  if(mode==='offer_create')body=picker('variants','ID варианта','variantId')+picker('suppliers','ID поставщика','supplierId')+input('sku','Артикул')+input('originalName','Название поставщика','','required')+input('barcode','Штрихкод');
  if(mode==='pack_add')body=picker('offers','ID предложения','offerId')+input('expectedRevision','Текущая версия (0 для первой)','0','required inputmode="numeric"')+input('purchaseUnit','Единица упаковки','','required')+money('factor','Количество базовых единиц',true)+input('effectiveFrom','Действует с','','required type="date"');
+ if(mode==='duplicate')body=picker('materials','Канонический ID назначения','otherMaterialId')+input('targetRevision','Версия назначения','','required inputmode="numeric"')+input('reason','Почему это тот же материал','','required maxlength="500"');
  if(mode==='purchase')body=picker('suppliers','ID поставщика','supplierId')+input('date','Дата','','required type="date"')+input('number','Номер документа')+input('currency','Валюта','AMD','required maxlength="3"')+money('total','Итог документа',true)+
   '<label>Документ для SHA-256 (файл не отправляется)<input name="evidenceFile" type="file"></label>'+input('evidenceSha256','SHA-256 оригинала','','pattern="[a-f0-9]{64}"')+
   Array.from({length:editor.lineCount||1},(_,i)=>purchaseLine(i,i===0&&m.material_id?{materialId:m.material_id,originalName:m.name,purchaseUnit:m.base_unit}:{})).join('')+
@@ -61,7 +62,7 @@ export function ownerFormsMarkup(state){
 export function ownerToolbarMarkup(state){
  if(state.authority!=='CLEAN'||state.editor)return '';
  const m=state.detail?.material;
- const available=m?['material_update','alias_add','spec_add','variant_create','offer_create','pack_add','purchase','proposals']:['material_create','supplier_create','manufacturer_create','offer_create','pack_add','purchase','proposals'];
+ const available=m?['material_update','alias_add','spec_add','variant_create','offer_create','pack_add','purchase','duplicate','proposals']:['material_create','supplier_create','manufacturer_create','offer_create','pack_add','purchase','proposals'];
  return '<section class="card"><div class="actions">'+modes.filter(([k])=>available.includes(k)).map(([k,t])=>'<button type="button" data-mat-editor="'+k+'">'+esc(t)+'</button>').join('')+'</div></section>';
 }
 export function ownerFormPayload(mode,v,m,lineCount=1){
@@ -81,6 +82,7 @@ export function ownerFormPayload(mode,v,m,lineCount=1){
  else if(mode==='variant_create'){p.name=v.name;p.manufacturerId=optional(v.manufacturerId);p.manufacturerCode=optional(v.manufacturerCode);p.barcode=optional(v.barcode);}
  else if(mode==='offer_create'){p.variantId=v.variantId;p.supplierId=v.supplierId;p.sku=optional(v.sku);p.originalName=v.originalName;p.barcode=optional(v.barcode);}
  else if(mode==='pack_add'){p.offerId=v.offerId;p.expectedRevision=Number(v.expectedRevision);p.purchaseUnit=v.purchaseUnit;p.factor=v.factor;p.effectiveFrom=v.effectiveFrom;}
+ else if(mode==='duplicate'){return {proposalType:'DUPLICATE',materialId:m.material_id,baseRevision:m.revision,payload:{otherMaterialId:v.otherMaterialId,targetRevision:Number(v.targetRevision),reason:v.reason},evidenceRef:v.evidenceRef};}
  else if(mode==='purchase'){
   const lines=Array.from({length:lineCount},(_,i)=>({position:i+1,materialId:v['materialId_'+i],originalName:v['originalName_'+i],purchaseUnit:v['purchaseUnit_'+i],quantity:v['quantity_'+i],unitPrice:optional(v['unitPrice_'+i]),discount:optional(v['discount_'+i]),tax:optional(v['tax_'+i]),taxTreatment:v['taxTreatment_'+i],lineTotal:v['lineTotal_'+i],offerId:optional(v['offerId_'+i]),packRevision:optional(v['packRevision_'+i])===null?null:Number(v['packRevision_'+i])}));
   return {supplierId:v.supplierId,date:v.date,number:optional(v.number),currency:v.currency,total:v.total,evidenceSha256:v.evidenceSha256,lines};

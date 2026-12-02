@@ -61,7 +61,11 @@ export async function materialCatalogDetail({pool,params,authorizeOwner}){
   const material=(await client.query("SELECT m.material_id,m.name,m.base_unit,m.system_code,m.category_code,m.manufacturing_material,m.product_type,m.status,m.revision FROM public.mvp_material_identities h JOIN public.mvp_material_identities m ON m.material_id=coalesce(h.redirect_to,h.material_id) WHERE h.material_id=$1",[requested])).rows[0];
   if(!material)fail(404,'MATERIAL_NOT_FOUND');
   const desc=section==='prices';
-  const query='SELECT * FROM ('+sections[section]+') AS q WHERE ($2=\'\' OR row_key '+(desc?'<':'>')+' $2) ORDER BY row_key '+(desc?'DESC':'ASC')+' LIMIT $3';
+  let source=sections[section];
+  if(section==='references'&&(await client.query("SELECT to_regclass('public.mvp_estimator_cards') AS ref")).rows[0]?.ref){
+   source="SELECT 'SOURCE|'||f.ref_id AS row_key,f.ref_id,f.material_id,f.original_card_key,f.card_key,f.source_line_id,f.original_name,f.section,f.quantity::text AS quantity,f.base_unit,f.recipe_blob,CASE WHEN EXISTS(SELECT 1 FROM public.mvp_estimator_cards c WHERE c.card_key=f.card_key AND c.status='active' AND c.recipe_mode='OWNER_OVERRIDE') THEN 'HISTORICAL_SOURCE' ELSE 'SOURCE' END AS link_kind FROM public.mvp_material_source_refs f JOIN public.mvp_material_identities h USING(material_id) WHERE coalesce(h.redirect_to,h.material_id)=$1 UNION ALL SELECT 'OWNER|'||c.card_key||'|'||(x.ordinality::text),NULL::text,h.material_id,c.card_key,c.card_key,x.line->>'sourceLineId',x.line->>'name',coalesce(x.line->>'section',''),x.line->>'quantity',x.line->>'unit',NULL::text,'OWNER_OVERRIDE' FROM public.mvp_estimator_cards c CROSS JOIN LATERAL jsonb_array_elements(c.materials) WITH ORDINALITY AS x(line,ordinality) JOIN public.mvp_material_identities h ON h.material_id=x.line->>'materialId' WHERE c.status='active' AND c.recipe_mode='OWNER_OVERRIDE' AND coalesce(h.redirect_to,h.material_id)=$1";
+  }
+  const query='SELECT * FROM ('+source+') AS q WHERE ($2=\'\' OR row_key '+(desc?'<':'>')+' $2) ORDER BY row_key '+(desc?'DESC':'ASC')+' LIMIT $3';
   const rows=(await client.query(query,[material.material_id,cursor,limit+1])).rows;
   const page=rows.slice(0,limit),nextCursor=rows.length>limit?page.at(-1).row_key:null;
   await client.query('COMMIT');

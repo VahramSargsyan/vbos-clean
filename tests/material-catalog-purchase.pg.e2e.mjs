@@ -42,6 +42,7 @@ try{
  assert.equal(first.deduplicated,false);
  assert.equal((await act(raw,request)).purchaseId,first.purchaseId);
  assert.equal((await act({...raw,evidenceSha256:'b'.repeat(64)})).purchaseId,first.purchaseId);
+ await assert.rejects(act({...raw,lines:[{...raw.lines[0],materialId:a}]}),/DUPLICATE_MAPPING_REVIEW_REQUIRED/);
  await assert.rejects(act({...raw,number:'OTHER'},request),/REQUEST_KEY_CONFLICT/);
  await assert.rejects(act({...raw,number:'R2',evidenceSha256:'a'.repeat(64)}),/DUPLICATE_REVIEW_REQUIRED/);
  const next={...raw,number:'R2',evidenceSha256:'c'.repeat(64)};

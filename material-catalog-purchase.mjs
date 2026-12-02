@@ -76,6 +76,8 @@ export async function commitMaterialPurchase({pool,authorizeOwner,actorId,reques
   if(duplicates.length){
    const authoritative=duplicates.filter(x=>x.evidence_sha256===d.evidenceSha256||(d.number!==null&&x.supplier_id===d.supplierId&&x.document_date===d.date&&x.document_number===d.number));
    if(authoritative.length!==1||duplicates.length!==1||authoritative[0].content_sha256!==content)fail(409,'DUPLICATE_REVIEW_REQUIRED');
+   const existingLines=(await c.query('SELECT position,matched_material_id,offer_id,pack_revision FROM public.mvp_material_purchase_lines WHERE purchase_id=$1 ORDER BY position',[authoritative[0].purchase_id])).rows;
+   if(existingLines.length!==d.lines.length||d.lines.some((line,i)=>existingLines[i].position!==line.position||existingLines[i].matched_material_id!==line.materialId||existingLines[i].offer_id!==line.offerId||existingLines[i].pack_revision!==line.packRevision))fail(409,'DUPLICATE_MAPPING_REVIEW_REQUIRED');
    const response={saved:true,purchaseId:authoritative[0].purchase_id,deduplicated:true};
    await c.query("INSERT INTO public.mvp_material_requests(request_key,actor_id,operation,payload_sha256,response) VALUES($1,$2,'purchase_commit',$3,$4)",[requestKey,actor,payload,JSON.stringify(response)]);
    await c.query('COMMIT');return response;
