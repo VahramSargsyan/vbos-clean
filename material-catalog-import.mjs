@@ -1,0 +1,167 @@
+// MAT-01 private snapshot importer. Only disposable PG17 rehearsal; not an HTTP route.
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {buildMaterialIndex,normalizeMaterialLookup} from './material-catalog-contract.mjs';
+const fail=code=>{throw Error('MAT01_IMPORT_'+code);};
+const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+const hash=v=>createHash('sha256').update(v).digest('hex');
+const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
+const digest=v=>hash(stable(v));
+const blob='aaf74d00f5beff8861aeef668aab96d494b3b5a2';
+const schema={
+ EstimatorMaterials:['materialId','createdAt','updatedAt','status','materialKey','materialName','category','unit','notes','clientRequestId'],
+ EstimatorMaterialAliases:['aliasId','materialId','createdAt','updatedAt','status','aliasKey','aliasName','unit','sourceType','sourceRef','notes','clientRequestId'],
+ EstimatorMaterialSpecs:['materialSpecId','materialId','createdAt','updatedAt','status','systemCode','classCode','subtypeCode','diameter','materialTypeCode','structureKey','sourceType','notes','clientRequestId','angleDeg'],
+ EstimatorCardMaterialRefs:['cardMaterialRefId','createdAt','updatedAt','status','refKey','cardKey','materialLineId','sourceMaterialKey','materialId','sourceType','sourceRef','clientRequestId']
+};
+const emptyTables=['EstimatorSuppliers','EstimatorMaterialVariants','EstimatorMaterialPriceFacts','EstimatorCardMaterials','EstimatorBrands','EstimatorMaterialPriceHistory'];
+const ids=['materialId','aliasId','materialSpecId','cardMaterialRefId'];
+const keys=Object.keys(schema);
+const need=(v,max=500)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('TEXT');return v;};
+const legacyKey=(n,u)=>[n,u].map(x=>x.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()).join('|');
+const time=v=>{if(typeof v!=='string'||!Number.isFinite(Date.parse(v))||new Date(v).toISOString()!==v)fail('TIMESTAMP');return v;};
+export function sourceRecipeRows(){
+ const data=readFileSync(new URL('./public/estimate-plumbing.mjs',import.meta.url));
+ const actual=createHash('sha1').update('blob '+data.length+'\0').update(data).digest('hex');
+ if(actual!==blob)fail('RECIPE_BLOB_DRIFT');
+ const source=data.toString('utf8');
+ const start=source.indexOf('const VBOS_ESTIMATOR_NODE_MATERIALS_V156 = Object.freeze({');
+ const end=source.indexOf('\n});',start);
+ if(start<0||end<0)fail('RECIPE_PARSE');
+ const result=[];
+ let card='';
+ for(const line of source.slice(start,end).split('\n')){
+  const h=line.match(/^\s*(?:'([^']+)'|([A-Z]+)):estimatorMaterialRecipeV156_\('READY',\[/);
+  if(h){card=h[1]||h[2];continue;}
+  const row=line.match(/^\s*estimatorMaterialItemV156_\('([^']+)',(\d+(?:\.\d+)?),'([^']+)','([^']+)'\),?$/);
+  if(row){if(!card)fail('RECIPE_CARD');result.push({cardKey:card,name:row[1],quantity:row[2],unit:row[3],section:row[4]});}
+  else if(line.includes('estimatorMaterialItemV156_('))fail('RECIPE_PARSE');
+ }
+ if(result.length!==84||new Set(result.map(x=>x.cardKey)).size!==11)fail('RECIPE_COVERAGE');
+ return result;
+}
+export function snapshotManifest(tables){
+ if(!tables||typeof tables!=='object'||Array.isArray(tables)||Object.keys(tables).sort().join('|')!==keys.concat(emptyTables).sort().join('|'))fail('TABLE_COVERAGE');
+ const out={};
+ for(let i=0;i<keys.length;i++){
+  const k=keys[i],rows=tables[k],id=ids[i];
+  if(!Array.isArray(rows)||rows.length>5000)fail('TABLE_ROWS');
+  const seen=new Set();
+  for(const row of rows){
+   if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).sort().join('|')!==schema[k].slice().sort().join('|'))fail('FIELD_COVERAGE');
+   // Export adapter must supply lossless scalar values: string or explicit null.
+   if(Object.values(row).some(v=>v!==null&&typeof v!=='string'))fail('FIELD_TYPE');
+   need(row[id],120);if(seen.has(row[id]))fail('DUPLICATE_ID');seen.add(row[id]);
+   time(row.createdAt);time(row.updatedAt);
+  }
+  out[k]={count:rows.length,sha256:digest(rows.slice().sort((a,b)=>a[id]<b[id]?-1:a[id]>b[id]?1:0))};
+ }
+ for(const k of emptyTables){if(!Array.isArray(tables[k])||tables[k].length!==0)fail('NONEMPTY_UNSUPPORTED_TABLE');out[k]={count:0,sha256:digest([])};}
+ return out;
+}
+export function prepareMaterialSnapshot(snapshot,approval){
+ if(!snapshot||!approval||!sha(approval.snapshotSha256)||!sha(approval.reconciliationReceiptSha256))fail('REVIEW_REQUIRED');
+ const manifest=snapshotManifest(snapshot.tables);
+ const checksum=digest({sourceSystem:snapshot.sourceSystem,asOf:snapshot.asOf,manifest,counters:snapshot.counters});
+ if(checksum!==approval.snapshotSha256)fail('SNAPSHOT_DRIFT');
+ time(snapshot.asOf);
+ if(!['SYNTHETIC','LEGACY_GOOGLE','LEGACY_SUPABASE'].includes(snapshot.sourceSystem))fail('SOURCE');
+ const t=snapshot.tables,materials=t.EstimatorMaterials,aliases=t.EstimatorMaterialAliases,specs=t.EstimatorMaterialSpecs,refs=t.EstimatorCardMaterialRefs;
+ if(materials.length!==29||aliases.length!==29||specs.length!==29||refs.length!==84)fail('CHECKPOINT_COUNT_DRIFT');
+ const redirect=approval.redirect;
+ if(!redirect||!sha(redirect.evidenceSha256)||redirect.from===redirect.to)fail('REDIRECT_REVIEW');
+ if(snapshot.sourceSystem!=='SYNTHETIC'&&(redirect.from!=='MAT-2026-0029'||redirect.to!=='MAT-2026-0008'))fail('REDIRECT_POLICY');
+ const rawIndex=new Map(materials.map(m=>[m.materialId,m]));
+ if(!rawIndex.has(redirect.from)||!rawIndex.has(redirect.to))fail('REDIRECT_REVIEW');
+ const index=buildMaterialIndex(materials.map(m=>{
+  if(m.status!=='active'||m.materialKey!==legacyKey(need(m.materialName),need(m.unit,30)))fail('MATERIAL_SOURCE_DRIFT');
+  return {id:m.materialId,name:m.materialName,unit:m.unit,redirectTo:m.materialId===redirect.from?redirect.to:null};
+ }));
+ if([...index.values()].filter(x=>!x.redirectTo).length!==28)fail('CANONICAL_COUNT');
+ for(const rows of [aliases,specs]){
+  const parents=new Set();
+  for(const row of rows){
+   const m=rawIndex.get(row.materialId);if(!m||parents.has(row.materialId)||row.status!=='active')fail('PARENT_COVERAGE');parents.add(row.materialId);
+   if(rows===aliases&&(row.unit!==m.unit||row.aliasKey!==legacyKey(need(row.aliasName),row.unit)))fail('ALIAS_DRIFT');
+  }
+  if(parents.size!==29)fail('PARENT_COVERAGE');
+ }
+ const recipes=sourceRecipeRows(),used=new Set(),sourceRefs=refs.map(ref=>{
+  const m=rawIndex.get(ref.materialId);
+  if(!m||ref.status!=='active'||ref.sourceType!=='SYSTEM_SOURCE'||ref.sourceMaterialKey!==m.materialKey||!ref.cardKey.startsWith('SYS:'))fail('REF_SOURCE_DRIFT');
+  const card=ref.cardKey.slice(4);
+  const expectedRefKey=ref.materialLineId?'LINE|'+ref.materialLineId:'SOURCE|'+ref.cardKey+'|'+ref.sourceMaterialKey;
+  if(ref.refKey!==expectedRefKey)fail('REF_KEY_DRIFT');
+  const match=recipes.map((row,i)=>({row,i})).filter(({row})=>row.cardKey===card&&row.name===m.materialName&&row.unit===m.unit);
+  if(match.length!==1||used.has(match[0].i))fail('RECIPE_LINK_DRIFT');
+  used.add(match[0].i);
+  return {raw:ref,recipe:match[0].row,sourceLineId:ref.materialLineId||ref.refKey};
+ });
+ if(used.size!==84)fail('RECIPE_LINK_COVERAGE');
+ if(!snapshot.counters||typeof snapshot.counters!=='object'||Array.isArray(snapshot.counters))fail('COUNTER_COVERAGE');
+ const maxima={};for(const m of materials){const [,year,n]=m.materialId.split('-');maxima[year]=Math.max(maxima[year]||0,Number(n));}
+ const counters=Object.entries(snapshot.counters).map(([year,value])=>{
+  if(!/^[2-9]\d{3}$/.test(year)||Number(year)<2020||typeof value!=='string'||!/^\d{1,12}$/.test(value)||Number(value)<(maxima[year]||0))fail('COUNTER_DRIFT');
+  return [Number(year),value];
+ });
+ if(Object.keys(maxima).some(y=>!Object.hasOwn(snapshot.counters,y)))fail('COUNTER_COVERAGE');
+ const authorityDigest=digest({checksum,redirect,receipt:approval.reconciliationReceiptSha256});
+ return {manifest,checksum,authorityDigest,index,materials,aliases,specs,sourceRefs,counters,redirect,sourceSystem:snapshot.sourceSystem,asOf:snapshot.asOf};
+}
+export function materialSnapshotDigest(snapshot){
+ return digest({sourceSystem:snapshot.sourceSystem,asOf:snapshot.asOf,manifest:snapshotManifest(snapshot.tables),counters:snapshot.counters});
+}
+async function verifyRows(c,p){
+ for(const [table,id,expected,project] of [
+  ['identities','material_id',p.materials,m=>({name:m.materialName,base_unit:m.unit,status:m.materialId===p.redirect.from?'redirect':'active',redirect_to:m.materialId===p.redirect.from?p.redirect.to:null,category_code:m.category,origin:p.sourceSystem})],
+  ['aliases','alias_id',p.aliases,a=>({material_id:a.materialId,original_name:a.aliasName,lookup_key:normalizeMaterialLookup(a.aliasName),origin:p.sourceSystem,status:a.status,evidence_ref:a.sourceRef||null})],
+  ['specs','spec_id',p.specs,s=>({material_id:s.materialId,revision:1,origin:p.sourceSystem})],
+  ['source_refs','ref_id',p.sourceRefs.map(x=>x.raw),r=>{const f=p.sourceRefs.find(x=>x.raw===r);return {material_id:r.materialId,base_unit:f.recipe.unit,original_card_key:r.cardKey,card_key:f.recipe.cardKey,source_line_id:f.sourceLineId,original_name:f.recipe.name,section:f.recipe.section,recipe_blob:blob,quantity:f.recipe.quantity};}]
+ ]){
+  const sourceKey={identities:'materialId',aliases:'aliasId',specs:'materialSpecId',source_refs:'cardMaterialRefId'}[table];
+  const rows=(await c.query('SELECT * FROM public.mvp_material_'+table)).rows;
+  const map=new Map(rows.map(x=>[x[id],x]));
+  if(rows.length!==expected.length)fail('READBACK_COUNT');
+  for(const item of expected){
+   const row=map.get(item[sourceKey]);if(!row||stable(row.legacy_record)!==stable(item))fail('READBACK_SOURCE');
+   for(const [k,v] of Object.entries(project(item)))if(row[k]!==v)fail('READBACK_PROJECTION');
+  }
+ }
+ const seq=(await c.query('SELECT year,last_value::text FROM public.mvp_material_sequences')).rows;
+ if(seq.length!==p.counters.length||p.counters.some(([y,n])=>!seq.some(x=>x.year===y&&BigInt(x.last_value)===BigInt(n))))fail('READBACK_COUNTER');
+}
+export async function rehearseMaterialImport({pool,snapshot,approval,importKey}){
+ if(typeof importKey!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(importKey))fail('REQUEST_KEY');
+ const p=prepareMaterialSnapshot(snapshot,approval);
+ // Only synthetic source allowed in the public runner; no real export upload.
+ if(p.sourceSystem!=='SYNTHETIC')fail('REAL_SOURCE_NOT_AUTHORIZED');
+ const c=await pool.connect();
+ try{
+  await c.query('BEGIN');
+  const boundary=(await c.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS version")).rows[0];
+  if(boundary.db!=='vbos_material_ci'||boundary.version<170000||boundary.version>=180000)fail('DISPOSABLE_ONLY');
+  const authority=(await c.query('SELECT phase,snapshot_sha256 FROM public.mvp_material_authority WHERE id=1 FOR UPDATE')).rows[0];
+  if(authority?.phase!=='BLOCKED')fail('AUTHORITY_BLOCKED_REQUIRED');
+  const old=(await c.query('SELECT source_sha256,field_manifest FROM public.mvp_material_imports WHERE import_key=$1',[importKey])).rows[0];
+  if(old){
+   if(old.source_sha256!==p.checksum||old.field_manifest.approvalSha256!==p.authorityDigest||authority.snapshot_sha256!==p.checksum)fail('REPLAY_CONFLICT');
+   await verifyRows(c,p);await c.query('COMMIT');return {imported:false,replayed:true,counts:{historical:29,canonical:28,refs:84},snapshotSha256:p.checksum};
+  }
+  if(authority.snapshot_sha256!==null)fail('TARGET_ALREADY_IMPORTED');
+  // No merge or overwrite: initial import must own an empty material lane.
+  for(const table of ['identities','aliases','specs','attribute_types','attributes','suppliers','manufacturers','variants','offers','pack_versions','source_refs','purchases','purchase_lines','requests','proposals','sequences','imports']){
+   if((await c.query('SELECT EXISTS(SELECT 1 FROM public.mvp_material_'+table+') AS occupied')).rows[0].occupied)fail('TARGET_OCCUPIED');
+  }
+  const sorted=p.materials.slice().sort((a,b)=>Number(a.materialId===p.redirect.from)-Number(b.materialId===p.redirect.from));
+  for(const m of sorted)await c.query('INSERT INTO public.mvp_material_identities(material_id,name,base_unit,category_code,status,redirect_to,origin,legacy_record,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[m.materialId,m.materialName,m.unit,m.category,m.materialId===p.redirect.from?'redirect':'active',m.materialId===p.redirect.from?p.redirect.to:null,p.sourceSystem,JSON.stringify(m),m.createdAt,m.updatedAt]);
+  for(const a of p.aliases)await c.query('INSERT INTO public.mvp_material_aliases(alias_id,material_id,original_name,lookup_key,origin,evidence_ref,status,legacy_record) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[a.aliasId,a.materialId,a.aliasName,normalizeMaterialLookup(a.aliasName),p.sourceSystem,a.sourceRef||null,a.status,JSON.stringify(a)]);
+  for(const s of p.specs)await c.query('INSERT INTO public.mvp_material_specs(spec_id,material_id,revision,origin,legacy_record) VALUES($1,$2,1,$3,$4)',[s.materialSpecId,s.materialId,p.sourceSystem,JSON.stringify(s)]);
+  for(const f of p.sourceRefs){const r=f.raw,x=f.recipe;await c.query('INSERT INTO public.mvp_material_source_refs(ref_id,material_id,base_unit,original_card_key,card_key,source_line_id,original_name,section,quantity,recipe_blob,legacy_record) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[r.cardMaterialRefId,r.materialId,x.unit,r.cardKey,x.cardKey,f.sourceLineId,x.name,x.section,x.quantity,blob,JSON.stringify(r)]);}
+  for(const [y,n] of p.counters)await c.query('INSERT INTO public.mvp_material_sequences(year,last_value) VALUES($1,$2)',[y,n]);
+  await verifyRows(c,p);
+  await c.query('INSERT INTO public.mvp_material_imports(import_key,source_system,as_of,source_sha256,field_manifest) VALUES($1,$2,$3,$4,$5)',[importKey,p.sourceSystem,p.asOf,p.checksum,JSON.stringify({tables:p.manifest,approvalSha256:p.authorityDigest})]);
+  await c.query('UPDATE public.mvp_material_authority SET snapshot_sha256=$1 WHERE id=1 AND phase=\'BLOCKED\'',[p.checksum]);
+  await c.query('COMMIT');
+  return {imported:true,replayed:false,counts:{historical:29,canonical:28,refs:84},snapshotSha256:p.checksum};
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+}
