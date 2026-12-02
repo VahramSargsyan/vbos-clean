@@ -71,7 +71,7 @@ try{
  const rejected=await run('proposal_reject',{proposalId:stale.proposalId,proposalDigest:stale.proposalDigest,confirmed:true});
  assert.equal(rejected.proposalStatus,'REJECTED');
  const recipe=await run('proposal_draft',{proposalType:'RECIPE_NORM',materialId:a.materialId,cardKey:'WC',baseRevision:0,payload:{description:'Synthetic proposal',proposedQuantity:'2'}});
- await assert.rejects(run('proposal_apply',{proposalId:recipe.proposalId,proposalDigest:recipe.proposalDigest,confirmed:true}),/PROPOSAL_APPLY_REQUIRES_RECIPE_OR_DUPLICATE_CONTRACT/);
+ await assert.rejects(run('proposal_apply',{proposalId:recipe.proposalId,proposalDigest:recipe.proposalDigest,confirmed:true}),/WORK_EVIDENCE_REQUIRED/);
  const raw={supplierId:s1.supplierId,date:'2099-01-01',number:'SYNTHETIC',currency:'AMD',total:'12',evidenceSha256:'a'.repeat(64),lines:[{position:1,originalName:'Synthetic',purchaseUnit:'pack',quantity:'2',unitPrice:'6',discount:'0',taxTreatment:'NONE',tax:'0',lineTotal:'12',materialId:a.materialId,offerId:o1.offerId,packRevision:1}]};
  await assert.rejects(commitMaterialPurchase({pool,authorizeOwner:()=>true,actorId:'synthetic-owner',requestKey:key,raw}),/REQUEST_KEY_CONFLICT/);
  const purchase=await commitMaterialPurchase({pool,authorizeOwner:()=>true,actorId:'synthetic-owner',requestKey:randomUUID(),raw});

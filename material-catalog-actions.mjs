@@ -1,6 +1,7 @@
 // MAT-01 owner catalog mutations. One transaction/lock/request ledger shared with purchases.
 import {createHash,randomUUID} from 'node:crypto';
 import {normalizeMaterialLookup} from './material-catalog-contract.mjs';
+import {applyMaterialRecipeProposal} from './material-catalog-recipe.mjs';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const mid=/^MAT-[0-9]{4}-[0-9]{4,12}$/;
@@ -72,7 +73,7 @@ const normalize=(type,p)=>{
    if(!/^(?:WC|WASH|SH|SH\+|BATH|JAC|KIT|WM|WMETER|I-HG|INSTALL|BAXI|USR:[0-9a-f-]{36})$/.test(cardKey))fail(400,'INVALID_CARD_KEY');
    materialId=id(p.materialId);
    // Draft only. Purchase evidence alone is not consumption evidence.
-   payload={description:txt(raw.description,2000),workEvidenceRef:opt(raw.workEvidenceRef,500),proposedQuantity:raw.proposedQuantity==null?null:decimal(raw.proposedQuantity,true),sourceLineId:opt(raw.sourceLineId,500)};
+   payload={description:txt(raw.description,2000),workEvidenceRef:opt(raw.workEvidenceRef,500),proposedQuantity:raw.proposedQuantity==null?null:decimal(raw.proposedQuantity,true),sourceLineId:opt(raw.sourceLineId,500),section:opt(raw.section,80)};
   }else{
    materialId=id(p.materialId);payload={otherMaterialId:id(raw.otherMaterialId),reason:txt(raw.reason,500)};
    if(materialId===payload.otherMaterialId)fail(400,'SAME_ID');
@@ -193,8 +194,9 @@ async function apply(c,type,p,actor){
   let applied=null;
   if(type==='proposal_apply'){
    const op={MATERIAL:'material_create',ALIAS:'alias_add',SPEC:'spec_add'}[old.proposal_type];
-   if(!op)fail(409,'PROPOSAL_APPLY_REQUIRES_RECIPE_OR_DUPLICATE_CONTRACT');
-   applied=await apply(c,op,old.payload,actor);
+   if(op)applied=await apply(c,op,old.payload,actor);
+   else if(old.proposal_type.startsWith('RECIPE_'))applied=await applyMaterialRecipeProposal(c,old);
+   else fail(409,'PROPOSAL_APPLY_REQUIRES_DUPLICATE_CONTRACT');
   }
   const row=(await c.query('UPDATE public.mvp_material_proposals SET status=$2,reviewed_by=$3,reviewed_at=now() WHERE proposal_id=$1 RETURNING *',[p.proposalId,applied?'APPLIED':'REJECTED',actor])).rows[0];
   return {entityId:p.proposalId,proposalId:p.proposalId,materialId:applied?.materialId??old.material_id,proposalStatus:row.status,before:old,after:{proposal:row,applied}};

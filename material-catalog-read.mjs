@@ -1,5 +1,6 @@
 // MAT-01 read contract. No writes or legacy raw record exposure.
 import {normalizeMaterialLookup} from './material-catalog-contract.mjs';
+import {proposalDigest} from './material-catalog-actions.mjs';
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const idPattern=/^MAT-[0-9]{4}-[0-9]{4,12}$/;
 async function owner(authorizeOwner){
@@ -46,7 +47,7 @@ const sections={
  references:"SELECT f.ref_id AS row_key,f.ref_id,f.material_id,f.original_card_key,f.card_key,f.source_line_id,f.original_name,f.section,f.quantity::text AS quantity,f.base_unit,f.recipe_blob FROM public.mvp_material_source_refs f JOIN public.mvp_material_identities h USING(material_id) WHERE coalesce(h.redirect_to,h.material_id)=$1",
  offers:"SELECT jsonb_build_array(o.offer_id,coalesce(p.revision,0))::text AS row_key,o.offer_id,o.supplier_id,s.name AS supplier_name,o.variant_id,v.name AS variant_name,o.supplier_sku,o.original_name,o.barcode,p.revision AS pack_revision,p.purchase_unit,p.factor::text AS factor,p.effective_from::text AS effective_from FROM public.mvp_material_offers o JOIN public.mvp_material_suppliers s USING(supplier_id) JOIN public.mvp_material_variants v USING(variant_id) LEFT JOIN public.mvp_material_pack_versions p USING(offer_id) WHERE o.material_id=$1",
  prices:"SELECT p.document_date::text||'|'||p.purchase_id::text||'|'||lpad(p.position::text,10,'0') AS row_key,p.purchase_id,p.document_date::text AS document_date,p.supplier_id,s.name AS supplier_name,p.currency,p.matched_material_id,p.canonical_material_id,p.base_unit,p.price_numerator::text AS price_numerator,p.price_denominator::text AS price_denominator FROM public.mvp_material_price_history p JOIN public.mvp_material_suppliers s USING(supplier_id) JOIN public.mvp_material_identities h ON h.material_id=p.canonical_material_id WHERE coalesce(h.redirect_to,h.material_id)=$1",
- proposals:"SELECT p.proposal_id::text AS row_key,p.proposal_id,p.proposal_type,p.material_id,p.card_key,p.base_revision,p.status,p.payload FROM public.mvp_material_proposals p JOIN public.mvp_material_identities h USING(material_id) WHERE coalesce(h.redirect_to,h.material_id)=$1"
+ proposals:"SELECT p.proposal_id::text AS row_key,p.proposal_id,p.proposal_type,p.material_id,p.card_key,p.base_revision,p.status,p.payload,p.evidence_ref,p.created_by FROM public.mvp_material_proposals p JOIN public.mvp_material_identities h USING(material_id) WHERE coalesce(h.redirect_to,h.material_id)=$1"
 };
 export async function materialCatalogDetail({pool,params,authorizeOwner}){
  await owner(authorizeOwner);
@@ -64,6 +65,6 @@ export async function materialCatalogDetail({pool,params,authorizeOwner}){
   const rows=(await client.query(query,[material.material_id,cursor,limit+1])).rows;
   const page=rows.slice(0,limit),nextCursor=rows.length>limit?page.at(-1).row_key:null;
   await client.query('COMMIT');
-  return {ready:true,authority,requestedId:requested,material,section,items:page.map(({row_key,...item})=>item),nextCursor};
+  return {ready:true,authority,requestedId:requested,material,section,items:page.map(({row_key,...item})=>section==='proposals'?{...item,proposal_digest:proposalDigest(item)}:item),nextCursor};
  }catch(e){try{await client.query('ROLLBACK');}catch{}throw e;}finally{client.release();}
 }

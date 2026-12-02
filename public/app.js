@@ -939,7 +939,8 @@ function estimatorCaptureCardEditor(){
  editor.sewerPoints=form.elements.namedItem('sewerPoints')?.value||'0';
  editor.notes=form.elements.namedItem('notes')?.value||'';
  editor.recipeMode=editor.sourceType==='SYSTEM'?(form.elements.namedItem('recipeMode')?.value||'SOURCE'):'OWNER_OVERRIDE';
- editor.materials=(editor.materials||[]).map((_,i)=>({
+ editor.materials=(editor.materials||[]).map((row,i)=>({
+  ...(row.materialId?{materialId:row.materialId}:{}),...(row.sourceLineId?{sourceLineId:row.sourceLineId}:{}),
   name:form.elements.namedItem('materialName_'+i)?.value||'',
   quantity:form.elements.namedItem('materialQty_'+i)?.value||'',
   unit:form.elements.namedItem('materialUnit_'+i)?.value||'шт',
@@ -957,6 +958,7 @@ function estimatorCardEditorMarkup(){
  const matRows=(d.materials||[]).map((m,i)=>
   '<article class="estimator-material-edit">'+
    field('materialName_'+i,'Материал',m.name,'maxlength="120"'+(materialsLocked?' disabled':''))+
+   (m.materialId?'<p class="muted small">ID материала: '+esc(m.materialId)+'</p>':'')+
    '<div class="grid">'+field('materialQty_'+i,'Количество на прибор',m.quantity,'inputmode="decimal"'+(materialsLocked?' disabled':''))+
    field('materialUnit_'+i,'Единица',m.unit,'maxlength="30"'+(materialsLocked?' disabled':''))+'</div>'+
    field('materialSection_'+i,'Раздел',m.section,'maxlength="80"'+(materialsLocked?' disabled':''))+
