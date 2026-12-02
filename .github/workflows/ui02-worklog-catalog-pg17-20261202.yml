@@ -1,0 +1,80 @@
+# UI-02 owner-approved bounded qualification, public standard runner, no real credentials.
+name: UI-02 stable-main integration and disposable PG17
+on:
+  push:
+    branches: [integration/ui02-stable-main-20261202]
+    paths: [.github/workflows/ui02-worklog-catalog-pg17-20261202.yml]
+permissions:
+  contents: read
+concurrency:
+  group: ui02-stable-main-integration-20261202
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 36
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: synthetic_ui02_only
+          POSTGRES_DB: vbos_mvp_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_mvp_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      CI: 'true'
+      UI02_SOURCE_SHA: ${{ github.sha }}
+      TEST_DATABASE_URL: postgresql://postgres:synthetic_ui02_only@127.0.0.1:5432/vbos_mvp_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing dependencies
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund
+      - name: Exact SHA and empty local PostgreSQL17
+        id: boundary
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$UI02_SOURCE_SHA"
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          const u=new URL(process.env.TEST_DATABASE_URL);
+          if(u.protocol!=='postgresql:'||u.hostname!=='127.0.0.1'||u.pathname!=='/vbos_mvp_ci')throw Error('UI02_DISPOSABLE_ONLY');
+          const c=new pg.Client({connectionString:process.env.TEST_DATABASE_URL,ssl:false});
+          await c.connect();
+          try{
+            const r=(await c.query("SELECT current_database() AS db, current_setting('server_version_num') AS version, (SELECT count(*)::int FROM pg_tables WHERE schemaname='public') AS tables")).rows[0];
+            if(r.db!=='vbos_mvp_ci'||Number(r.version)<170000||Number(r.version)>=180000||r.tables!==0)throw Error('UI02_WRONG_DB_VERSION_OR_OCCUPIED');
+            console.log('UI02_DISPOSABLE_PG17_VERIFIED',r);
+          }finally{await c.end();}
+          NODE
+      - name: Source verification
+        id: source
+        run: npm run verify:source
+      - name: Focused WorkLog, draft, Estimator regression
+        id: focused
+        run: node --test tests/worklog-full.test.mjs tests/worklog-service-source.test.mjs tests/worklog-drafts.test.mjs tests/estimator-navigation.test.mjs tests/estimate-service-links.test.mjs
+      - name: Full Node regression
+        id: unit
+        run: npm test
+      - name: Full disposable PostgreSQL E2E
+        id: pg
+        run: npm run test:e2e
+      - name: Exact source receipt
+        if: always()
+        env:
+          BOUNDARY: ${{ steps.boundary.outcome }}
+          SOURCE: ${{ steps.source.outcome }}
+          FOCUSED: ${{ steps.focused.outcome }}
+          UNIT: ${{ steps.unit.outcome }}
+          PG: ${{ steps.pg.outcome }}
+        run: |
+          echo "UI02_SOURCE=$UI02_SOURCE_SHA BOUNDARY=$BOUNDARY SOURCE=$SOURCE FOCUSED=$FOCUSED UNIT=$UNIT PG17=$PG"
+          test "$BOUNDARY/$SOURCE/$FOCUSED/$UNIT/$PG" = "success/success/success/success/success"

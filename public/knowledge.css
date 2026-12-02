@@ -38,3 +38,13 @@
  .knowledge-editor-grid .wide{grid-column:auto}
  .knowledge-dialog-inner{padding:16px}
 }
+
+/* UI task 01: dark-only correction of legacy light fallbacks. */
+html[data-theme="dark"] .knowledge-title-row,
+html[data-theme="dark"] .knowledge-dialog{background:var(--s1);border-color:var(--hairline);color:var(--ink)}
+html[data-theme="dark"] .knowledge-code{color:var(--accent)}
+html[data-theme="dark"] .knowledge-stage-group h2{color:var(--mute)}
+html[data-theme="dark"] .knowledge-stage-group h2 span{border-color:var(--hairline)}
+html[data-theme="dark"] .knowledge-stage-chips button.active{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+html[data-theme="dark"] .knowledge-dialog::backdrop{background:var(--overlay)}
+html[data-theme="dark"] .knowledge-detail-meta>div{background:var(--s2)}

@@ -154,7 +154,7 @@ test('UI behavior: invalid fields retain data; only acknowledged save clears ent
 
 test('WorkLog legacy taxonomy Category → Action → Service preserves canonical serviceId',()=>{
  assert.match(server,/readWorkLogServiceReferences\(pool,AppError\)/);
- assert.match(writer,/requireActiveWorkLogServiceTx\(client,f\.serviceId,AppError\)/);
+ assert.match(writer,/requireActiveWorkLogServiceTx\(client,\{\.\.\.taxonomy,serviceId:f\.serviceId\},AppError\)/);
  assert.match(ui,/data-full-worklog-tax-category/);
  assert.match(ui,/data-full-worklog-tax-action/);
  assert.match(ui,/Фактическая работа/);
@@ -163,15 +163,17 @@ test('WorkLog legacy taxonomy Category → Action → Service preserves canonica
   {service_id:'s1',service_name:'Трубы',category:'Сантехника',action_code:'MOUNT',status:'active'},
   {service_id:'s2',service_name:'Радиатор',category:'Сантехника',action_code:'INSTALL',status:'active'},
   {service_id:'s3',service_name:'Проводка',category:'Электрика',action_code:'REPAIR',status:'active'},
-  {service_id:'s4',service_name:'Архивная',category:'Сантехника',action_code:null,status:'archived'}
+  {service_id:'s4',service_name:'Архивная',category:'Сантехника',action_code:'INSTALL',status:'archived'},
+  {service_id:'s5',service_name:'Без классификации',category:'Сантехника',action_code:null,status:'active'}
  ]},esc:x=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')});
  vm.runInContext(ui,context);
  assert.equal(vm.runInContext("fullWorkLogTaxRows('').length",context),3);
- assert.equal(vm.runInContext("fullWorkLogTaxRows('s4').length",context),4);
+ assert.equal(vm.runInContext("fullWorkLogTaxRows('s4').length",context),3);
  const choices=vm.runInContext("fullWorkLogTaxServices(fullWorkLogTaxRows(''),'Сантехника','MOUNT','')",context);
- assert.match(choices,/Трубы/);
+ assert.match(choices,/<option value="s1">Трубы<\/option>/);
+ assert.doesNotMatch(choices,/>[^<]*s1[^<]*</,'technical ID only belongs in option value');
  assert.doesNotMatch(choices,/Радиатор|Проводка|Архивная/);
- assert.match(vm.runInContext("fullWorkLogTaxServices([],'','','SRV-2026-9999')",context),/value="SRV-2026-9999" selected/);
+ assert.doesNotMatch(vm.runInContext("fullWorkLogTaxServices([],'','','SRV-2026-9999')",context),/SRV-2026-9999/);
  const actions=vm.runInContext("fullWorkLogTaxActions(fullWorkLogTaxRows(''),'Сантехника')",context);
  assert.deepEqual(Array.from(actions,row=>Array.from(row)[0]),['MOUNT','INSTALL']);
  const categorySelect={value:'',innerHTML:''},actionSelect={value:'',innerHTML:''},serviceSelect={value:'',innerHTML:''};
@@ -186,7 +188,18 @@ test('WorkLog legacy taxonomy Category → Action → Service preserves canonica
  assert.equal(actionSelect.value,'INSTALL');
  assert.equal(serviceSelect.value,'s2','copy previous must preserve canonical serviceId');
  assert.match(serviceSelect.innerHTML,/Радиатор/);
- assert.doesNotMatch(ui,/name="taxCategory"|name="taxAction"/);
+ assert.match(ui,/name="category" data-full-worklog-tax-category/);
+ assert.match(ui,/name="actionCode" data-full-worklog-tax-action/);
+ assert.match(ui,/name="serviceId" disabled/);
+ assert.equal(vm.runInContext("fullWorkLogTaxPreselect(sampleForm,'s4')",context),false);
+ assert.equal(vm.runInContext("fullWorkLogTaxPreselect(sampleForm,'s5')",context),false);
+ categorySelect.value='Электрика';
+ vm.runInContext("fullWorkLogTaxSync(sampleForm,'category')",context);
+ assert.equal(actionSelect.value,'');assert.equal(serviceSelect.value,'');assert.equal(serviceSelect.disabled,true);
+ actionSelect.value='REPAIR';vm.runInContext("fullWorkLogTaxSync(sampleForm,'action')",context);
+ assert.match(serviceSelect.innerHTML,/Проводка/);assert.doesNotMatch(serviceSelect.innerHTML,/Трубы|Радиатор/);
+ serviceSelect.value='s1';vm.runInContext("fullWorkLogTaxSync(sampleForm,'service')",context);
+ assert.equal(serviceSelect.value,'','foreign ID must not reconstruct its own category');
 });
 
 
@@ -208,8 +221,9 @@ test('WorkLog idle gap UI uses the canonical read-only gap endpoint and does not
  assert.ok(modalSource.indexOf('worklogDraftOffer(form)')<
   modalSource.indexOf('fullWorkLogGapSchedule(form,true)'),
   'Draft must be offered before canonical gap advisory check');
- const beforeIndex=ui.indexOf('data-full-gap-before'),advancedIndex=ui.indexOf('Дополнительно: детали');
- assert.ok(beforeIndex>0&&beforeIndex<advancedIndex,'Gap reason must be immediately below clocks, not hidden in advanced');
+ const formSource=ui.slice(ui.indexOf('function fullWorkLogForm('),ui.indexOf('function fullWorkLogFormUpdated('));
+ const endIndex=formSource.indexOf("editText('endClock'"),beforeIndex=formSource.indexOf('<section class="full-worklog-gap" data-full-gap-before'),advancedIndex=formSource.indexOf('<details><summary>Дополнительно:');
+ assert.ok(endIndex>=0&&beforeIndex>endIndex&&advancedIndex>beforeIndex,'Gap reason must remain after the clocks and outside advanced');
  assert.equal((ui.match(/select\('gapReason',/g)||[]).length,1,'One gapReason field only');
  assert.equal((ui.match(/select\('successorGapReason',/g)||[]).length,1,'One successor reason field only');
 });
@@ -509,4 +523,42 @@ test('WorkDay start from My Work does not require daily A1 or write to its recor
   assert.equal(button.disabled,false);
   assert.equal(sandbox.dailyA1.item,item,'Existing A1 is neither created nor overwritten');
  }
+});
+
+test('UI02 closes reduced creation and keeps historical edit separate',()=>{
+ const reduced=server.slice(server.indexOf("case 'log_create':"),server.indexOf("default:throw new AppError(404,'Неизвестная операция.')"));
+ assert.match(reduced,/SELECT l\.\* FROM public\.mvp_work_logs/);assert.doesNotMatch(reduced,/INSERT|UPDATE/);
+ assert.doesNotMatch(app,/form\('log_create'/);
+ assert.match(ui,/data-full-worklog-tax-replace/);assert.match(writer,/f\.serviceId=original;return/);
+});
+
+test('UI02 polish derives title from selected catalog row without changing unit or detail',()=>{
+ const context=vm.createContext({esc:String});
+ vm.runInContext(ui,context);
+ const f={dataset:{act:'work_log_full_create'},elements:{workType:{value:''},workDetail:{value:'Крепление'},unit:{value:'м²'},quantity:{value:'12'}},querySelector:()=>null};
+ context.f=f;context.row={service_id:'SRV-2026-0020',service_name:'Монтаж профнастила',default_unit:'item'};
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value,'Монтаж профнастила');
+ assert.equal(f.elements.workDetail.value,'Крепление');
+ assert.equal(f.elements.unit.value,'м²');assert.equal(f.elements.quantity.value,'12');
+ context.row.service_name='Монтаж каркаса';
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value,'Монтаж каркаса');assert.equal(f.elements.workDetail.value,'Крепление');
+ delete f.dataset.catalogGeneratedTitle;
+ f.elements.workType.value='Старое описание из черновика';
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value,'Монтаж каркаса');
+ assert.equal(f.elements.workDetail.value,'Крепление\nПрежнее описание: Старое описание из черновика');
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workDetail.value.split('Прежнее описание:').length,2);
+ f.dataset.act='work_log_full_update';f.elements.workType.value='Исторический заголовок';
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value,'Исторический заголовок');
+ f.dataset.act='work_log_full_create';delete f.dataset.catalogGeneratedTitle;f.elements.workType.value='';
+ context.row.service_name='а'.repeat(300);
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value.length,180);
+ assert.match(f.elements.workType.value,/…$/);
+ assert.match(ui,/type="hidden" name="workType"/);
+ assert.equal((ui.match(/editText\('workDetail',/g)||[]).length,1);
 });
