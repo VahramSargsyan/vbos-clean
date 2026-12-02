@@ -23,6 +23,7 @@ import {estimatorCardsRead,estimatorCardAction} from './estimator-cards.mjs';
 import {estimatorPricebookRead,estimatorPricebookAction} from './estimator-pricebook.mjs';
 import {materialCatalogPage,materialCatalogDetail} from './material-catalog-read.mjs';
 import {commitMaterialPurchase} from './material-catalog-purchase.mjs';
+import {materialCatalogAction} from './material-catalog-actions.mjs';
 import {createLeadForExistingClient} from './crm-lead-intake.mjs';
 import {readFileSync} from 'node:fs';
 import {randomBytes, createHmac, createHash, timingSafeEqual, scryptSync, randomUUID} from 'node:crypto';
@@ -777,7 +778,7 @@ async function handler(req,res){
    if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError}));
    // MAT-01: owner-only catalog reads and purchase registration; no automatic activation.
    if((req.method==='GET'&&['/api/estimator/materials','/api/estimator/materials/detail'].includes(pathname))||
-      (req.method==='POST'&&pathname==='/api/estimator/materials/purchase')){
+      (req.method==='POST'&&['/api/estimator/materials/purchase','/api/estimator/materials/action'].includes(pathname))){
     try{
      const authorizeOwner=()=>sessionValid(req);
      if(req.method==='GET'){
@@ -788,7 +789,9 @@ async function handler(req,res){
      if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
      req.setEncoding('utf8');
      const body=await readBody(req,500000);
-     return json(res,200,await commitMaterialPurchase({pool,authorizeOwner,actorId:await ownerLogin(),requestKey:body.requestKey,raw:body.payload}));
+     const actorId=await ownerLogin();
+     if(pathname.endsWith('/action'))return json(res,200,await materialCatalogAction({pool,authorizeOwner,actorId,requestKey:body.requestKey,type:body.type,payload:body.payload}));
+     return json(res,200,await commitMaterialPurchase({pool,authorizeOwner,actorId,requestKey:body.requestKey,raw:body.payload}));
     }catch(error){
      if(error instanceof AppError)throw error;
      if(error.code==='42P01'||error.code==='42703')throw new AppError(503,'Каталог материалов ещё не установлен.');

@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS public.mvp_material_purchase_lines(
  OR line_total=quantity*unit_price-discount+CASE WHEN tax_treatment='ADDED' THEN tax ELSE 0 END)
 );
 CREATE TABLE IF NOT EXISTS public.mvp_material_requests(
- request_key uuid PRIMARY KEY, actor_id text NOT NULL, operation text NOT NULL CHECK(operation='purchase_commit'),
+ request_key uuid PRIMARY KEY, actor_id text NOT NULL, operation text NOT NULL CHECK(operation IN ('purchase_commit','catalog_action')),
  payload_sha256 text NOT NULL CHECK(payload_sha256 ~ '^[a-f0-9]{64}$'),
  response jsonb NOT NULL CHECK(jsonb_typeof(response)='object'), created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -178,7 +178,15 @@ CREATE TABLE IF NOT EXISTS public.mvp_material_proposals(
  OR (status<>'DRAFT' AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)),
  CHECK(proposal_type NOT LIKE 'RECIPE_%' OR (card_key IS NOT NULL AND base_revision IS NOT NULL))
 );
--- Purchase facts are append-only. Activation is NOT part of this file.
+CREATE TABLE IF NOT EXISTS public.mvp_material_catalog_events(
+ request_key uuid PRIMARY KEY REFERENCES public.mvp_material_requests,
+ action text NOT NULL, entity_id text NOT NULL,
+ material_id text REFERENCES public.mvp_material_identities,
+ actor_id text NOT NULL, evidence_ref text NOT NULL CHECK(length(btrim(evidence_ref))>0),
+ before_state jsonb, after_state jsonb NOT NULL CHECK(jsonb_typeof(after_state)='object'),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Purchase facts and catalog events are append-only. Activation is NOT part of this file.
 CREATE OR REPLACE FUNCTION public.mvp_material_purchase_fence() RETURNS trigger LANGUAGE plpgsql AS $f$
 BEGIN
  IF TG_OP <> 'INSERT' THEN RAISE EXCEPTION 'MAT01_IMMUTABLE_PURCHASE'; END IF;
@@ -192,6 +200,8 @@ DROP TRIGGER IF EXISTS mvp_material_purchase_line_guard ON public.mvp_material_p
 CREATE TRIGGER mvp_material_purchase_line_guard BEFORE INSERT OR UPDATE OR DELETE ON public.mvp_material_purchase_lines FOR EACH ROW EXECUTE FUNCTION public.mvp_material_purchase_fence();
 DROP TRIGGER IF EXISTS mvp_material_request_guard ON public.mvp_material_requests;
 CREATE TRIGGER mvp_material_request_guard BEFORE INSERT OR UPDATE OR DELETE ON public.mvp_material_requests FOR EACH ROW EXECUTE FUNCTION public.mvp_material_purchase_fence();
+DROP TRIGGER IF EXISTS mvp_material_catalog_event_guard ON public.mvp_material_catalog_events;
+CREATE TRIGGER mvp_material_catalog_event_guard BEFORE INSERT OR UPDATE OR DELETE ON public.mvp_material_catalog_events FOR EACH ROW EXECUTE FUNCTION public.mvp_material_purchase_fence();
 CREATE OR REPLACE FUNCTION public.mvp_material_purchase_balance() RETURNS trigger LANGUAGE plpgsql AS $f$
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.mvp_material_purchases p JOIN

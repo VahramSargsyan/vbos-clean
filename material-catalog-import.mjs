@@ -149,7 +149,7 @@ export async function rehearseMaterialImport({pool,snapshot,approval,importKey})
   }
   if(authority.snapshot_sha256!==null)fail('TARGET_ALREADY_IMPORTED');
   // No merge or overwrite: initial import must own an empty material lane.
-  for(const table of ['identities','aliases','specs','attribute_types','attributes','suppliers','manufacturers','variants','offers','pack_versions','source_refs','purchases','purchase_lines','requests','proposals','sequences','imports']){
+  for(const table of ['identities','aliases','specs','attribute_types','attributes','suppliers','manufacturers','variants','offers','pack_versions','source_refs','purchases','purchase_lines','requests','proposals','catalog_events','sequences','imports']){
    if((await c.query('SELECT EXISTS(SELECT 1 FROM public.mvp_material_'+table+') AS occupied')).rows[0].occupied)fail('TARGET_OCCUPIED');
   }
   const sorted=p.materials.slice().sort((a,b)=>Number(a.materialId===p.redirect.from)-Number(b.materialId===p.redirect.from));

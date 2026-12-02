@@ -65,9 +65,9 @@ export async function commitMaterialPurchase({pool,authorizeOwner,actorId,reques
   if(authority?.phase!=='CLEAN')fail(409,'MATERIAL_WRITER_BLOCKED');
   // Serialize only this bounded mutation hot path; no network or other business operations inside.
   await c.query('SELECT pg_advisory_xact_lock(20261202,4801)');
-  const prior=(await c.query('SELECT actor_id,payload_sha256,response FROM public.mvp_material_requests WHERE request_key=$1',[requestKey])).rows[0];
+  const prior=(await c.query('SELECT actor_id,operation,payload_sha256,response FROM public.mvp_material_requests WHERE request_key=$1',[requestKey])).rows[0];
   if(prior){
-   if(prior.actor_id!==actor||prior.payload_sha256!==payload)fail(409,'REQUEST_KEY_CONFLICT');
+   if(prior.actor_id!==actor||prior.operation!=='purchase_commit'||prior.payload_sha256!==payload)fail(409,'REQUEST_KEY_CONFLICT');
    await c.query('COMMIT');return {...prior.response,deduplicated:true};
   }
   const duplicates=(await c.query(
