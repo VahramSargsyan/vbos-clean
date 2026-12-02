@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: "github.event.head_commit.message == 'test(materials): qualify native catalog and import integration'"
+    if: "github.event.head_commit.message == 'test(materials): qualify recipe integration and owner forms'"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -44,7 +44,7 @@ jobs:
           npm run verify:source
           node --check server.mjs
           node --check material-catalog-actions.mjs
-          node --test tests/material-catalog-contract.test.mjs tests/material-catalog-view.test.mjs
+          node --test tests/material-catalog-contract.test.mjs tests/material-catalog-view.test.mjs tests/material-catalog-owner-view.test.mjs
           node tests/material-catalog-import.pg.e2e.mjs
           # Reset ONLY this ephemeral localhost DB between independent fixture suites.
           reset_mat01() {
@@ -67,6 +67,6 @@ jobs:
           node tests/material-catalog-purchase.pg.e2e.mjs
           reset_mat01
           node tests/material-catalog-actions.pg.e2e.mjs
-          echo "MAT01_NATIVE_EXACT_SHA=$GITHUB_SHA"
+          echo "MAT01_OWNER_RECIPE_EXACT_SHA=$GITHUB_SHA"
       - name: Full source regression after server route change
         run: npm test
