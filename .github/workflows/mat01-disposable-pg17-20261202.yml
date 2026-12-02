@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: "github.event.head_commit.message == 'feat(materials): guarded schema and purchase candidate'"
+    if: "github.event.head_commit.message == 'test(materials): qualify catalog reader and Estimator panel'"
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
@@ -40,7 +40,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run verify:source
+          node --check server.mjs
+          node --check public/app.js
+          node --check material-catalog-read.mjs
+          node --check public/material-catalog-view.mjs
+          node --test tests/material-catalog-view.test.mjs
           node --check material-catalog-purchase.mjs
           node --check tests/material-catalog-purchase.pg.e2e.mjs
           node tests/material-catalog-purchase.pg.e2e.mjs
           echo "MAT01_EXACT_SHA=$GITHUB_SHA"
+      - name: Full existing source regression
+        run: npm test
