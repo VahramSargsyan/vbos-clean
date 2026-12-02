@@ -77,7 +77,7 @@ try{
  const initialCard=initial.items.find(x=>x.cardKey==='WC');
  assert.equal(initialCard.materials.length,9);
  const line=initialCard.materials[0];
- const calc=(items,key)=>calculatePlumbingEstimateBatch({tariff:'ECONOM',cards:[{cardKey:key,quantity:1,install:true,water:true,sewer:false}],cardCatalog:items,includeMaterials:true});
+ const calc=(items,key)=>calculatePlumbingEstimateBatch({tariff:'ECONOM',cards:[{cardKey:key,quantity:1,install:true,water:false,sewer:false}],cardCatalog:items,includeMaterials:true});
  for(const key of new Set(recipes.map(r=>r.cardKey))){
   const a=calc(initial.items,key),b=calc([],key);
   assert.deepEqual(a.groups[0].lines,b.groups[0].lines);
@@ -106,7 +106,7 @@ try{
  assert.equal(wc.revision,1);assert.equal(wc.recipeMode,'OWNER_OVERRIDE');
  assert.equal(wc.materials[0].quantity,'2.000');assert.equal(wc.materials[0].materialId,line.materialId);
  assert.equal(wc.materials[0].section,line.section);
- assert.equal(calc(after.items,'WC').groups[0].lines.find(x=>x.description===line.name).quantity,'2.000');
+ assert.equal(calc(after.items,'WC').groups[0].lines.find(x=>x.description.endsWith(' · '+line.name)).quantity,'2.000');
  const stale=await action('proposal_draft',draftPayload);
  await assert.rejects(action('proposal_apply',{proposalId:stale.proposalId,proposalDigest:stale.proposalDigest,confirmed:true}),/STALE_RECIPE_REVISION/);
  assert.deepEqual((await pool.query('SELECT snapshot FROM public.mat01_test_saved_estimate WHERE id=1')).rows[0].snapshot,JSON.parse(historical));

@@ -94,6 +94,7 @@ const files = {
  '/estimate-plumbing.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-plumbing.mjs',import.meta.url))],
  '/estimate-pricebook.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-pricebook.mjs',import.meta.url))],
  '/material-catalog-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-view.mjs',import.meta.url))],
+ '/material-catalog-owner-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-owner-view.mjs',import.meta.url))],
  '/engineering-preview.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/engineering-preview.mjs',import.meta.url))],
  '/engineering-preview.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/engineering-preview.css',import.meta.url))],
  '/engineering-calculator.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/engineering-calculator.css',import.meta.url))],

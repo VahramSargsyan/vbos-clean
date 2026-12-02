@@ -860,7 +860,7 @@ function plumbingWorkspace(lead){
 // Preview never writes; associating a Lead enables the existing owner-only
 // PostgreSQL Estimate draft/save flow without adding a financial writer.
 var estimatorSubtab='calculator';
-var materialCatalogUI={module:null,filters:{status:'active'},items:[],nextCursor:null,detail:null,loading:false,loaded:false,error:'',authority:null};
+var materialCatalogUI={module:null,forms:null,editor:null,saving:false,filters:{status:'active'},items:[],nextCursor:null,detail:null,loading:false,loaded:false,error:'',authority:null};
 function materialRenderIfOpen(){
  if(tab==='estimator'&&estimatorSubtab==='materials')render();
 }
@@ -889,13 +889,88 @@ async function loadMaterialDetail(id,section='identities',append=false){
   const r=await api('/api/estimator/materials/detail?'+p.toString());
   if(r?.ready!==true||!r.material||!Array.isArray(r.items))throw Error('Карточка не готова.');
   if(append)r.items=s.detail.items.concat(r.items);
-  s.detail=r;
+  s.detail=r;s.authority=r.authority;
  }catch(e){s.error=String(e.message||e);}
  finally{s.loading=false;materialRenderIfOpen();}
 }
+function materialCaptureOwnerForm(){
+ const s=materialCatalogUI,f=$('#materialOwnerForm');
+ if(!s.editor||!f)return;
+ const values={};for(const e of f.elements){if(!e.name)continue;if(e.type==='file'){if(e.files?.[0])s.editor.file=e.files[0];continue;}
+ if(e.type==='checkbox'){if(e.checked)values[e.name]=e.value;continue;}
+ values[e.name]=e.value;}
+ s.editor.values=values;
+}
+function materialRestoreOwnerForm(){
+ const s=materialCatalogUI,f=$('#materialOwnerForm');
+ if(!s.editor?.values||!f)return;
+ for(const [k,v] of Object.entries(s.editor.values)){const e=f.elements.namedItem(k);if(!e||e.type==='file')continue;if(e.type==='checkbox')e.checked=v==='on';else e.value=v;}
+}
+function materialEditorRender(){materialRenderIfOpen();materialRestoreOwnerForm();}
+async function materialOpenEditor(mode){
+ const s=materialCatalogUI;if(s.authority!=='CLEAN'||s.saving)return;
+ try{s.forms??=await import('/material-catalog-owner-view.mjs');s.editor={mode,material:s.detail?.material??null,values:{},lineCount:1,requestKey:null};s.error='';
+ if(mode==='proposals')await materialLookupProposals(false);else materialEditorRender();}
+ catch(e){s.error=String(e.message||e);materialEditorRender();}
+}
+async function materialLookupProposals(append){
+ const s=materialCatalogUI,ed=s.editor;if(!ed||ed.mode!=='proposals')return;
+ const p=new URLSearchParams({kind:'proposals'});if(append&&ed.nextCursor)p.set('cursor',ed.nextCursor);
+ try{const r=await api('/api/estimator/materials/lookup?'+p);ed.proposals=append?(ed.proposals||[]).concat(r.items):r.items;ed.nextCursor=r.nextCursor;s.authority=r.authority;}
+ catch(e){s.error=String(e.message||e);}materialEditorRender();
+}
+async function materialPickerSearch(append){
+ const s=materialCatalogUI,ed=s.editor,pick=ed?.picker;if(!pick)return;
+ materialCaptureOwnerForm();if(!append)pick.q=$('#matPickerQuery')?.value??pick.q??'';
+ const p=new URLSearchParams({q:pick.q||''});if(append&&pick.nextCursor)p.set('cursor',pick.nextCursor);
+ let endpoint='/api/estimator/materials';
+ if(pick.kind!=='materials'){endpoint+='/lookup';p.set('kind',pick.kind);}
+ try{const r=await api(endpoint+'?'+p);const rows=r.items.map(x=>pick.kind==='materials'?{id:x.material_id,label:x.name}:x);pick.items=append?(pick.items||[]).concat(rows):rows;pick.nextCursor=r.nextCursor;}
+ catch(e){s.error=String(e.message||e);}materialEditorRender();
+}
+async function materialSubmitOwnerForm(){
+ const s=materialCatalogUI,ed=s.editor;if(!ed||s.saving||s.authority!=='CLEAN')return;
+ materialCaptureOwnerForm();
+ try{
+  if(ed.mode==='purchase'&&ed.file){
+   if(ed.file.size>25*1024*1024)throw Error('Документ превышает 25 МБ; используйте проверенный SHA-256.');
+   const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',await ed.file.arrayBuffer()));
+   const hash=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+   if(ed.values.evidenceSha256&&ed.values.evidenceSha256!==hash)throw Error('SHA-256 не совпадает с выбранным документом.');
+   ed.values.evidenceSha256=hash;
+  }
+  const payload=s.forms.ownerFormPayload(ed.mode,ed.values,ed.material,ed.lineCount);
+  const signature=JSON.stringify(payload);
+  if(ed.pendingSignature&&ed.pendingSignature!==signature)throw Error('Содержимое изменено после попытки записи. Сначала проверьте результат предыдущего запроса; не создавайте дубль.');
+  if(!ed.pendingSignature&&!window.confirm('Сохранить проверенные данные? Изменения будут записаны в каталог/закупки.'))return;
+  ed.requestKey??=crypto.randomUUID();ed.pendingSignature=signature;
+  s.saving=true;s.error='';materialEditorRender();
+  const purchase=ed.mode==='purchase',url='/api/estimator/materials/'+(purchase?'purchase':'action');
+  const out=await api(url,{requestKey:ed.requestKey,payload,...(purchase?{}:{type:ed.mode})});
+  if(out?.saved!==true)throw Error('Сохранение не подтверждено.');
+  s.editor=null;s.saving=false;
+  if(ed.material)await loadMaterialDetail(ed.material.material_id,ed.mode==='purchase'?'prices':'identities');else await loadMaterialCatalog(false);
+  message(purchase?'Закупка зарегистрирована: '+out.purchaseId:'Каталог сохранён.');
+ }catch(e){s.error=String(e.message||e);s.saving=false;materialEditorRender();}
+}
+async function materialReviewProposal(type,id){
+ const s=materialCatalogUI,ed=s.editor;if(!ed||s.saving||s.authority!=='CLEAN')return;
+ const p=(ed.proposals||[]).find(x=>x.proposal_id===id);if(!p)return;
+ if(!window.confirm((type==='proposal_apply'?'Применить':'Отклонить')+' предложение '+p.label+'?'))return;
+ const signature=type+'|'+id+'|'+p.proposal_digest;
+ if(ed.pendingSignature&&ed.pendingSignature!==signature){s.error='Сначала проверьте результат предыдущего запроса.';materialEditorRender();return;}
+ ed.requestKey??=crypto.randomUUID();ed.pendingSignature=signature;s.saving=true;s.error='';materialEditorRender();
+ try{const out=await api('/api/estimator/materials/action',{type,requestKey:ed.requestKey,payload:{proposalId:id,proposalDigest:p.proposal_digest,confirmed:true,evidenceRef:p.evidence_ref}});
+ if(out?.saved!==true)throw Error('Подтверждение не получено.');
+ ed.requestKey=null;ed.pendingSignature=null;
+ estimatorCardState.loaded=false;await loadEstimatorCards(true);await materialLookupProposals(false);message('Предложение: '+out.proposalStatus);
+ }catch(e){s.error=String(e.message||e);}finally{s.saving=false;materialEditorRender();}
+}
+
 function materialEstimatorMarkup(){
  const s=materialCatalogUI;
- return s.module?s.module.materialCatalogMarkup(s):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>';
+ if(s.editor&&s.forms)return s.forms.ownerFormsMarkup(s);
+ return s.module?s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>';
 }
 var estimatorCardState={loaded:false,loading:false,error:'',items:[],editor:null,requestKey:null,saving:false};
 function estimatorCardCatalog(){return estimatorCardState.loaded?estimatorCardState.items:[];}
@@ -3425,6 +3500,7 @@ $('#content').addEventListener('submit',async e=>{
  if(e.target.matches('[data-knowledge-form]'))return; // SOP owns its form
  e.preventDefault();
  const f=e.target;
+ if(tab==='estimator'&&estimatorSubtab==='materials'&&f.id==='materialOwnerForm'){await materialSubmitOwnerForm();return;}
  if(tab==='estimator'&&estimatorSubtab==='materials'&&f.id==='materialCatalogSearch'){
   materialCatalogUI.filters=Object.fromEntries(new FormData(f));await loadMaterialCatalog(false);return;
  }
@@ -3901,6 +3977,25 @@ $('#content').addEventListener('click',async e=>{
  if(tab==='estimator'){
   if(estimatorSubtab==='materials'){
    const s=materialCatalogUI,open=e.target.closest('button[data-mat-open]'),part=e.target.closest('button[data-mat-section]');
+   if(e.target.closest('button[data-mat-enable-forms]')){try{s.forms??=await import('/material-catalog-owner-view.mjs');render();}catch(error){message(String(error.message||error),true);}return;}
+   const editorButton=e.target.closest('button[data-mat-editor]');
+   if(editorButton){await materialOpenEditor(editorButton.dataset.matEditor);return;}
+   if(e.target.closest('button[data-mat-editor-close]')){
+    if(s.saving)return;
+    if(s.editor?.pendingSignature&&!window.confirm('Результат предыдущего запроса не подтверждён. Закрыть форму только после проверки истории?'))return;
+    s.editor=null;s.error='';render();return;
+   }
+   if(e.target.closest('button[data-mat-purchase-add]')&&s.editor?.mode==='purchase'){materialCaptureOwnerForm();if(s.editor.lineCount<100)s.editor.lineCount++;materialEditorRender();return;}
+   const picker=e.target.closest('button[data-mat-picker]');
+   if(picker&&s.editor){materialCaptureOwnerForm();s.editor.picker={kind:picker.dataset.matPicker,field:picker.dataset.matField,items:[],q:''};await materialPickerSearch(false);return;}
+   if(e.target.closest('button[data-mat-picker-search]')){await materialPickerSearch(false);return;}
+   if(e.target.closest('button[data-mat-picker-more]')){await materialPickerSearch(true);return;}
+   if(e.target.closest('button[data-mat-picker-close]')&&s.editor){materialCaptureOwnerForm();s.editor.picker=null;materialEditorRender();return;}
+   const picked=e.target.closest('button[data-mat-picker-choice]');
+   if(picked&&s.editor?.picker){materialCaptureOwnerForm();s.editor.values[s.editor.picker.field]=picked.dataset.matPickerChoice;s.editor.picker=null;materialEditorRender();return;}
+   if(e.target.closest('button[data-mat-proposal-more]')){await materialLookupProposals(true);return;}
+   const review=e.target.closest('button[data-mat-review]');
+   if(review){await materialReviewProposal(review.dataset.matReview,review.dataset.matProposal);return;}
    if(e.target.closest('button[data-mat-reload]')){await loadMaterialCatalog(false);return;}
    if(e.target.closest('button[data-mat-more]')){if(s.nextCursor)await loadMaterialCatalog(true);return;}
    if(e.target.closest('button[data-mat-back]')){s.detail=null;s.error='';render();return;}
