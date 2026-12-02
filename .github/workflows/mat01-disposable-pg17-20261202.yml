@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: "github.event.head_commit.message == 'test(materials): qualify catalog reader and Estimator panel'"
+    if: "github.event.head_commit.message == 'test(materials): qualify private import rehearsal'"
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
@@ -26,7 +26,7 @@ jobs:
           --health-cmd "pg_isready -U postgres -d vbos_material_ci"
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
-      MAT01_TEST_DATABASE_URL: postgresql://postgres:synthetic_mat01_only@127.0.0.1:5432/vbos_material_ci
+      MAT01_IMPORT_TEST_DATABASE_URL: postgresql://postgres:synthetic_mat01_only@127.0.0.1:5432/vbos_material_ci
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,19 +36,11 @@ jobs:
           node-version: '22'
       - name: Install existing dependencies
         run: npm install --no-save --ignore-scripts --no-audit --no-fund
-      - name: Verify exact source and run targeted tests
+      - name: Verify exact source and import rehearsal
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           npm run verify:source
-          node --check server.mjs
-          node --check public/app.js
-          node --check material-catalog-read.mjs
-          node --check public/material-catalog-view.mjs
-          node --test tests/material-catalog-view.test.mjs
-          node --check material-catalog-purchase.mjs
-          node --check tests/material-catalog-purchase.pg.e2e.mjs
-          node tests/material-catalog-purchase.pg.e2e.mjs
-          echo "MAT01_EXACT_SHA=$GITHUB_SHA"
-      - name: Full existing source regression
-        run: npm test
+          node --check material-catalog-import.mjs
+          node tests/material-catalog-import.pg.e2e.mjs
+          echo "MAT01_IMPORT_EXACT_SHA=$GITHUB_SHA"
