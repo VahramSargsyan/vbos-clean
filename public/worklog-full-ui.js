@@ -37,7 +37,7 @@ function fullWorkLogTaxActions(rows,category){
 function fullWorkLogTaxServices(rows,category,action,selectedId){
  const options=rows.filter(row=>category&&action&&String(row.category||'').trim()===category&&fullWorkLogTaxCode(row)===action);
  options.sort((a,b)=>String(a.service_name||'').localeCompare(String(b.service_name||''),'ru'));
- return fullWorkLogOptions(options.map(row=>[String(row.service_id),String(row.service_name||row.service_id)+' · '+row.service_id]),selectedId,
+ return fullWorkLogOptions(options.map(row=>[String(row.service_id),String(row.service_name||'Услуга без названия')]),selectedId,
   !category?'Сначала выбери категорию':!action?'Сначала выбери вид работ':'Выбери услугу');
 }
 function fullWorkLogTaxPreselect(form,id){
@@ -212,6 +212,31 @@ function fullWorkLogFieldError(form,field,explanation){
  try{field?.reportValidity?.();}catch{}
  return msg;
 }
+// New forms derive the existing required title from the selected canonical service.
+ // Keep old draft/copy text as clarification rather than silently discarding it.
+function fullWorkLogCatalogTitle(form,row){
+ if(form.dataset?.act!=='work_log_full_create')return {ok:true};
+ const title=form.elements.workType,detail=form.elements.workDetail;
+ const name=String(row?.service_name||'').trim();
+ if(!title||!detail||!name)
+  return {ok:false,message:fullWorkLogFieldError(form,form.elements.serviceId,'название услуги недоступно.')};
+ // The existing writer and WorkLog title column accept at most 180 characters.
+ // The canonical service ID and full label remain unchanged.
+ const next=name.length<=180?name:name.slice(0,179)+'…';
+ const old=String(title.value||'').trim();
+ if(old&&old!==next&&old!==form.dataset.catalogGeneratedTitle){
+  const addition='Прежнее описание: '+old;
+  const before=String(detail.value||'');
+  if(!before.split('\n').includes(addition)){
+   const combined=before?before+'\n'+addition:addition;
+   if(combined.length>2000)return {ok:false,message:fullWorkLogFieldError(form,detail,
+    'сократи уточнение, чтобы сохранить прежнее описание: '+old)};
+   detail.value=combined;
+  }
+ }
+ title.value=next;form.dataset.catalogGeneratedTitle=next;
+ return {ok:true};
+}
 function fullWorkLogValidate(form){
  fullWorkLogFormUpdated(form);
  if(['pending','error'].includes(form.dataset?.fullGapState))
@@ -225,8 +250,11 @@ function fullWorkLogValidate(form){
  const f=form.elements;
  const category=form.querySelector('[data-full-worklog-tax-category]'),action=form.querySelector('[data-full-worklog-tax-action]'),toggle=form.querySelector('[data-full-worklog-tax-replace]');
  if(category&&action&&(!toggle||toggle.checked)){
-  if(!fullWorkLogTaxRows().some(row=>String(row.category).trim()===category.value&&fullWorkLogTaxCode(row)===action.value&&String(row.service_id)===f.serviceId?.value))
+  const selected=fullWorkLogTaxRows().find(row=>String(row.category).trim()===category.value&&fullWorkLogTaxCode(row)===action.value&&String(row.service_id)===f.serviceId?.value);
+  if(!selected)
    return {ok:false,message:fullWorkLogFieldError(form,!category.value?category:!action.value?action:f.serviceId,'выбери действительную категорию, вид работ и услугу.')};
+  const titleCheck=fullWorkLogCatalogTitle(form,selected);
+  if(!titleCheck.ok)return titleCheck;
  }
  if(Number(f.quantity?.value||0)>0&&!f.unit?.value)
   return {ok:false,message:fullWorkLogFieldError(form,f.unit,'выбери единицу измерения для количества.')};
@@ -262,6 +290,7 @@ function fullWorkLogSaveConfirmed(form,result,type){
  // Do not blank an existing history edit; editing is a separate user intent.
  if(type==='work_log_full_create'&&form){
   form.reset();
+  if(form.dataset)delete form.dataset.catalogGeneratedTitle;
   for(const name of ['startClock','endClock','location','workType','workDetail','quantity',
    'points','nodes','meters','lossReason','reworkReason','comment','notes','gapReason',
    'successorGapReason','serviceId','category','actionCode']){
@@ -283,6 +312,7 @@ function fullWorkLogForm(orderId,date,record){
   .map(w=>[w.id,w.name||w.id]);
  const references=fullWorkLogTaxRows();
  const originalService=String(value('service_id')||'');
+ const originalServiceName=(data?.workLogServiceReferences||[]).find(row=>String(row.service_id)===originalService)?.service_name;
  const mode=value('performer_mode','OWNER');
  const start=time(value('start_clock',currentYerevanTime()));
  const day=String(edit?record.day_date||date:date).slice(0,10);
@@ -307,7 +337,7 @@ function fullWorkLogForm(orderId,date,record){
   '<p class="full-worklog-gap-feedback muted small" data-full-gap-feedback role="status" aria-live="polite" hidden></p>'+
   '<button type="button" data-full-gap-retry hidden>Повторить проверку пауз</button>'+
   (data?.workLogServiceReferencesUnavailable?'<p role="status" class="muted small">Справочник услуг не подтверждён. Связанные услуги временно недоступны.</p>':data?.workLogServiceReferencesTruncated?'<p role="status" class="muted small">Показаны первые 200 услуг каталога.</p>':'')+
-  (edit?'<p class="muted">Сохранённая связь: '+esc(originalService||'Без связи (историческая запись)')+'</p>'+
+  (edit?'<p class="muted">Сохранённая связь: '+esc(originalService?(originalServiceName||'Историческая услуга каталога'):'Без связи (историческая запись)')+'</p>'+
    '<label><input type="checkbox" data-full-worklog-tax-replace> Изменить связь с каталогом</label>':'')+
   '<div class="grid" data-full-worklog-tax-fields'+(edit?' hidden':'')+'>'+
   '<label>Категория<select name="category" data-full-worklog-tax-category'+(edit?' disabled':' required')+'>'+
@@ -317,7 +347,9 @@ function fullWorkLogForm(orderId,date,record){
   '<label>Услуга<select name="serviceId" disabled'+(edit?'':' required')+'>'+
    fullWorkLogTaxServices(references,'','','')+'</select></label></div>'+
   editText('location','Зона / помещение',value('location'),'text','required maxlength="300" placeholder="Кухня, подвал, ванная…"')+
-  editText('workType','Фактическая работа',value('work_type',record?.title||''),'text','required maxlength="180" placeholder="Что сделал: монтаж труб, замена стояка…"')+
+  (edit?editText('workType','Фактическая работа',value('work_type',record?.title||''),'text','required maxlength="180"'):
+   '<input type="hidden" name="workType" value="">')+
+  editText('workDetail','Уточнение работы (необязательно)',value('work_detail'),'textarea','maxlength="2000" placeholder="Дополнительные подробности"')+
   editText('quantity','Результат: количество',record?.quantity??'','number','min="0" step="0.001" inputmode="decimal"')+
   select('unit','Единица',fullWorkLogOptions([
    ['','Не выбрано'],['шт','шт'],['точки','точки'],['м','м'],['м²','м²'],
@@ -328,8 +360,7 @@ function fullWorkLogForm(orderId,date,record){
   editText('meters','Метры',value('meters'),'number','min="0" step="0.01"')+
   select('complexity','Сложность',fullWorkLogOptions([1,2,3,4,5].map(n=>[String(n),String(n)]),String(value('complexity',3))),true)+
   '<p role="status" class="muted small" data-full-duration>Укажи начало и конец: чистое время рассчитается после вычета потерь.</p>'+
-  '<details><summary>Дополнительно: детали, точки, потери, переделка, комментарий</summary><div class="grid">'+
-   editText('workDetail','Деталь работы',value('work_detail'),'textarea','maxlength="2000"')+
+  '<details><summary>Дополнительно: точки, потери, переделка, комментарий</summary><div class="grid">'+
    editText('points','Точки',value('points'),'number','min="0" step="0.01"')+
    editText('lossMinutes','Потери, минут',value('loss_minutes',0),'number','min="0" max="1439" step="1"')+
    '<div data-full-loss'+(!Number(value('loss_minutes',0))?' hidden':'')+'>'+
@@ -382,6 +413,7 @@ function fullWorkLogCopyPrevious(form,orderLogs){
  const source=candidates.find(x=>x.detail&&x.order_id===form.elements.orderId?.value);
  if(!source){message('В истории этого заказа пока нет подробной работы для повторения.',true);return;}
  const d=source.detail;
+ if(form.dataset)delete form.dataset.catalogGeneratedTitle;
  const fields={location:d.location,workType:d.work_type,workDetail:d.work_detail,
   unit:source.unit,complexity:d.complexity,performerMode:d.performer_mode,workerId:d.worker_id,
   startClock:String(d.end_clock||'').slice(0,5)};

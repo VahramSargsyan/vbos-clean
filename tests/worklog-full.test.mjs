@@ -170,7 +170,8 @@ test('WorkLog legacy taxonomy Category → Action → Service preserves canonica
  assert.equal(vm.runInContext("fullWorkLogTaxRows('').length",context),3);
  assert.equal(vm.runInContext("fullWorkLogTaxRows('s4').length",context),3);
  const choices=vm.runInContext("fullWorkLogTaxServices(fullWorkLogTaxRows(''),'Сантехника','MOUNT','')",context);
- assert.match(choices,/Трубы/);
+ assert.match(choices,/<option value="s1">Трубы<\/option>/);
+ assert.doesNotMatch(choices,/>[^<]*s1[^<]*</,'technical ID only belongs in option value');
  assert.doesNotMatch(choices,/Радиатор|Проводка|Архивная/);
  assert.doesNotMatch(vm.runInContext("fullWorkLogTaxServices([],'','','SRV-2026-9999')",context),/SRV-2026-9999/);
  const actions=vm.runInContext("fullWorkLogTaxActions(fullWorkLogTaxRows(''),'Сантехника')",context);
@@ -528,4 +529,35 @@ test('UI02 closes reduced creation and keeps historical edit separate',()=>{
  assert.match(reduced,/SELECT l\.\* FROM public\.mvp_work_logs/);assert.doesNotMatch(reduced,/INSERT|UPDATE/);
  assert.doesNotMatch(app,/form\('log_create'/);
  assert.match(ui,/data-full-worklog-tax-replace/);assert.match(writer,/f\.serviceId=original;return/);
+});
+
+test('UI02 polish derives title from selected catalog row without changing unit or detail',()=>{
+ const context=vm.createContext({esc:String});
+ vm.runInContext(ui,context);
+ const f={dataset:{act:'work_log_full_create'},elements:{workType:{value:''},workDetail:{value:'Крепление'},unit:{value:'м²'},quantity:{value:'12'}},querySelector:()=>null};
+ context.f=f;context.row={service_id:'SRV-2026-0020',service_name:'Монтаж профнастила',default_unit:'item'};
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value,'Монтаж профнастила');
+ assert.equal(f.elements.workDetail.value,'Крепление');
+ assert.equal(f.elements.unit.value,'м²');assert.equal(f.elements.quantity.value,'12');
+ context.row.service_name='Монтаж каркаса';
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value,'Монтаж каркаса');assert.equal(f.elements.workDetail.value,'Крепление');
+ delete f.dataset.catalogGeneratedTitle;
+ f.elements.workType.value='Старое описание из черновика';
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value,'Монтаж каркаса');
+ assert.equal(f.elements.workDetail.value,'Крепление\nПрежнее описание: Старое описание из черновика');
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workDetail.value.split('Прежнее описание:').length,2);
+ f.dataset.act='work_log_full_update';f.elements.workType.value='Исторический заголовок';
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value,'Исторический заголовок');
+ f.dataset.act='work_log_full_create';delete f.dataset.catalogGeneratedTitle;f.elements.workType.value='';
+ context.row.service_name='а'.repeat(300);
+ assert.equal(vm.runInContext('fullWorkLogCatalogTitle(f,row).ok',context),true);
+ assert.equal(f.elements.workType.value.length,180);
+ assert.match(f.elements.workType.value,/…$/);
+ assert.match(ui,/type="hidden" name="workType"/);
+ assert.equal((ui.match(/editText\('workDetail',/g)||[]).length,1);
 });
