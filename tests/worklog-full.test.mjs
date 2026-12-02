@@ -221,8 +221,9 @@ test('WorkLog idle gap UI uses the canonical read-only gap endpoint and does not
  assert.ok(modalSource.indexOf('worklogDraftOffer(form)')<
   modalSource.indexOf('fullWorkLogGapSchedule(form,true)'),
   'Draft must be offered before canonical gap advisory check');
- const beforeIndex=ui.indexOf('data-full-gap-before'),advancedIndex=ui.indexOf('Дополнительно: детали');
- assert.ok(beforeIndex>0&&beforeIndex<advancedIndex,'Gap reason must be immediately below clocks, not hidden in advanced');
+ const formSource=ui.slice(ui.indexOf('function fullWorkLogForm('),ui.indexOf('function fullWorkLogFormUpdated('));
+ const endIndex=formSource.indexOf("editText('endClock'"),beforeIndex=formSource.indexOf('<section class="full-worklog-gap" data-full-gap-before'),advancedIndex=formSource.indexOf('<details><summary>Дополнительно:');
+ assert.ok(endIndex>=0&&beforeIndex>endIndex&&advancedIndex>beforeIndex,'Gap reason must remain after the clocks and outside advanced');
  assert.equal((ui.match(/select\('gapReason',/g)||[]).length,1,'One gapReason field only');
  assert.equal((ui.match(/select\('successorGapReason',/g)||[]).length,1,'One successor reason field only');
 });
