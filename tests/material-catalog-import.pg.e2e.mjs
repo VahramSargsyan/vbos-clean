@@ -1,9 +1,10 @@
 // Synthetic snapshot generated from frozen public recipe, not a legacy export.
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,generateKeyPairSync,sign} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {Pool} from 'pg';
-import {sourceRecipeRows,materialSnapshotDigest,prepareMaterialSnapshot,rehearseMaterialImport,compareMaterialSnapshots,materialEnrichmentDigest} from '../material-catalog-import.mjs';
+import {sourceRecipeRows,materialSnapshotDigest,prepareMaterialSnapshot,rehearseMaterialImport,compareMaterialSnapshots,materialEnrichmentDigest,qualifyPrivateMaterialImport,executePrivateMaterialImport} from '../material-catalog-import.mjs';
+import {privatePacketDigest,exactPrivateSource,syntheticTarget,protectedState,materialLaneCount} from '../material-catalog-private-guard.mjs';
 import {materialCatalogAction} from '../material-catalog-actions.mjs';
 import {estimatorCardsRead,estimatorCardAction} from '../estimator-cards.mjs';
 import {calculatePlumbingEstimateBatch} from '../public/estimate-plumbing.mjs';
@@ -34,7 +35,69 @@ const enrichment=[{materialId:t.EstimatorMaterials[0].materialId,evidenceSha256:
 const approval={enrichment,enrichmentSha256:materialEnrichmentDigest(enrichment),snapshotSha256:materialSnapshotDigest(snapshot),reconciliationReceiptSha256:'a'.repeat(64),redirect:{from:byName.get(key('Тройник Ø110 45°','шт')),to:byName.get(key('Тройник Ø110-110-110 45°','шт')),evidenceSha256:'b'.repeat(64)}};
 const approved=s=>({...approval,snapshotSha256:materialSnapshotDigest(s)});
 const prepare=(s,a=approval)=>prepareMaterialSnapshot(s,a);
+// Same guarded transaction as the private candidate, with a generated
+// signing key and an isolated loopback DB. No legacy/private payload.
+async function qualifyGuarded(){
+ await assert.rejects(executePrivateMaterialImport(),/RELEASE_DISABLED/);
+ await pool.query('CREATE DATABASE vbos_material_private_ci');
+ const privateUrl=new URL(url);privateUrl.pathname='/vbos_material_private_ci';
+ const privatePool=new Pool({connectionString:privateUrl.toString(),ssl:false,max:1});
+ const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
+ const {privateKey,publicKey}=generateKeyPairSync('ed25519'),publicKeyPem=publicKey.export({type:'spki',format:'pem'});
+ const sourceCommit=exactPrivateSource();
+ const packet={snapshot,approval,importKey:randomUUID()};
+ const fingerprint=async()=>{
+  const c=await privatePool.connect();try{
+   await c.query('BEGIN READ ONLY');
+   await c.query("SET LOCAL TimeZone='UTC'; SET LOCAL search_path=public,pg_catalog; SET LOCAL row_security=off");
+   return await protectedState(c);
+  }finally{await c.query('ROLLBACK');c.release();}
+ };
+ const permitFor=async(p=packet)=>({version:1,mode:'SYNTHETIC_QUALIFICATION',sourceCommit,packetSha256:privatePacketDigest(p),target:syntheticTarget,protectedSha256:await fingerprint(),recoveryReceiptSha256:'a'.repeat(64),fenceReceiptSha256:'b'.repeat(64),expiresAt:new Date(Date.now()+600000).toISOString(),maintenanceApproved:true});
+ const signed=p=>sign(null,Buffer.from(stable(p)),privateKey).toString('base64');
+ const run=(p,ticket,extra={})=>qualifyPrivateMaterialImport({packet:p,permit:ticket,signature:signed(ticket),publicKeyPem,connectionString:privateUrl.toString(),...extra});
+ const count=async()=>{const c=await privatePool.connect();try{return await materialLaneCount(c);}finally{c.release();}};
+ try{
+  await privatePool.query("CREATE TABLE public.mvp_masters_services_authority(id int PRIMARY KEY,phase text,master_snapshot_hash text,dependency_receipt_hash text); INSERT INTO public.mvp_masters_services_authority VALUES(1,'CLEAN','synthetic-ms6','synthetic-dependency'); CREATE TABLE public.mat01_protected_finance(id int PRIMARY KEY,amount numeric); INSERT INTO public.mat01_protected_finance VALUES(1,100); CREATE SEQUENCE public.mat01_protected_sequence START 9; SELECT nextval('public.mat01_protected_sequence')");
+  const initial=await permitFor();
+  await assert.rejects(run(packet,{...initial,sourceCommit:'0'.repeat(40)}),/PRIVATE_SOURCE/);
+  await assert.rejects(run(packet,{...initial,target:{...syntheticTarget,database:'vbos_mvp_clean'}}),/PRIVATE_TARGET/);
+  await assert.rejects(run(packet,{...initial,expiresAt:'2000-01-01T00:00:00.000Z'}),/PRIVATE_EXPIRY/);
+  await assert.rejects(run(packet,{...initial,maintenanceApproved:false}),/PRIVATE_RECEIPTS/);
+  await assert.rejects(run(packet,{...initial,packetSha256:'0'.repeat(64)}),/PRIVATE_PACKET_DIGEST/);
+  await assert.rejects(run(packet,initial,{signature:'A'.repeat(86)+'=='}),/PRIVATE_SIGNATURE/);
+  await assert.rejects(run(packet,initial,{connectionString:url.toString()}),/PRIVATE_CONNECTION_TARGET/);
+  const fakeLegacy={...packet,snapshot:{...snapshot,sourceSystem:'LEGACY_GOOGLE'}};
+  await assert.rejects(run(fakeLegacy,await permitFor(fakeLegacy)),/PRIVATE_SOURCE_KIND/);
+  await assert.rejects(run(packet,{...initial,protectedSha256:'0'.repeat(64)}),/IMPORT_PROTECTED_DRIFT/);
+  assert.equal(await count(),0);
+  // An intentionally injected late INSERT failure after DDL must roll back
+  // the entire material schema, not just the data.
+  await privatePool.query("CREATE FUNCTION public.mat01_private_abort_row() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'SYNTHETIC_ATOMIC_ABORT'; END $");
+  await privatePool.query("CREATE FUNCTION public.mat01_private_inject() RETURNS event_trigger LANGUAGE plpgsql AS $ BEGIN EXECUTE 'CREATE TRIGGER mat01_test_abort BEFORE INSERT ON public.mvp_material_imports FOR EACH ROW EXECUTE FUNCTION public.mat01_private_abort_row()'; END $");
+  await privatePool.query("CREATE EVENT TRIGGER mat01_private_inject ON ddl_command_end WHEN TAG IN ('CREATE VIEW') EXECUTE FUNCTION public.mat01_private_inject()");
+  const injected=await permitFor();
+  await assert.rejects(run(packet,injected),/SYNTHETIC_ATOMIC_ABORT/);
+  assert.equal(await count(),0);assert.equal(await fingerprint(),injected.protectedSha256);
+  await privatePool.query('DROP EVENT TRIGGER mat01_private_inject; DROP FUNCTION public.mat01_private_inject(); DROP FUNCTION public.mat01_private_abort_row()');
+  const approved=await permitFor();
+  const result=await run(packet,approved);assert.equal(result.imported,true);assert.equal(result.protectedParity,true);assert.equal(result.authority,'BLOCKED');assert.deepEqual(result.counts,{historical:29,canonical:28,refs:84});
+  assert.equal(await fingerprint(),approved.protectedSha256);
+  assert.equal((await run(packet,approved)).replayed,true);
+  const next={...packet,importKey:randomUUID()};await assert.rejects(run(next,await permitFor(next)),/PRIVATE_TARGET_OCCUPIED/);
+  const drift=structuredClone(packet);drift.snapshot.tables.EstimatorMaterials[0].notes='different';drift.approval.snapshotSha256=materialSnapshotDigest(drift.snapshot);
+  await assert.rejects(run(drift,await permitFor(drift)),/REPLAY_CONFLICT/);
+  assert.equal((await privatePool.query('SELECT count(*)::int AS n FROM public.mvp_material_identities')).rows[0].n,29);
+  assert.equal((await privatePool.query('SELECT count(*)::int AS n FROM public.mvp_material_source_refs')).rows[0].n,84);
+  assert.equal((await privatePool.query('SELECT phase FROM public.mvp_material_authority')).rows[0].phase,'BLOCKED');
+  await privatePool.query('ALTER TABLE public.mvp_material_identities ADD COLUMN synthetic_drift text');
+  await assert.rejects(run(packet,approved),/PRIVATE_REPLAY_PROOF/);
+  assert.equal(await fingerprint(),approved.protectedSha256);
+  console.log('MAT01_PRIVATE_GUARDED_ATOMIC_DDL_IMPORT_PROTECTED_PARITY_REPLAY_NEGATIVES_PASS');
+ }finally{await privatePool.end();}
+}
 try{
+ await qualifyGuarded();
  const db=(await pool.query("SELECT current_database() AS db,(SELECT count(*)::int FROM pg_tables WHERE schemaname='public') AS n")).rows[0];
  assert.equal(db.db,'vbos_material_ci');assert.equal(db.n,0);
  const c=await pool.connect();try{await c.query("SET vbos.mat01_rehearsal='on'");await c.query(ddl);}finally{c.release();}
