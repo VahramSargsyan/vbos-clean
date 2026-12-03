@@ -222,6 +222,26 @@ export async function rehearseMaterialImport({pool,snapshot,approval,importKey})
   await c.query('COMMIT');return result;
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
+// Deterministic seed operations only; no connection or permission to execute.
+// Both transports use this exact preparation and insertion contract.
+export function materialSeedOperations(p){
+ const ops=[],emit=(sql,params)=>ops.push({sql,params});
+  const sorted=p.materials.slice().sort((a,b)=>Number(a.materialId===p.redirect.from)-Number(b.materialId===p.redirect.from));
+  for(const m of sorted){
+   const x=p.enrichment.map.get(m.materialId)?.confirmed??{};
+   emit('INSERT INTO public.mvp_material_identities(material_id,name,base_unit,category_code,system_code,product_type,manufacturing_material,status,redirect_to,origin,legacy_record,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',[m.materialId,m.materialName,m.unit,x.categoryCode??m.category,x.systemCode??null,x.productType??null,x.manufacturingMaterial??null,m.materialId===p.redirect.from?'redirect':'active',m.materialId===p.redirect.from?p.redirect.to:null,p.sourceSystem,JSON.stringify(m),m.createdAt,m.updatedAt]);
+  }
+  for(const a of p.aliases)emit('INSERT INTO public.mvp_material_aliases(alias_id,material_id,original_name,lookup_key,origin,evidence_ref,status,legacy_record) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[a.aliasId,a.materialId,a.aliasName,normalizeMaterialLookup(a.aliasName),p.sourceSystem,a.sourceRef||null,a.status,JSON.stringify(a)]);
+  for(const s of p.specs)emit('INSERT INTO public.mvp_material_specs(spec_id,material_id,revision,origin,legacy_record) VALUES($1,$2,1,$3,$4)',[s.materialSpecId,s.materialId,p.sourceSystem,JSON.stringify(s)]);
+  for(const x of p.enrichment.map.values())for(const a of x.attrs){
+   emit('INSERT INTO public.mvp_material_attribute_types VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[a.key,a.type,a.unit]);
+   emit('INSERT INTO public.mvp_material_attributes(spec_id,attribute_key,value_type,unit,ordinal,confidence,number_value,text_value,boolean_value,evidence_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[a.specId,a.key,a.type,a.unit,a.ordinal,a.confidence,a.type==='number'?a.value:null,a.type==='text'?a.value:null,a.type==='boolean'?a.value:null,a.evidence]);
+  }
+  for(const a of p.enrichment.aliases)emit("INSERT INTO public.mvp_material_aliases(alias_id,material_id,original_name,lookup_key,language_code,origin,evidence_ref) VALUES($1,$2,$3,$4,$5,'OWNER_IMPORT',$6)",[a.aliasId,a.materialId,a.name,normalizeMaterialLookup(a.name),a.languageCode,a.evidence]);
+  for(const f of p.sourceRefs){const r=f.raw,x=f.recipe;emit('INSERT INTO public.mvp_material_source_refs(ref_id,material_id,base_unit,original_card_key,card_key,source_line_id,original_name,section,quantity,recipe_blob,legacy_record) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[r.cardMaterialRefId,r.materialId,x.unit,r.cardKey,x.cardKey,f.sourceLineId,x.name,x.section,x.quantity,blob,JSON.stringify(r)]);}
+  for(const [y,n] of p.counters)emit('INSERT INTO public.mvp_material_sequences(year,last_value) VALUES($1,$2)',[y,n]);
+ return ops;
+}
 // Single transaction core; not exported.
 async function writePreparedMaterialRows(c,p,importKey,privateProof=null){
   const authority=(await c.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1 FOR UPDATE')).rows[0];
@@ -237,20 +257,7 @@ async function writePreparedMaterialRows(c,p,importKey,privateProof=null){
   for(const table of ['identities','aliases','specs','attribute_types','attributes','suppliers','manufacturers','variants','offers','pack_versions','source_refs','purchases','purchase_lines','requests','proposals','catalog_events','sequences','imports']){
    if((await c.query('SELECT EXISTS(SELECT 1 FROM public.mvp_material_'+table+') AS occupied')).rows[0].occupied)fail('TARGET_OCCUPIED');
   }
-  const sorted=p.materials.slice().sort((a,b)=>Number(a.materialId===p.redirect.from)-Number(b.materialId===p.redirect.from));
-  for(const m of sorted){
-   const x=p.enrichment.map.get(m.materialId)?.confirmed??{};
-   await c.query('INSERT INTO public.mvp_material_identities(material_id,name,base_unit,category_code,system_code,product_type,manufacturing_material,status,redirect_to,origin,legacy_record,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',[m.materialId,m.materialName,m.unit,x.categoryCode??m.category,x.systemCode??null,x.productType??null,x.manufacturingMaterial??null,m.materialId===p.redirect.from?'redirect':'active',m.materialId===p.redirect.from?p.redirect.to:null,p.sourceSystem,JSON.stringify(m),m.createdAt,m.updatedAt]);
-  }
-  for(const a of p.aliases)await c.query('INSERT INTO public.mvp_material_aliases(alias_id,material_id,original_name,lookup_key,origin,evidence_ref,status,legacy_record) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[a.aliasId,a.materialId,a.aliasName,normalizeMaterialLookup(a.aliasName),p.sourceSystem,a.sourceRef||null,a.status,JSON.stringify(a)]);
-  for(const s of p.specs)await c.query('INSERT INTO public.mvp_material_specs(spec_id,material_id,revision,origin,legacy_record) VALUES($1,$2,1,$3,$4)',[s.materialSpecId,s.materialId,p.sourceSystem,JSON.stringify(s)]);
-  for(const x of p.enrichment.map.values())for(const a of x.attrs){
-   await c.query('INSERT INTO public.mvp_material_attribute_types VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[a.key,a.type,a.unit]);
-   await c.query('INSERT INTO public.mvp_material_attributes(spec_id,attribute_key,value_type,unit,ordinal,confidence,number_value,text_value,boolean_value,evidence_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[a.specId,a.key,a.type,a.unit,a.ordinal,a.confidence,a.type==='number'?a.value:null,a.type==='text'?a.value:null,a.type==='boolean'?a.value:null,a.evidence]);
-  }
-  for(const a of p.enrichment.aliases)await c.query("INSERT INTO public.mvp_material_aliases(alias_id,material_id,original_name,lookup_key,language_code,origin,evidence_ref) VALUES($1,$2,$3,$4,$5,'OWNER_IMPORT',$6)",[a.aliasId,a.materialId,a.name,normalizeMaterialLookup(a.name),a.languageCode,a.evidence]);
-  for(const f of p.sourceRefs){const r=f.raw,x=f.recipe;await c.query('INSERT INTO public.mvp_material_source_refs(ref_id,material_id,base_unit,original_card_key,card_key,source_line_id,original_name,section,quantity,recipe_blob,legacy_record) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[r.cardMaterialRefId,r.materialId,x.unit,r.cardKey,x.cardKey,f.sourceLineId,x.name,x.section,x.quantity,blob,JSON.stringify(r)]);}
-  for(const [y,n] of p.counters)await c.query('INSERT INTO public.mvp_material_sequences(year,last_value) VALUES($1,$2)',[y,n]);
+  for(const {sql,params} of materialSeedOperations(p))await c.query(sql,params);
   await verifyRows(c,p);
   await c.query('INSERT INTO public.mvp_material_imports(import_key,source_system,as_of,source_sha256,field_manifest) VALUES($1,$2,$3,$4,$5)',[importKey,p.sourceSystem,p.asOf,p.checksum,JSON.stringify({tables:p.manifest,approvalSha256:p.authorityDigest,...(privateProof?{privateExecution:privateProof}:{})})]);
   await c.query('UPDATE public.mvp_material_authority SET snapshot_sha256=$1 WHERE id=1 AND phase=\'BLOCKED\'',[p.checksum]);
