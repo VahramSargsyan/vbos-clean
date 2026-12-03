@@ -1,0 +1,79 @@
+# EXEC-01A: one synthetic transport proof; no application or privileged execution.
+name: EXEC-01A transport proof
+run-name: EXEC-01A transport proof
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+concurrency:
+  group: exec-01a-transport-proof
+  cancel-in-progress: false
+jobs:
+  proof:
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.event.action == 'created' &&
+      github.repository_id == '1458044941' &&
+      github.event.repository.id == 1458044941 &&
+      github.ref == 'refs/heads/main' &&
+      github.event.issue.number == 0 &&
+      github.event.issue.pull_request &&
+      github.actor_id == '103377939' &&
+      github.actor == 'VahramSargsyan' &&
+      github.triggering_actor == 'VahramSargsyan' &&
+      github.event.comment.user.id == 103377939 &&
+      github.event.comment.author_association == 'OWNER' &&
+      github.event.comment.performed_via_github_app.id == 1144995 &&
+      github.event.comment.performed_via_github_app.slug == 'chatgpt-codex-connector' &&
+      github.event.comment.body == 'EXEC-01A_TRANSPORT_PROOF_V1' &&
+      github.run_number == '1' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Verify event and calculate fixed synthetic digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import sys
+
+          def require(ok):
+              if not ok:
+                  sys.exit("EXEC_01A_DENIED")
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              event = json.load(f)
+          comment = event.get("comment") or {}
+          issue = event.get("issue") or {}
+          app = comment.get("performed_via_github_app") or {}
+          require(os.environ.get("GITHUB_EVENT_NAME") == "issue_comment")
+          require(event.get("action") == "created")
+          require(os.environ.get("GITHUB_REPOSITORY") == "VahramSargsyan/vbos-clean")
+          require(os.environ.get("GITHUB_REPOSITORY_ID") == "1458044941")
+          require((event.get("repository") or {}).get("id") == 1458044941)
+          require(os.environ.get("GITHUB_REF") == "refs/heads/main")
+          require(issue.get("number") == 0 and bool(issue.get("pull_request")))
+          require(os.environ.get("GITHUB_ACTOR_ID") == "103377939")
+          require(os.environ.get("GITHUB_ACTOR") == "VahramSargsyan")
+          require(os.environ.get("GITHUB_TRIGGERING_ACTOR") == "VahramSargsyan")
+          require((comment.get("user") or {}).get("id") == 103377939)
+          require(comment.get("author_association") == "OWNER")
+          require(app.get("id") == 1144995 and app.get("slug") == "chatgpt-codex-connector")
+          require(comment.get("body") == "EXEC-01A_TRANSPORT_PROOF_V1")
+          require(os.environ.get("GITHUB_RUN_NUMBER") == "1")
+          require(os.environ.get("GITHUB_RUN_ATTEMPT") == "1")
+          comment_id = comment.get("id")
+          run_id = os.environ.get("GITHUB_RUN_ID", "")
+          sha = os.environ.get("GITHUB_SHA", "")
+          require(type(comment_id) is int and comment_id > 0)
+          require(bool(re.fullmatch(r"[1-9][0-9]*", run_id)))
+          require(bool(re.fullmatch(r"[0-9a-f]{40}", sha)))
+          digest = hashlib.sha256(b"abc").hexdigest()
+          require(digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+          print(f"EXEC_01A_TRANSPORT_PASS comment_id={comment_id} run_id={run_id} sha={sha} digest={digest}")
+          PY
