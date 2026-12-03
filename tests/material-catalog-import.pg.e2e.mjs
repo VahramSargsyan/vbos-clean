@@ -5,6 +5,8 @@ import {readFileSync} from 'node:fs';
 import {Pool} from 'pg';
 import {sourceRecipeRows,materialSnapshotDigest,prepareMaterialSnapshot,rehearseMaterialImport,compareMaterialSnapshots,materialEnrichmentDigest,qualifyPrivateMaterialImport,executePrivateMaterialImport} from '../material-catalog-import.mjs';
 import {privatePacketDigest,exactPrivateSource,syntheticTarget,protectedState,materialLaneCount} from '../material-catalog-private-guard.mjs';
+import {readSyntheticConnectorProtected,qualifyConnectorMaterialImport,executeConnectorMaterialImport} from '../material-catalog-connector-adapter.mjs';
+import {syntheticConnectorTarget} from '../material-catalog-private-guard.mjs';
 import {materialCatalogAction} from '../material-catalog-actions.mjs';
 import {estimatorCardsRead,estimatorCardAction} from '../estimator-cards.mjs';
 import {calculatePlumbingEstimateBatch} from '../public/estimate-plumbing.mjs';
@@ -96,8 +98,102 @@ async function qualifyGuarded(){
   console.log('MAT01_PRIVATE_GUARDED_ATOMIC_DDL_IMPORT_PROTECTED_PARITY_REPLAY_NEGATIVES_PASS');
  }finally{await privatePool.end();}
 }
+
+// Local disposable PG17 emulator of the existing Neon ordered transaction
+// response contract. It cannot reach any hosted database.
+async function qualifyConnector(){
+ await assert.rejects(executeConnectorMaterialImport(),/CONNECTOR_RELEASE_DISABLED/);
+ await pool.query('CREATE DATABASE vbos_material_connector_ci');
+ const connectorUrl=new URL(url);connectorUrl.pathname='/vbos_material_connector_ci';
+ const cp=new Pool({connectionString:connectorUrl.toString(),ssl:false,max:2});
+ const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
+ const {privateKey,publicKey}=generateKeyPairSync('ed25519'),publicKeyPem=publicKey.export({type:'spki',format:'pem'});
+ const sourceCommit=exactPrivateSource();
+ const snap=structuredClone(snapshot);snap.tables.EstimatorMaterials[0].notes="Synthetic ' quote \\ slash $mat01$ Unicode Հայերեն";
+ const a=approved(snap);const packet={snapshot:snap,approval:a,importKey:randomUUID()};
+ let calls=0;
+ const tx=async({project_id,branch_id,database_name,sql_statements,max_rows})=>{
+  assert.equal(project_id,'SYNTHETIC');assert.equal(branch_id,'SYNTHETIC');assert.equal(database_name,syntheticConnectorTarget.database);assert.equal(max_rows,251);
+  assert.ok(sql_statements.every(s=>typeof s==='string'&&!/^\s*(BEGIN|COMMIT|ROLLBACK)\b/i.test(s)));
+  calls++;
+  const c=await cp.connect();try{
+   await c.query('BEGIN');
+   const data=[];
+   for(const sql of sql_statements){const r=await c.query(sql);assert.ok(!Array.isArray(r));data.push({rows:r.rows,totalRowCount:r.rows.length,truncated:false});}
+   await c.query('COMMIT');return {data};
+  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+ };
+ const observe=()=>readSyntheticConnectorProtected({transport:tx});
+ const permitFor=(obs,p=packet)=>({version:1,mode:'SYNTHETIC_CONNECTOR_QUALIFICATION',sourceCommit,packetSha256:privatePacketDigest(p),target:syntheticConnectorTarget,protectedSha256:obs.protectedSha256,recoveryReceiptSha256:'a'.repeat(64),fenceReceiptSha256:'b'.repeat(64),expiresAt:new Date(Date.now()+600000).toISOString(),maintenanceApproved:true});
+ const signPermit=p=>sign(null,Buffer.from(stable(p)),privateKey).toString('base64');
+ const run=(obs,ticket=permitFor(obs),p=packet,extra={})=>qualifyConnectorMaterialImport({transport:tx,packet:p,permit:ticket,signature:signPermit(ticket),publicKeyPem,observations:obs,...extra});
+ const lane=async()=>{const c=await cp.connect();try{return await materialLaneCount(c);}finally{c.release();}};
+ const directFingerprint=async()=>{const c=await cp.connect();try{await c.query('BEGIN READ ONLY');await c.query("SET LOCAL TimeZone='UTC'; SET LOCAL search_path=public,pg_catalog; SET LOCAL row_security=off");return await protectedState(c);}finally{await c.query('ROLLBACK');c.release();}};
+ try{
+  await cp.query("CREATE TABLE public.mvp_masters_services_authority(id int PRIMARY KEY,phase text,master_snapshot_hash text,dependency_receipt_hash text); INSERT INTO public.mvp_masters_services_authority VALUES(1,'CLEAN','synthetic-ms6','synthetic-dependency'); CREATE TABLE public.mat01_protected_finance(id int PRIMARY KEY,amount numeric); INSERT INTO public.mat01_protected_finance VALUES(1,100); CREATE SEQUENCE public.mat01_protected_sequence START 9; SELECT nextval('public.mat01_protected_sequence')");
+  const base=await observe(),ticket=permitFor(base);
+  assert.equal(base.protectedSha256,await directFingerprint());
+  const beforeInvalid=calls;
+  await assert.rejects(run(base,{...ticket,sourceCommit:'0'.repeat(40)}),/PRIVATE_SOURCE/);
+  await assert.rejects(run(base,{...ticket,target:{...syntheticConnectorTarget,database:'vbos_mvp_clean'}}),/PRIVATE_TARGET/);
+  await assert.rejects(run(base,{...ticket,expiresAt:'2000-01-01T00:00:00.000Z'}),/PRIVATE_EXPIRY/);
+  await assert.rejects(run(base,{...ticket,maintenanceApproved:false}),/PRIVATE_RECEIPTS/);
+  await assert.rejects(run(base,{...ticket,packetSha256:'0'.repeat(64)}),/PRIVATE_PACKET_DIGEST/);
+  await assert.rejects(run(base,ticket,packet,{signature:'A'.repeat(86)+'=='}),/PRIVATE_SIGNATURE/);
+  const real={...packet,snapshot:{...snap,sourceSystem:'LEGACY_GOOGLE'}};
+  await assert.rejects(run(base,permitFor(base,real),real),/PRIVATE_SOURCE_KIND/);
+  await assert.rejects(run({...base,schema:'0'.repeat(64)},ticket),/CONNECTOR_PROTECTED_DIGEST/);
+  assert.equal(calls,beforeInvalid);assert.equal(await lane(),0);
+  // Target must be checked inside PostgreSQL as well as in the permit.
+  const wrong=async args=>{const c=await pool.connect();try{await c.query('BEGIN');const data=[];for(const sql of args.sql_statements){const r=await c.query(sql);data.push({rows:r.rows,totalRowCount:r.rows.length,truncated:false});}await c.query('COMMIT');return {data};}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
+  await assert.rejects(run(base,ticket,packet,{transport:wrong}),/CONNECTOR_TARGET/);
+  // Read-only baseline signed, then drift before dispatch must abort.
+  await cp.query('UPDATE public.mat01_protected_finance SET amount=101 WHERE id=1');
+  await assert.rejects(run(base,ticket),/CONNECTOR_PROTECTED_DRIFT/);
+  assert.equal(await lane(),0);
+  await cp.query('UPDATE public.mat01_protected_finance SET amount=100 WHERE id=1');
+  // Late failure after DDL and seed operations must leave no material lane.
+  await cp.query("CREATE FUNCTION public.mat01_connector_abort() RETURNS trigger LANGUAGE plpgsql AS $mat01$ BEGIN RAISE EXCEPTION 'SYNTHETIC_CONNECTOR_LATE_ABORT'; END $mat01$");
+  await cp.query("CREATE FUNCTION public.mat01_connector_inject() RETURNS event_trigger LANGUAGE plpgsql AS $mat01$ BEGIN EXECUTE 'CREATE TRIGGER mat01_connector_abort BEFORE INSERT ON public.mvp_material_imports FOR EACH ROW EXECUTE FUNCTION public.mat01_connector_abort()'; END $mat01$");
+  await cp.query("CREATE EVENT TRIGGER mat01_connector_inject ON ddl_command_end WHEN TAG IN ('CREATE VIEW') EXECUTE FUNCTION public.mat01_connector_inject()");
+  const bad=await observe();
+  await assert.rejects(run(bad),/SYNTHETIC_CONNECTOR_LATE_ABORT/);
+  assert.equal(await lane(),0);assert.equal((await observe()).protectedSha256,bad.protectedSha256);
+  await cp.query('DROP EVENT TRIGGER mat01_connector_inject; DROP FUNCTION public.mat01_connector_inject(); DROP FUNCTION public.mat01_connector_abort()');
+  // Inject a protected data mutation during DDL: postflight must roll back it too.
+  await cp.query("CREATE FUNCTION public.mat01_connector_drift() RETURNS event_trigger LANGUAGE plpgsql AS $mat01$ BEGIN UPDATE public.mat01_protected_finance SET amount=999 WHERE id=1; END $mat01$");
+  await cp.query("CREATE EVENT TRIGGER mat01_connector_drift ON ddl_command_end WHEN TAG IN ('CREATE VIEW') EXECUTE FUNCTION public.mat01_connector_drift()");
+  const drift=await observe();
+  await assert.rejects(run(drift),/CONNECTOR_PROTECTED_DRIFT/);
+  assert.equal(await lane(),0);assert.equal((await observe()).protectedSha256,drift.protectedSha256);
+  await cp.query('DROP EVENT TRIGGER mat01_connector_drift; DROP FUNCTION public.mat01_connector_drift()');
+  const fresh=await observe(),approvedPermit=permitFor(fresh);
+  const before=calls;const out=await run(fresh,approvedPermit);
+  assert.equal(calls,before+1);assert.equal(out.imported,true);assert.equal(out.authority,'BLOCKED');assert.deepEqual(out.counts,{historical:29,canonical:28,refs:84});
+  assert.equal((await observe()).protectedSha256,fresh.protectedSha256);
+  assert.equal(await directFingerprint(),fresh.protectedSha256);
+  assert.equal((await run(fresh,approvedPermit)).replayed,true);
+  assert.equal((await cp.query("SELECT count(*)::int AS n FROM public.mvp_material_identities")).rows[0].n,29);
+  assert.equal((await cp.query("SELECT count(*)::int AS n FROM public.mvp_material_identities WHERE is_canonical")).rows[0].n,28);
+  assert.equal((await cp.query("SELECT count(*)::int AS n FROM public.mvp_material_source_refs")).rows[0].n,84);
+  assert.deepEqual((await cp.query("SELECT phase,fence_receipt_sha256 FROM public.mvp_material_authority")).rows[0],{phase:'BLOCKED',fence_receipt_sha256:null});
+  const another={...packet,importKey:randomUUID()};
+  await assert.rejects(run(fresh,permitFor(fresh,another),another),/CONNECTOR_REPLAY_PROOF/);
+  const changed=structuredClone(packet);changed.snapshot.tables.EstimatorMaterials[0].notes='changed';changed.approval.snapshotSha256=materialSnapshotDigest(changed.snapshot);
+  await assert.rejects(run(fresh,permitFor(fresh,changed),changed),/CONNECTOR_(AUTHORITY|REPLAY_PROOF)/);
+  await cp.query("UPDATE public.mvp_material_identities SET legacy_record=jsonb_set(legacy_record,'{notes}','\"changed\"') WHERE material_id=$1",[snap.tables.EstimatorMaterials[0].materialId]);
+  await assert.rejects(run(fresh,approvedPermit),/CONNECTOR_READBACK_FIELD/);
+  await cp.query('UPDATE public.mvp_material_identities SET legacy_record=$2 WHERE material_id=$1',[snap.tables.EstimatorMaterials[0].materialId,JSON.stringify(snap.tables.EstimatorMaterials[0])]);
+  assert.equal((await run(fresh,approvedPermit)).replayed,true);
+  await cp.query('ALTER TABLE public.mvp_material_identities ADD COLUMN synthetic_drift text');
+  await assert.rejects(run(fresh,approvedPermit),/CONNECTOR_REPLAY_PROOF/);
+  assert.equal((await observe()).protectedSha256,fresh.protectedSha256);
+  console.log('MAT01_CONNECTOR_SYNTHETIC_SINGLE_BATCH_ATOMIC_ROLLBACK_PARITY_REPLAY_NEGATIVES_PASS');
+ }finally{await cp.end();}
+}
 try{
  await qualifyGuarded();
+ await qualifyConnector();
  const db=(await pool.query("SELECT current_database() AS db,(SELECT count(*)::int FROM pg_tables WHERE schemaname='public') AS n")).rows[0];
  assert.equal(db.db,'vbos_material_ci');assert.equal(db.n,0);
  const c=await pool.connect();try{await c.query("SET vbos.mat01_rehearsal='on'");await c.query(ddl);}finally{c.release();}
