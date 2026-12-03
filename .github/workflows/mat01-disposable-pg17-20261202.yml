@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: "github.event.head_commit.message == 'test(materials): qualify synthetic connector transaction adapter'"
+    if: "github.event.head_commit.message == 'test(materials): qualify corrected connector seed grammar'"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
