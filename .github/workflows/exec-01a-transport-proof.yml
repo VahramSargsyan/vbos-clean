@@ -5,9 +5,6 @@ on:
   issue_comment:
     types: [created]
 permissions: {}
-concurrency:
-  group: exec-01a-transport-proof
-  cancel-in-progress: false
 jobs:
   proof:
     if: >-
@@ -23,11 +20,11 @@ jobs:
       github.triggering_actor == 'VahramSargsyan' &&
       github.event.comment.user.id == 103377939 &&
       github.event.comment.author_association == 'OWNER' &&
-      github.event.comment.performed_via_github_app.id == 1144995 &&
-      github.event.comment.performed_via_github_app.slug == 'chatgpt-codex-connector' &&
       github.event.comment.body == 'EXEC-01A_TRANSPORT_PROOF_V1' &&
-      github.run_number == '1' &&
       github.run_attempt == '1'
+    concurrency:
+      group: exec-01a-transport-proof
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -41,16 +38,66 @@ jobs:
           import os
           import re
           import sys
+          import urllib.request
 
-          def require(ok):
+          def require(ok, reason="EXEC_01A_DENIED"):
               if not ok:
-                  sys.exit("EXEC_01A_DENIED")
+                  sys.exit(reason)
+
+          def eligible(comment):
+              user = comment.get("user") or {}
+              app = comment.get("performed_via_github_app") or {}
+              return (user.get("id") == 103377939 and
+                      comment.get("author_association") == "OWNER" and
+                      app.get("id") == 1144995 and
+                      app.get("slug") == "chatgpt-codex-connector" and
+                      comment.get("body") == "EXEC-01A_TRANSPORT_PROOF_V1")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          def history_allows(comment_id, created_at):
+              # Public GitHub API only; no auth header, tokens, redirects or new storage.
+              opener = urllib.request.build_opener(NoRedirect)
+              previous_id = 0
+              for page in range(1, 5):
+                  request = urllib.request.Request(
+                      "https://api.github.com/repos/VahramSargsyan/vbos-clean/issues/51/comments"
+                      f"?per_page=100&page={page}",
+                      headers={"Accept": "application/vnd.github+json",
+                               "User-Agent": "EXEC-01A-transport-proof",
+                               "Cache-Control": "no-cache"})
+                  try:
+                      with opener.open(request, timeout=5) as response:
+                          raw = response.read(1048577)
+                      require(len(raw) <= 1048576, "EXEC_01A_HISTORY_LIMIT")
+                      rows = json.loads(raw)
+                      require(type(rows) is list and len(rows) <= 100,
+                              "EXEC_01A_HISTORY_INVALID")
+                      for row in rows:
+                          require(type(row) is dict, "EXEC_01A_HISTORY_INVALID")
+                          rid = row.get("id")
+                          require(type(rid) is int and rid > previous_id,
+                                  "EXEC_01A_HISTORY_ORDER_INVALID")
+                          previous_id = rid
+                          if rid == comment_id:
+                              return (eligible(row) and
+                                      row.get("created_at") == created_at and
+                                      row.get("updated_at") == created_at)
+                          if rid > comment_id or eligible(row):
+                              return False
+                      if len(rows) < 100:
+                          return False
+                  except Exception:
+                      sys.exit("EXEC_01A_HISTORY_UNAVAILABLE")
+              sys.exit("EXEC_01A_HISTORY_LIMIT")
 
           with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
               event = json.load(f)
           comment = event.get("comment") or {}
           issue = event.get("issue") or {}
-          app = comment.get("performed_via_github_app") or {}
+          app = comment.get("performed_via_github_app")
           require(os.environ.get("GITHUB_EVENT_NAME") == "issue_comment")
           require(event.get("action") == "created")
           require(os.environ.get("GITHUB_REPOSITORY") == "VahramSargsyan/vbos-clean")
@@ -63,16 +110,24 @@ jobs:
           require(os.environ.get("GITHUB_TRIGGERING_ACTOR") == "VahramSargsyan")
           require((comment.get("user") or {}).get("id") == 103377939)
           require(comment.get("author_association") == "OWNER")
-          require(app.get("id") == 1144995 and app.get("slug") == "chatgpt-codex-connector")
+          # If the event omits App metadata, REST readback must still prove it.
+          require(app is None or (type(app) is dict and app.get("id") == 1144995 and
+                                 app.get("slug") == "chatgpt-codex-connector"))
           require(comment.get("body") == "EXEC-01A_TRANSPORT_PROOF_V1")
-          require(os.environ.get("GITHUB_RUN_NUMBER") == "1")
           require(os.environ.get("GITHUB_RUN_ATTEMPT") == "1")
           comment_id = comment.get("id")
+          created_at = comment.get("created_at")
           run_id = os.environ.get("GITHUB_RUN_ID", "")
           sha = os.environ.get("GITHUB_SHA", "")
           require(type(comment_id) is int and comment_id > 0)
+          require(type(created_at) is str and
+                  bool(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", created_at)))
+          require(comment.get("updated_at") == created_at)
           require(bool(re.fullmatch(r"[1-9][0-9]*", run_id)))
           require(bool(re.fullmatch(r"[0-9a-f]{40}", sha)))
+          # First eligible extant comment, not first workflow run. Not a durable ledger:
+          # edits/deletions, API visibility races and duplicate event delivery remain limits.
+          require(history_allows(comment_id, created_at), "EXEC_01A_HISTORY_DENIED")
           digest = hashlib.sha256(b"abc").hexdigest()
           require(digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
           print(f"EXEC_01A_TRANSPORT_PASS comment_id={comment_id} run_id={run_id} sha={sha} digest={digest}")
