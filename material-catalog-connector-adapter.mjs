@@ -89,8 +89,9 @@ function seedPlan(p){
   const tokens=m[3].split(',');
   need(cols&&cols.length===tokens.length&&new Set(cols).size===cols.length&&cols.every(c=>/^[a-z_]+$/.test(c))&&(!m[4]||n==='attribute_types'),'SEED_GRAMMAR');
   const used=[];
-  const vals=tokens.map(x=>{
-   if(x==="'OWNER_IMPORT'"){need(n==='aliases','SEED_GRAMMAR');return literal('OWNER_IMPORT');}
+  const vals=tokens.map((x,i)=>{
+   if(x==='1'){need(n==='specs'&&cols[i]==='revision','SEED_GRAMMAR');return '1';}
+   if(x==="'OWNER_IMPORT'"){need(n==='aliases'&&cols[i]==='origin','SEED_GRAMMAR');return literal('OWNER_IMPORT');}
    const k=/^\$([1-9]\d*)$/.exec(x);
    need(k&&Number(k[1])<=params.length,'SEED_GRAMMAR');used.push(Number(k[1]));return literal(params[Number(k[1])-1]);
   });
@@ -98,7 +99,7 @@ function seedPlan(p){
   const insert='INSERT INTO '+table(n)+'('+cols.map(ident).join(',')+') VALUES('+vals.join(',')+')'+(m[4]||'');
   let predicates=cols.map((c,i)=>ident(c)+' IS NOT DISTINCT FROM '+vals[i]);
   // Preserve exact decimal text as the direct importer checks it.
-  for(const c of ['quantity','number_value'])if(cols.includes(c)&&params[tokens.indexOf('$'+(cols.indexOf(c)+1))]!==null){
+  for(const c of ['quantity','number_value'])if(cols.includes(c)){
    const i=cols.indexOf(c);if(vals[i]!=='NULL')predicates.push(ident(c)+'::text IS NOT DISTINCT FROM '+vals[i]);
   }
   if(n==='identities')predicates.push('revision=1');
