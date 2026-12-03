@@ -17,3 +17,7 @@
 .finance-p1-row-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
 .finance-p1-row-actions button{min-height:44px;padding:6px 12px}
 @media(max-width:550px){.finance-p3-editor{padding:12px 10px}.finance-p3-editor form{grid-template-columns:1fr}.finance-p3-commands button{flex:1}}
+
+/* UI task 01: dark-only correction of legacy card/border fallbacks. */
+html[data-theme="dark"] .finance-p3-editor{background:var(--s1);border-color:var(--hairline)}
+html[data-theme="dark"] .finance-p3-warning{border-inline-start-color:var(--warning)}

@@ -20,3 +20,8 @@
 .finance-p4-row button:disabled,.finance-p4-search button:disabled{opacity:.55}
 .finance-p4-root [role=alert]{color:var(--danger,#9b1c1c)}
 @media(max-width:520px){.finance-p4-row{padding:10px}.finance-p4-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.finance-p4-metric{padding:8px}.finance-p4-row button{width:100%}}
+
+/* UI task 01: dark-only correction of legacy subtle/border fallbacks. */
+html[data-theme="dark"] .finance-p4-row{border-color:var(--hairline)}
+html[data-theme="dark"] .finance-p4-metric{background:var(--s2);color:var(--ink)}
+html[data-theme="dark"] .finance-p4-metric span{color:var(--mute);opacity:1}

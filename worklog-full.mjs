@@ -132,8 +132,15 @@ async function workerGateTx(client,f,AppError){
   [f.workerId,f.orderId,f.dayDate]);
  if(!open.rowCount)throw new AppError(409,'У помощника должна быть открыта смена по этому заказу и дате.');
 }
-async function referenceGateTx(client,f,AppError){
- await requireActiveWorkLogServiceTx(client,f.serviceId,AppError);
+async function referenceGateTx(client,f,taxonomy,p,existing,AppError){
+ // Historical edits may retain the exact saved association, never silently unlink it.
+ if(existing&&!taxonomy.category&&!taxonomy.actionCode){
+  const original=String(existing.detail.service_id||'');
+  if(Object.hasOwn(p,'serviceId')&&f.serviceId!==original)
+   throw new AppError(409,'Нельзя изменить или удалить связь без выбора категории, вида работ и услуги.');
+  f.serviceId=original;return;
+ }
+ await requireActiveWorkLogServiceTx(client,{...taxonomy,serviceId:f.serviceId},AppError);
 }
 async function lockWorkdayTx(client,f,AppError){
  const order=await client.query('SELECT id,status FROM public.mvp_orders WHERE id=$1',[f.orderId]);
@@ -169,7 +176,11 @@ export async function workLogFullAction({pool,type,p,key,uuid,safeDate,safeRevis
  const existingId=updating?uuid(p.id):null;
  const f=normalize(p,{safeDate,uuid,AppError});
  const revision=updating?safeRevision(p.revision):0;
- const hash=payloadDigest(f,existingId,revision);
+ if((p.category!==undefined&&typeof p.category!=='string')||(p.actionCode!==undefined&&typeof p.actionCode!=='string')||(p.serviceId!==undefined&&typeof p.serviceId!=='string'))throw new AppError(400,'Некорректная каталожная связь.');
+ const taxonomy={category:optional(p.category,'Категория',200,AppError),actionCode:optional(p.actionCode,'Вид работ каталога',40,AppError)};
+ // Preserve the legacy digest for exact pending retries with no taxonomy.
+ // New classified requests bind the entire submitted tuple to the request key.
+ const hash=payloadDigest(taxonomy.category||taxonomy.actionCode?{...f,...taxonomy}:f,existingId,revision);
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -197,14 +208,15 @@ export async function workLogFullAction({pool,type,p,key,uuid,safeDate,safeRevis
   }
   const day=await lockWorkdayTx(client,f,AppError);
   await workerGateTx(client,f,AppError);
-  await referenceGateTx(client,f,AppError);
+  let existing=null;
   if(updating){
-   const existing=await findSaved(client,existingId);
+   existing=await findSaved(client,existingId);
    if(!existing||!existing.detail)throw new AppError(409,'Подробная запись отсутствует. Сокращённый WorkLog редактируй через старую форму.');
    if(existing.revision!==revision)throw new AppError(409,'Запись изменена. Обнови историю.');
    if(existing.order_id!==f.orderId||String(existing.day_date).slice(0,10)!==f.dayDate)
     throw new AppError(409,'Перенос полного WorkLog в другой заказ/день требует отдельной проверки связей.');
   }
+  await referenceGateTx(client,f,taxonomy,p,existing,AppError);
   const gap=await gapsTx(client,f,day,existingId,AppError);
   let row;
   if(updating){

@@ -99,7 +99,7 @@ const crmMastersInitial=()=>({items:[],loaded:false,loading:false,error:'',q:'',
 let crmMasters=crmMastersInitial();
 const ms1Initial=()=>({q:'',status:'available',category:'',serviceId:'',items:[],loaded:false,loading:false,error:'',nextCursor:null,hasMore:false,reference:null,openId:'',detail:null,linkedServices:[],newOpen:false,writeEnabled:false,seq:0});
 let ms1=ms1Initial();
-function ms1ResetSession(){if(ms3Panel){ms3Panel.unmount();ms3Panel=null;}ms1=ms1Initial();crmMasters=crmMastersInitial();}
+function ms1ResetSession(){if(ms3Panel){ms3Panel.unmount();ms3Panel=null;}ms1=ms1Initial();crmMasters=crmMastersInitial();estimatorBridgePanel=null;}
 let crmTransferOpenLeadId=null;
 let myWork={snapshot:null,loading:false,loaded:false,selectedOrderId:'',error:''};
 let dailyA1=null;
@@ -467,7 +467,7 @@ function todayLegacyWorkView(){
        '</div>'
      )).join('')
    )+'</section>';
- s+=form('log_create','+ Записать выполненную работу',select('orderId','Заказ',orderOptions,false)+formField('title','Что выполнено','text',true,'maxlength="180" placeholder="Например, монтаж труб"')+formField('minutes','Время, минут','number',true,'min="1" max="1440"')+formField('quantity','Объём','number',false,'min="0" step="0.001"')+formField('unit','Единица','text',false,'placeholder="м, шт, м²"')+formField('notes','Примечание','textarea'));
+ s+='<section class="card"><button type="button" class="primary wide-button" data-open-my-work>Записать фактическую работу в «Моя работа»</button></section>';
  s+='<section class="card"><h2>Сегодняшние работы</h2>'+(!todayLogs.length?'<p class="muted">Пока нет записей.</p>':todayLogs.map(x=>record(x.title,(ids('orders',x.order_id)?.title||'Без заказа')+' · '+fmt(x.minutes)+' мин'+(x.quantity!==null?' · '+fmt(x.quantity)+' '+x.unit:''),'<p class="small muted">'+esc(x.notes)+'</p>')).join(''))+'</section>';
  s+='<section class="card"><h2>Интервалы сегодня</h2>'+(!finished.length?'<p class="muted">Пока нет интервалов.</p>':finished.map(x=>record(ids('orders',x.order_id)?.title||'Без заказа',when(x.started_at)+' — '+(x.ended_at?when(x.ended_at):'идёт'),'<p class="small">'+esc(x.description)+'</p>')).join(''))+'</section>';
  return s;
@@ -1107,6 +1107,92 @@ function estimatorSaveVisibleWizard(){
  }
  estimateCaptureForm();
 }
+// Existing Estimator card/action bridge editor; no writes while LEGACY.
+var estimatorBridgePanel=null;
+function closeEstimatorCardMenus(except=null){
+ for(const menu of document.querySelectorAll('details[data-est-card-menu][open]')){
+  if(menu!==except)menu.open=false;
+ }
+}
+function revealEstimatorCardMenu(menu){
+ if(!menu.open)return;
+ closeEstimatorCardMenus(menu);
+ const actions=menu.querySelector('.est-card-actions');
+ if(!actions)return;
+ const bounds=actions.getBoundingClientRect(),viewport=window.visualViewport?.height||window.innerHeight;
+ if(bounds.bottom>viewport-8)actions.scrollIntoView({block:'nearest',behavior:'auto'});
+}
+function mountEstimatorBridgeDialog(){
+ const root=$('#estimatorBridgePanel');
+ if(!root||root.open)return;
+ root.addEventListener('cancel',e=>{e.preventDefault();closeEstimatorBridges();});
+ root.addEventListener('click',e=>{if(e.target===root)closeEstimatorBridges();});
+ root.showModal();
+ root.querySelector('h2')?.focus({preventScroll:true});
+}
+function closeEstimatorBridges(){
+ const cardKey=estimatorBridgePanel?.cardKey;estimatorBridgePanel=null;
+ const root=$('#estimatorBridgePanel');
+ if(root?.open)root.close();
+ root?.remove();
+ const menu=Array.from($('#content').querySelectorAll('details[data-est-card-menu]')).find(m=>m.dataset.estCardMenu===cardKey);
+ menu?.querySelector('summary')?.focus({preventScroll:true});
+}
+function estimatorBridgeFeedback(text,error=false){
+ const p=estimatorBridgePanel;if(!p)return;
+ p.feedback=text;p.feedbackError=error;
+ const node=$('#estimatorBridgeFeedback');
+ if(node){node.textContent=text;node.classList.toggle('error',error);}
+}
+async function openEstimatorBridges(cardKey){
+ const displayName=estimatorCardState.items.find(x=>x.cardKey===cardKey)?.displayName||cardKey;
+ const panel={cardKey,displayName,loading:true,error:'',result:null,requests:{},saving:false,feedback:'',feedbackError:false};estimatorBridgePanel=panel;
+ render();
+ try{panel.result=await api('/api/estimator/service-bridges?cardKey='+encodeURIComponent(cardKey));}
+ catch(error){panel.error=String(error.message||error);}
+ finally{
+  panel.loading=false;
+  if(estimatorBridgePanel===panel&&tab==='estimator'&&estimatorSubtab==='cards'){
+   const body=$('#estimatorBridgeBody');if(body)body.innerHTML=estimatorBridgeBody(panel);
+  }
+ }
+}
+function estimatorBridgeBody(p){
+ if(!p.result)return p.error?'<p class="error" role="alert">'+esc(p.error)+'</p>':'<p class="muted" role="status">Загружаю связи…</p>';
+ const r=p.result;
+ return (!r.writeEnabled?'<p class="muted est-bridge-note">Только чтение · LEGACY</p>':'')+
+  (r.truncated?'<p class="muted small">Показаны первые 200 кандидатов; можно ввести точный SRV ID.</p>':'')+
+  [['FIXTURE_INSTALL','Установка','INSTALL','item'],['WATER','Вода','CONNECT','point'],['SEWER','Канализация','CONNECT','point']].map(([action,label,code,unit])=>{
+   const existing=r.items.find(x=>x.action_type===action);
+   const options=r.candidates.filter(x=>x.action_code===code&&x.default_unit===unit);
+   return '<div class="est-bridge-row" data-est-bridge-row="'+action+'"><div class="est-bridge-line"><strong>'+label+'</strong><span class="small muted">'+esc(existing?.service_id||'Связь не установлена')+'</span></div>'+
+    (r.writeEnabled?'<label>Услуга · '+code+' / '+unit+'<input name="serviceId" maxlength="100" list="estBridgeOptions_'+action+'" value="'+esc(existing?.service_id||'')+'"></label>'+
+     '<datalist id="estBridgeOptions_'+action+'">'+options.map(x=>'<option value="'+esc(x.service_id)+'">'+esc(x.service_name)+'</option>').join('')+'</datalist>'+
+     '<div class="est-bridge-actions"><button type="button" data-est-bridge-save="'+action+'"'+(p.saving?' disabled':'')+'>Сохранить связь</button>'+
+     (existing?'<button type="button" data-est-bridge-archive="'+action+'"'+(p.saving?' disabled':'')+'>Архивировать связь</button>':'')+'</div>':'')+'</div>';
+  }).join('');
+}
+function estimatorBridgeMarkup(){
+ const p=estimatorBridgePanel;if(!p)return '';
+ return '<dialog id="estimatorBridgePanel" class="est-bridge-dialog" aria-labelledby="estimatorBridgeHeading"><div class="est-bridge-sheet">'+
+  '<div class="est-bridge-head"><div><h2 id="estimatorBridgeHeading" tabindex="-1">Связи услуг</h2><p class="muted">'+esc(p.displayName||p.cardKey)+' · '+esc(p.cardKey)+'</p></div>'+
+  '<button type="button" data-est-bridge-close aria-label="Закрыть связи услуг">×</button></div>'+
+  '<div class="est-bridge-body"><div id="estimatorBridgeBody">'+estimatorBridgeBody(p)+'</div><p id="estimatorBridgeFeedback" role="status" class="'+(p.feedbackError?'error':'muted')+'">'+esc(p.feedback||'')+'</p></div></div></dialog>';
+}
+async function submitEstimatorBridge(action,serviceId){
+ const p=estimatorBridgePanel;if(!p?.result?.writeEnabled||p.saving)return;
+ const old=p.result.items.find(x=>x.action_type===action);
+ const payload={cardKey:p.cardKey,actionType:action,serviceId,expectedBridgeId:old?.bridge_id||''};
+ const fingerprint=JSON.stringify(payload);
+ const prior=p.requests[action];const requestKey=prior?.fingerprint===fingerprint?prior.requestKey:crypto.randomUUID();
+ p.requests[action]={fingerprint,requestKey};p.saving=true;
+ try{const out=await api('/api/action',{type:'estimator_bridge_set',payload:{...payload,requestKey}});
+  if(!out.saved)throw Error('Нет подтверждения связи.');
+  if(estimatorBridgePanel===p){await openEstimatorBridges(p.cardKey);estimatorBridgeFeedback('Связь сохранена. Старые сметы не изменены.');}
+ }catch(error){if(estimatorBridgePanel===p)estimatorBridgeFeedback('Связь не подтверждена: '+String(error.message||error)+'. Проверь перед повтором.',true);}
+ finally{p.saving=false;}
+}
+
 function estimatorView(){
  const active=estimatorSubtab;
  const nav='<nav class="estimator-legacy-tabs" aria-label="Вкладки калькуляции">'+
@@ -1149,17 +1235,14 @@ function estimatorView(){
   const cards=list.map(x=>{
    const archived=x.status==='archived';
    const p=archived?x:mod.plumbingStandardForCard(x.cardKey,typeof estimatorCardCatalog==='function'?estimatorCardCatalog():[]);
-   return '<article class="estimator-source-card"><h3>'+esc(x.displayName)+'</h3>'+
-    '<p class="muted">'+(x.sourceType==='USER'?'Моя карточка':'Системная карточка')+
-    ' · '+esc(x.category||'')+(archived?' · Архив':'')+'</p>'+
-    '<p class="muted">Вода: '+(p.supportsWater?esc(p.waterPoints)+' точек':'нет')+
-    ' · Канализация: '+(p.supportsSewer?esc(p.sewerPoints)+' точек':'нет')+
-    ' · Материалы: '+esc(x.materialStatus||'NOT_CONFIGURED')+'</p>'+
-    (archived?'':('<button type="button" data-estimator-use-card="'+esc(x.cardKey)+'">Выбрать в расчёт</button>'))+
-    (state.loaded&&!archived?'<button type="button" data-estimator-card-edit="'+esc(x.cardKey)+'">Редактировать</button>':'')+
+   const actions=(archived?'':'<button type="button" data-estimator-use-card="'+esc(x.cardKey)+'">Выбрать в расчёт</button>')+
+    (state.loaded&&!archived?'<button type="button" data-estimator-card-edit="'+esc(x.cardKey)+'">Редактировать</button><button type="button" data-estimator-bridge-open="'+esc(x.cardKey)+'">Связи услуг</button>':'')+
     (state.loaded&&x.sourceType==='USER'&&!archived?'<button type="button" data-estimator-card-archive="'+esc(x.cardKey)+'">Архивировать</button>':'')+
-    (state.loaded&&x.sourceType==='SYSTEM'&&x.hasOverride?'<button type="button" data-estimator-card-reset="'+esc(x.cardKey)+'">Вернуть системные значения</button>':'')+
-    '</article>';
+    (state.loaded&&x.sourceType==='SYSTEM'&&x.hasOverride?'<button type="button" data-estimator-card-reset="'+esc(x.cardKey)+'">Вернуть системные значения</button>':'');
+   return '<article class="estimator-source-card"><div class="est-card-info"><h3>'+esc(x.displayName)+'</h3>'+
+    '<p class="muted">'+(x.sourceType==='USER'?'Моя карточка':'Системная карточка')+' · '+esc(x.category||'')+(archived?' · Архив':'')+'</p>'+
+    '<p class="muted">Вода: '+(p.supportsWater?esc(p.waterPoints)+' точек':'нет')+' · Канализация: '+(p.supportsSewer?esc(p.sewerPoints)+' точек':'нет')+' · Материалы: '+esc(x.materialStatus||'NOT_CONFIGURED')+'</p></div>'+
+    (actions?'<details class="est-card-menu" data-est-card-menu="'+esc(x.cardKey)+'"><summary aria-label="Действия: '+esc(x.displayName)+'"><span aria-hidden="true">⋮</span></summary><div class="est-card-actions">'+actions+'</div></details>':'')+'</article>';
   }).join('');
   return head+'<section class="card" aria-label="Карточки приборов"><h2>Карточки</h2>'+
    '<p class="muted">Системные карточки старого Estimator сохраняют код. Мои карточки и материалы можно редактировать отдельно.</p>'+
@@ -1167,7 +1250,7 @@ function estimatorView(){
    (state.loading?'<p class="muted">Загружаю карточки…</p>':'')+
    (state.loaded?'<button type="button" class="primary" data-estimator-card-new>+ Новый прибор</button>':'')+
    '<div class="estimator-card-grid">'+cards+'</div></section>'+
-   (state.editor?estimatorCardEditorMarkup():'');
+   (state.editor?estimatorCardEditorMarkup():'')+estimatorBridgeMarkup();
  }
  const lead=estimateUI.leadId?(data.leads||[]).find(x=>x.id===estimateUI.leadId):null;
  if(lead)return head+plumbingWorkspace(lead);
@@ -1191,12 +1274,48 @@ function estimateAMD(x){
  const decimal=(m[3]||'').replace(/0+$/,'');
  return (m[1]||'')+n+(decimal?','+decimal:'')+' AMD';
 }
+// EST-SAVED-LINK: one immutable input batch per transfer into the draft.
+function estimateAppendCalculated(editor,rows,result,mode,inputSnapshot){
+ const batch={id:crypto.randomUUID(),mode,sourcePackageSha256:result.sourcePackageSha256,inputSnapshot:JSON.parse(JSON.stringify(inputSnapshot))};
+ if(!batch.sourcePackageSha256)throw Error('Нет версии исходного расчёта.');
+ const additions=rows.map(row=>{
+  const cardKey=row.cardKey||(row.sourceAction==='EXTRA_MATERIALS'?'SPECIAL:EXTRA_MATERIALS':row.sourceAction==='CHASING'?'SPECIAL:CHASING':inputSnapshot.cardKey);
+  if(!cardKey||!row.sourceAction)throw Error('Нет исходного кода позиции.');
+  return {lineKey:crypto.randomUUID(),kind:row.kind,description:row.description,quantity:row.quantity,unit:row.unit,unitPriceAMD:row.unitPriceAMD,
+   calculation:{batchId:batch.id,cardKey,sourceAction:row.sourceAction,original:{description:row.description,quantity:String(row.quantity),unit:row.unit,unitPriceAMD:row.unitPriceAMD===null?null:String(row.unitPriceAMD??''),priceMode:row.priceMode||''}}};
+ });
+ editor.calculationBatches??=[];editor.calculationBatches.push(batch);editor.lines.push(...additions);
+}
+function estimateUsedBatches(editor){
+ const used=new Set(editor.lines.filter(x=>x.calculation).map(x=>x.calculation.batchId));
+ return (editor.calculationBatches||[]).filter(b=>used.has(b.id));
+}
+function estimateLinkSupported(line){return line.calculation&&['FIXTURE_INSTALL','WATER','SEWER'].includes(line.calculation.sourceAction);}
+function estimateLineContextMarkup(line,i,readonly=false){
+ if(!line.calculation)return '';
+ const c=line.calculation;
+ return '<p class="muted small">Исходная карточка: '+esc(c.cardKey)+' · действие: '+esc(c.sourceAction)+
+  (line.actionCode?' · '+esc(line.actionCode):'')+' · исходный объём '+esc(c.original.quantity)+' '+esc(c.original.unit)+'</p>'+
+  (line.serviceId?'<p class="small">Услуга: '+esc(line.serviceSnapshot?.serviceName||line.serviceId)+' · '+esc(line.serviceId)+'</p>':
+   (estimateLinkSupported(line)?'<p class="muted small">Связь не установлена; название услуги не угадывается.</p>':''))+
+  (!readonly&&estimateLinkSupported(line)?'<label>Услуга · точный SRV ID (необязательно)<input name="estService_'+i+'" maxlength="100" value="'+esc(line.serviceId||'')+'" placeholder="SRV-YYYY-NNNN"></label>'+
+   '<label><input type="checkbox" name="estRelink_'+i+'"'+(line.relink?' checked':'')+'> Обновить связь из карточки при сохранении</label>':'');
+}
+function estimateBatchesMarkup(batches,readonly=false){
+ return (batches||[]).map((b,i)=>'<details class="card"><summary>Исходный расчёт '+(i+1)+' · '+esc(b.inputSnapshot.tariff)+'</summary>'+
+  '<p class="muted small">Снимок параметров на момент переноса. Изменение справочников не пересчитывает эту смету.</p>'+
+  '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(b.inputSnapshot,null,2))+'</pre>'+
+  (!readonly&&b.mode==='BATCH'?'<button type="button" data-estimate-restore-input="'+esc(b.id)+'">Открыть параметры для нового расчёта</button>':'')+'</details>').join('');
+}
+
 function estimateCaptureForm(){
  const f=$('#estimateDraftEditor');if(!f||!estimateUI.editor)return;
  const d=Object.fromEntries(new FormData(f).entries());
  const editor=estimateUI.editor;
  editor.title=d.title??editor.title;editor.notes=d.notes??editor.notes;
  editor.lines=editor.lines.map((line,i)=>({
+  ...line,
+  ...(estimateLinkSupported(line)?{serviceId:d['estService_'+i]??line.serviceId??'',relink:Object.hasOwn(d,'estRelink_'+i)}:{}),
   lineKey:line.lineKey,
   kind:d['estKind_'+i]||line.kind,
   description:d['estDescription_'+i]??line.description,
@@ -1228,11 +1347,11 @@ function estimateView(lead){
  if(estimate.status==='accepted'){
   const items=(result.lines||[]).map((line,i)=>'<p class="muted small">'+(i+1)+'. '+esc(line.description)+
    ' · '+esc(line.quantity)+' '+esc(line.unit)+' × '+estimateAMD(line.unitPriceAMD)+
-   ' = '+estimateAMD(line.lineTotalAMD)+'</p>').join('');
+   ' = '+estimateAMD(line.lineTotalAMD)+'</p>'+estimateLineContextMarkup(line,i,true)).join('');
   return '<section class="card"><h3>Смета согласована</h3>'+
    '<p class="muted small">Версия '+esc(estimate.acceptedRevision||estimate.revision)+
    ' · Согласовано: '+esc(when(estimate.acceptedAt))+
-   ' · Изменение согласованной сметы заблокировано.</p>'+summary+items+
+   ' · Изменение согласованной сметы заблокировано.</p>'+summary+items+estimateBatchesMarkup(result.calculationBatches,true)+
    '<p><strong>Согласованный итог: '+estimateAMD(estimate.acceptedTotalAMD)+'</strong></p>'+
    (estimate.workOrderId?'<p>Создан открытый заказ: '+esc(estimate.workOrderId)+'</p>'+
     '<button type="button" data-estimate-order-open="'+esc(estimate.workOrderId)+'">Открыть заказ</button>':'<p class="error">Связанный заказ не найден. Обратись к диагностике.</p>')+
@@ -1251,7 +1370,7 @@ function estimateView(lead){
    '<button class="primary wide" type="submit">Согласовать и создать заказ</button></form>':
    '<p class="muted small">Для согласования нужен завершённый лид со связанным клиентом, его объектом и полностью оценённая смета. Сначала сохрани последние изменения сметы.</p>')+'</section>';
  const lineForms=editor.lines.map((line,i)=>
-  '<div class="card"><strong>Позиция '+(i+1)+'</strong>'+
+  '<div class="card"><strong>Позиция '+(i+1)+'</strong>'+estimateLineContextMarkup(line,i)+
   '<label>Тип<select name="estKind_'+i+'"><option value="WORK"'+(line.kind==='WORK'?' selected':'')+'>Работа</option><option value="MATERIAL"'+(line.kind==='MATERIAL'?' selected':'')+'>Материал</option></select></label>'+
   '<label>Наименование<input name="estDescription_'+i+'" maxlength="240" required value="'+esc(line.description)+'"></label>'+
   '<label>Количество<input type="text" inputmode="decimal" name="estQuantity_'+i+'" required value="'+esc(line.quantity)+'" placeholder="1 или 1.250"></label>'+
@@ -1260,7 +1379,7 @@ function estimateView(lead){
   '<button type="button" class="compact" data-estimate-remove="'+i+'">Удалить позицию из черновика</button></div>').join('');
  return '<section class="card"><h3>Внутренняя смета · черновик</h3>'+
   '<p class="muted small">Версия '+esc(estimate.revision)+' · AMD · Только внутренний расчёт. Статус лида и заказ не меняются.</p>'+
-  summary+
+  summary+estimateBatchesMarkup(estimateUsedBatches(editor))+
   '<p class="'+(totals.pricingComplete?'muted':'error')+'">Позиции: '+(totals.lineCount||0)+'. Не оценено: '+(totals.unpricedCount||0)+'. '+
   (totals.pricingComplete?'Все строки имеют указанную цену.':'Итог не окончательный, пока есть строки без цены или нет строк.')+'</p>'+
   '<form id="estimateDraftEditor" data-act="estimate_save" class="grid">'+
@@ -1281,9 +1400,9 @@ async function loadLeadEstimate(){
   if(estimateUI.leadId!==id)return;
   estimateUI.result=result;estimateUI.loaded=true;
   estimateUI.editor=result.estimate?{
-   title:result.estimate.title,notes:result.estimate.notes||'',
+   title:result.estimate.title,notes:result.estimate.notes||'',calculationBatches:result.calculationBatches||[],
    lines:(result.lines||[]).map(x=>({lineKey:x.lineKey,kind:x.kind,description:x.description,
-    quantity:x.quantity,unit:x.unit,unitPriceAMD:x.unitPriceAMD??''}))
+    quantity:x.quantity,unit:x.unit,unitPriceAMD:x.unitPriceAMD??'',...(x.calculation?{calculation:x.calculation,serviceId:x.serviceId,actionCode:x.actionCode,serviceSnapshot:x.serviceSnapshot}:{})}))
   }:null;
   if(result.estimate?.status==='draft'){void ensurePlumbingCalculator();void loadEstimatorCards();}
  }catch(e){if(estimateUI.leadId===id)estimateUI.error=e.message;}
@@ -3175,6 +3294,7 @@ function render(){
  if(tab!=='crm'){estimateWorkspaceOpen=false;if(crmDetailId){crmDetailId=null;crmReminderEditorLeadId=null;}}
  $('#tabs').querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  $('#content').innerHTML=tab==='today'?todayView():tab==='myWork'?myWorkView():tab==='schedule'?scheduleView():tab==='crm'?crmView():tab==='knowledge'?knowledgeView():tab==='estimator'?estimatorView():tab==='clients'?clientsView():tab==='objects'?objectsView():tab==='orders'?ordersView():tab==='workers'?workersView():tab==='masters'?ms1View():tab==='serviceReference'?serviceReferenceView():tab==='historyOrders'?historyOrdersView():tab==='historyCrm'?historyCrmView():tab==='history'?historyView():tab==='catalog'?catalogView():tab==='engineering'?engineeringView():tab==='finance'||tab==='capital'?financeCapitalView(tab):tab==='analytics'?'<div id="analyticsA1Mount"><h1>Аналитика</h1><p class="muted">Загружаю…</p></div>':reportView();
+ if(tab==='estimator'&&estimatorSubtab==='cards')mountEstimatorBridgeDialog();
  if(tab==='myWork'&&workFlowModalState.kind){
   // render() replaces #content; a recreated WorkLog must be owner-scoped again.
   // Never silently apply a saved draft: offer explicit recovery before input or replay.
@@ -3232,7 +3352,7 @@ async function sendAction(type,payload,form){
  let id=payload.requestKey||form?.dataset.requestKey||crypto.randomUUID();
  if(form)form.dataset.requestKey=id;
  try{
-  const out=await api('/api/action',{type,payload:{...payload,requestKey:id}});
+  const out=await api(type==='estimate_save'&&payload.calculationBatches?.length?'/api/estimates/save':'/api/action',{type,payload:{...payload,requestKey:id}});
   if(!out.saved)throw Error('Сервер не подтвердил сохранение.');
   if(fromClientLead){crmClientLeadContext=null;crmDetailId=null;}
   if(type==='crm_won_order_create')crmWonOrderClose(true);
@@ -3315,12 +3435,20 @@ async function sendAction(type,payload,form){
 $('#menuToggle').addEventListener('click',()=>setMenuOpen($('#tabs').hidden));
 $('#menuClose').addEventListener('click',()=>setMenuOpen(false));
 $('#menuBackdrop').addEventListener('click',()=>setMenuOpen(false));
+document.addEventListener('toggle',e=>{
+ if(tab==='estimator'&&estimatorSubtab==='cards'&&e.target.matches?.('details[data-est-card-menu]'))revealEstimatorCardMenu(e.target);
+},true);
+document.addEventListener('click',e=>{
+ if(tab==='estimator'&&estimatorSubtab==='cards')closeEstimatorCardMenus(e.target.closest?.('details[data-est-card-menu]')||null);
+});
 document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&estimatorBridgePanel&&$('#estimatorBridgePanel')?.open){e.preventDefault();closeEstimatorBridges();return;}
+ if(e.key==='Escape'){const menu=document.querySelector('details[data-est-card-menu][open]');if(menu){menu.open=false;menu.querySelector('summary')?.focus({preventScroll:true});return;}}
  if(e.key==='Escape'&&document.getElementById?.('crmWonOrderModal')){crmWonOrderClose();return;}
  if(e.key==='Escape'&&workFlowModalState.kind){workFlowModalClose();return;}
  if(e.key==='Escape'&&!$('#tabs').hidden)setMenuOpen(false);
 });
-$('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){crmWonOrderClose(true);workFlowModalClose({force:true});tab=b.dataset.tab;crmClientLeadContext=null;crmDetailId=null;crmReminderEditorLeadId=null;clientDetailId=null;objectDetailId=null;orderDetailId=null;clientReturn=null;objectReturnId=null;objectReturnTab=null;setMenuOpen(false);message('');render();if(tab==='today')void loadTodayDashboard();if(tab==='crm'&&!crmFollowupState.loaded)void loadCrmFollowups();if(tab==='masters'){ms1.openId='';ms1.newOpen=false;void loadMs1(false);}if(tab==='history'&&!history.loaded)loadHistory();if(tab==='catalog'&&!catalog.loaded)loadCatalog();if(tab==='myWork'){loadMyWork();loadPresence(false);loadOwnerActivity(false);}if(tab==='schedule'){capacity.loaded=false;capacity.result=null;capacity.error='';loadSchedule(false);}else resetHourlyManual();if(tab==='engineering'){loadEngineeringCalculation();loadEngineeringDrawing();loadEngineeringFloor();}if(tab==='estimator'){estimatorSubtab='calculator';void ensurePlumbingCalculator();void loadEstimatorCards();void loadEstimatorPricebook();}}});
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){crmWonOrderClose(true);workFlowModalClose({force:true});estimatorBridgePanel=null;tab=b.dataset.tab;crmClientLeadContext=null;crmDetailId=null;crmReminderEditorLeadId=null;clientDetailId=null;objectDetailId=null;orderDetailId=null;clientReturn=null;objectReturnId=null;objectReturnTab=null;setMenuOpen(false);message('');render();if(tab==='today')void loadTodayDashboard();if(tab==='crm'&&!crmFollowupState.loaded)void loadCrmFollowups();if(tab==='masters'){ms1.openId='';ms1.newOpen=false;void loadMs1(false);}if(tab==='history'&&!history.loaded)loadHistory();if(tab==='catalog'&&!catalog.loaded)loadCatalog();if(tab==='myWork'){loadMyWork();loadPresence(false);loadOwnerActivity(false);}if(tab==='schedule'){capacity.loaded=false;capacity.result=null;capacity.error='';loadSchedule(false);}else resetHourlyManual();if(tab==='engineering'){loadEngineeringCalculation();loadEngineeringDrawing();loadEngineeringFloor();}if(tab==='estimator'){estimatorSubtab='calculator';void ensurePlumbingCalculator();void loadEstimatorCards();void loadEstimatorPricebook();}}});
 $('#content').addEventListener('change',async e=>{
  if(e.target.form?.id==='ms1Filters'&&e.target.name==='category'){const services=e.target.form.elements.namedItem('serviceId');services.innerHTML=ms1ServiceOptions(e.target.value);services.disabled=!e.target.value;return;}
   if(tab==='estimator'&&e.target?.matches?.('[data-est-price-card-select]')){
@@ -3493,7 +3621,7 @@ if(f.id==='presenceFilters'){
   if(!estimate){message('Черновик сметы не найден.',true);return;}
   await sendAction('estimate_save',{
    estimateId:estimate.id,revision:estimate.revision,title:editor.title,notes:editor.notes,
-   lines:editor.lines.map(x=>({...x,unitPriceAMD:String(x.unitPriceAMD??'').trim()}))
+   lines:editor.lines.map(x=>({...x,unitPriceAMD:String(x.unitPriceAMD??'').trim()})),calculationBatches:estimateUsedBatches(editor)
   },f);return;
  }
   if(type==='close_work_order'&&!confirm('Закрыть этот новый заказ Clean? Операция сохранит оценку и ручную финансовую проверку. Статус полной оплаты останется неподтверждённым.'))return;
@@ -3856,6 +3984,7 @@ $('#content').addEventListener('click',async e=>{
  }
  if(e.target.closest('button[data-crm-interaction-more]')){await loadCrmInteractions(true);return;}
  if(tab==='estimator'){
+  const cardActionMenu=e.target.closest('button')?.closest('details[data-est-card-menu]');if(cardActionMenu)cardActionMenu.open=false;
   if(e.target.closest('button[data-est-price-retry]')){
    void loadEstimatorPricebook(true);return;
   }
@@ -3885,9 +4014,20 @@ $('#content').addEventListener('click',async e=>{
     vipFloorAMD:val('vip')});
    return;
   }
-  if(e.target.closest('button[data-estimator-card-new]')){estimatorStartEditor();return;}
+  const bridgeOpen=e.target.closest('button[data-estimator-bridge-open]');
+  if(bridgeOpen){if(estimatorCardState.editor){message('Сначала сохрани или закрой редактор карточки.',true);return;}await openEstimatorBridges(bridgeOpen.dataset.estimatorBridgeOpen);return;}
+  if(e.target.closest('button[data-est-bridge-close]')){closeEstimatorBridges();return;}
+  const bridgeSave=e.target.closest('button[data-est-bridge-save]'),bridgeArchive=e.target.closest('button[data-est-bridge-archive]');
+  if(bridgeSave||bridgeArchive){
+   const action=(bridgeSave||bridgeArchive).dataset[bridgeSave?'estBridgeSave':'estBridgeArchive'];
+   const serviceId=bridgeArchive?'':(bridgeSave.closest('[data-est-bridge-row]')?.querySelector('[name=serviceId]')?.value||'').trim();
+   if(bridgeSave&&!serviceId){estimatorBridgeFeedback('Выбери услугу или используй архивирование.',true);return;}
+   if(bridgeArchive&&!confirm('Архивировать связь? Сохранённые сметы останутся прежними.'))return;
+   await submitEstimatorBridge(action,serviceId);return;
+  }
+  if(e.target.closest('button[data-estimator-card-new]')){estimatorBridgePanel=null;estimatorStartEditor();return;}
   const cardEdit=e.target.closest('button[data-estimator-card-edit]');
-  if(cardEdit){estimatorStartEditor(cardEdit.dataset.estimatorCardEdit);return;}
+  if(cardEdit){estimatorBridgePanel=null;estimatorStartEditor(cardEdit.dataset.estimatorCardEdit);return;}
   if(e.target.closest('button[data-estimator-card-cancel]')){
    estimatorCardState.editor=null;estimatorCardState.requestKey=null;render();return;
   }
@@ -3943,7 +4083,7 @@ $('#content').addEventListener('click',async e=>{
   const choice=estimatorSubtabButton.dataset.estimatorSubtab;
   if(!['calculator','prices','cards'].includes(choice))return;
   try{estimatorSaveVisibleWizard();}catch(error){plumbingShowStepError(error);return;}
-  estimatorSubtab=choice;render();if(choice==='prices')void loadEstimatorPricebook();window.scrollTo(0,0);return;
+  estimatorBridgePanel=null;estimatorSubtab=choice;render();if(choice==='prices')void loadEstimatorPricebook();window.scrollTo(0,0);return;
  }
  if(e.target.closest('button[data-estimator-retry]')){
   plumbingUI.error='';void ensurePlumbingCalculator();return;
@@ -4040,10 +4180,11 @@ $('#content').addEventListener('click',async e=>{
    const verified=plumbingCaptureQuotePrices();
    estimateCaptureForm();
    if(editor.lines.length+verified.lines.length>50)throw Error('Лимит 50 строк сметы. Уменьши выбор.');
-   editor.lines.push(...verified.lines.map(row=>({
-    lineKey:crypto.randomUUID(),kind:row.kind,description:row.description,
-    quantity:row.quantity,unit:row.unit,unitPriceAMD:row.unitPriceAMD
-   })));
+   const w=plumbingWizard;
+   estimateAppendCalculated(editor,verified.lines,result,'BATCH',{tariff:w.tariff,cards:w.cards,config:w.config,
+    includeMaterials:w.includeMaterials,useFixedPrices:w.useFixedPrices,chasing:w.chasing,chasingMeters:w.chasingMeters,chasingPrice:w.chasingPrice,
+    extraMaterials:w.extraMaterials,extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote,
+    quotePrices:w.quotePrices,cardRevisions:estimatorCardCatalog().filter(c=>Object.hasOwn(w.cards,c.cardKey)).map(c=>({cardKey:c.cardKey,revision:c.revision}))});
    plumbingWizard=plumbingNewWizard();
    plumbingDraftPanelOpen=true;
    render();
@@ -4087,12 +4228,20 @@ $('#content').addEventListener('click',async e=>{
    const rows=plumbingUI.preview.result.lines;
    if(ed.lines.length+rows.length>50)throw Error('В смете не может быть больше 50 позиций.');
    estimateCaptureForm();
-   ed.lines.push(...rows.map(x=>({lineKey:crypto.randomUUID(),kind:x.kind,
-    description:x.description,quantity:x.quantity,unit:x.unit,unitPriceAMD:x.unitPriceAMD})));
+   estimateAppendCalculated(ed,rows,plumbingUI.preview.result,'SINGLE',inputs);
    plumbingUI.preview=null;
    render();message('Расчётные позиции добавлены. Проверь цены и сохрани черновик сметы.');
   }catch(error){message('Не удалось добавить позиции: '+String(error.message||error),true);}
   return;
+ }
+ const restoreInputs=e.target.closest('button[data-estimate-restore-input]');
+ if(restoreInputs){
+  const ed=estimateUI.editor,b=ed?.calculationBatches?.find(x=>x.id===restoreInputs.dataset.estimateRestoreInput);
+  if(!b||b.mode!=='BATCH'||estimateUI.result?.estimate?.status!=='draft')return;
+  if(!confirm('Открыть сохранённые параметры для нового расчёта? Сохранённые позиции не изменятся. Новый расчёт использует текущие карточки и цены.'))return;
+  estimateCaptureForm();const s=b.inputSnapshot;const w=plumbingNewWizard();
+  for(const k of ['tariff','cards','config','includeMaterials','useFixedPrices','chasing','chasingMeters','chasingPrice','extraMaterials','extraMaterialsAmount','extraMaterialsNote'])if(Object.hasOwn(s,k))w[k]=JSON.parse(JSON.stringify(s[k]));
+  plumbingWizard=w;plumbingDraftPanelOpen=true;estimatorSubtab='calculator';render();plumbingScrollToActiveStep();return;
  }
  const addLine=e.target.closest('button[data-estimate-add]');
  if(addLine){
