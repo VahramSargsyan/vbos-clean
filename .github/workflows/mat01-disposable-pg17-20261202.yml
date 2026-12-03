@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: "github.event.head_commit.message == 'test(materials): qualify observed source presence contract'"
+    if: "github.event.head_commit.message == 'test(materials): qualify guarded private import candidate'"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install existing dependencies
-        run: npm install --no-save --ignore-scripts --no-audit --no-fund
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund
       - name: Source and catalog integration checks
         run: |
           set -euo pipefail
@@ -45,6 +45,8 @@ jobs:
           npm run verify:source
           node --check server.mjs
           node --check material-catalog-actions.mjs
+          node --check material-catalog-private-guard.mjs
+          node --check material-catalog-import.mjs
           node --test tests/material-catalog-contract.test.mjs tests/material-catalog-view.test.mjs tests/material-catalog-owner-view.test.mjs
           node tests/material-catalog-import.pg.e2e.mjs
-          echo "MAT01_SOURCE_PRESENCE_EXACT_SHA=$GITHUB_SHA"
+          echo "MAT01_PRIVATE_GUARD_EXACT_SHA=$GITHUB_SHA"
