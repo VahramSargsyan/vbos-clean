@@ -16,7 +16,7 @@ jobs:
       github.repository_id == '1458044941' &&
       github.event.repository.id == 1458044941 &&
       github.ref == 'refs/heads/main' &&
-      github.event.issue.number == 0 &&
+      github.event.issue.number == 51 &&
       github.event.issue.pull_request &&
       github.actor_id == '103377939' &&
       github.actor == 'VahramSargsyan' &&
@@ -57,7 +57,7 @@ jobs:
           require(os.environ.get("GITHUB_REPOSITORY_ID") == "1458044941")
           require((event.get("repository") or {}).get("id") == 1458044941)
           require(os.environ.get("GITHUB_REF") == "refs/heads/main")
-          require(issue.get("number") == 0 and bool(issue.get("pull_request")))
+          require(issue.get("number") == 51 and bool(issue.get("pull_request")))
           require(os.environ.get("GITHUB_ACTOR_ID") == "103377939")
           require(os.environ.get("GITHUB_ACTOR") == "VahramSargsyan")
           require(os.environ.get("GITHUB_TRIGGERING_ACTOR") == "VahramSargsyan")
