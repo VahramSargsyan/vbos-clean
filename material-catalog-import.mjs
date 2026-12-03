@@ -1,7 +1,8 @@
-// MAT-01 private snapshot importer. Only disposable PG17 rehearsal; not an HTTP route.
+// MAT-01 private snapshot importer. Public rehearsal synthetic-only; private release disabled.
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {buildMaterialIndex,normalizeMaterialLookup} from './material-catalog-contract.mjs';
+import {requirePrivateRelease,exactPrivateSource,syntheticTarget,verifyPrivatePermit,privatePacketDigest,openPrivatePool,privateMigrationBody,materialLaneCount,materialSchemaDigest,protectedState,requireCleanMarkers} from './material-catalog-private-guard.mjs';
 const fail=code=>{throw Error('MAT01_IMPORT_'+code);};
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -217,12 +218,19 @@ export async function rehearseMaterialImport({pool,snapshot,approval,importKey})
   await c.query('BEGIN');
   const boundary=(await c.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS version")).rows[0];
   if(boundary.db!=='vbos_material_ci'||boundary.version<170000||boundary.version>=180000)fail('DISPOSABLE_ONLY');
-  const authority=(await c.query('SELECT phase,snapshot_sha256 FROM public.mvp_material_authority WHERE id=1 FOR UPDATE')).rows[0];
-  if(authority?.phase!=='BLOCKED')fail('AUTHORITY_BLOCKED_REQUIRED');
+  const result=await writePreparedMaterialRows(c,p,importKey);
+  await c.query('COMMIT');return result;
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+}
+// Single transaction core; not exported.
+async function writePreparedMaterialRows(c,p,importKey,privateProof=null){
+  const authority=(await c.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1 FOR UPDATE')).rows[0];
+  if(authority?.phase!=='BLOCKED'||(privateProof&&authority.fence_receipt_sha256!==null))fail('AUTHORITY_BLOCKED_REQUIRED');
   const old=(await c.query('SELECT source_sha256,field_manifest FROM public.mvp_material_imports WHERE import_key=$1',[importKey])).rows[0];
   if(old){
    if(old.source_sha256!==p.checksum||old.field_manifest.approvalSha256!==p.authorityDigest||authority.snapshot_sha256!==p.checksum)fail('REPLAY_CONFLICT');
-   await verifyRows(c,p);await c.query('COMMIT');return {imported:false,replayed:true,counts:{historical:29,canonical:28,refs:84},snapshotSha256:p.checksum};
+   if(privateProof&&stable(old.field_manifest.privateExecution)!==stable(privateProof))fail('PRIVATE_REPLAY_PROOF');
+   await verifyRows(c,p);return {imported:false,replayed:true,counts:{historical:29,canonical:28,refs:84},snapshotSha256:p.checksum};
   }
   if(authority.snapshot_sha256!==null)fail('TARGET_ALREADY_IMPORTED');
   // No merge or overwrite: initial import must own an empty material lane.
@@ -244,9 +252,61 @@ export async function rehearseMaterialImport({pool,snapshot,approval,importKey})
   for(const f of p.sourceRefs){const r=f.raw,x=f.recipe;await c.query('INSERT INTO public.mvp_material_source_refs(ref_id,material_id,base_unit,original_card_key,card_key,source_line_id,original_name,section,quantity,recipe_blob,legacy_record) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[r.cardMaterialRefId,r.materialId,x.unit,r.cardKey,x.cardKey,f.sourceLineId,x.name,x.section,x.quantity,blob,JSON.stringify(r)]);}
   for(const [y,n] of p.counters)await c.query('INSERT INTO public.mvp_material_sequences(year,last_value) VALUES($1,$2)',[y,n]);
   await verifyRows(c,p);
-  await c.query('INSERT INTO public.mvp_material_imports(import_key,source_system,as_of,source_sha256,field_manifest) VALUES($1,$2,$3,$4,$5)',[importKey,p.sourceSystem,p.asOf,p.checksum,JSON.stringify({tables:p.manifest,approvalSha256:p.authorityDigest})]);
+  await c.query('INSERT INTO public.mvp_material_imports(import_key,source_system,as_of,source_sha256,field_manifest) VALUES($1,$2,$3,$4,$5)',[importKey,p.sourceSystem,p.asOf,p.checksum,JSON.stringify({tables:p.manifest,approvalSha256:p.authorityDigest,...(privateProof?{privateExecution:privateProof}:{})})]);
   await c.query('UPDATE public.mvp_material_authority SET snapshot_sha256=$1 WHERE id=1 AND phase=\'BLOCKED\'',[p.checksum]);
-  await c.query('COMMIT');
   return {imported:true,replayed:false,counts:{historical:29,canonical:28,refs:84},snapshotSha256:p.checksum};
- }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+}
+
+// Exact source/packet/target approval plus protected data before and after.
+// One transaction owns additive DDL and import. No authority activation.
+async function guardedPrivateImport({packet,permit,signature,publicKeyPem,target,mode,connectionString,neonReadToken}){
+ const sourceCommit=exactPrivateSource();
+ verifyPrivatePermit({packet,permit,signature,publicKeyPem,target,mode,sourceCommit});
+ const p=prepareMaterialSnapshot(packet.snapshot,packet.approval);
+ const pool=await openPrivatePool({connectionString,target,synthetic:mode==='SYNTHETIC_QUALIFICATION',neonReadToken});
+ let c;try{
+  c=await pool.connect();
+  await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+  await c.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='60s'; SET LOCAL TimeZone='UTC'; SET LOCAL search_path=public,pg_catalog; SET LOCAL row_security=off");
+  const boundary=(await c.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS version")).rows[0];
+  if(boundary.db!==target.database||boundary.version<170000||boundary.version>=180000)fail('PRIVATE_TARGET_DATABASE');
+  await c.query('SELECT pg_advisory_xact_lock(20261203,1)');
+  const before=await protectedState(c,{lock:true});
+  if(before!==permit.protectedSha256)fail('PROTECTED_DRIFT');
+  await requireCleanMarkers(c);
+  const count=await materialLaneCount(c);
+  if(!count)await c.query(privateMigrationBody());
+  else{
+   const exists=(await c.query("SELECT to_regclass('public.mvp_material_imports') IS NOT NULL AS ok")).rows[0].ok;
+   if(!exists)fail('PRIVATE_TARGET_OCCUPIED');
+   const old=(await c.query('SELECT import_key::text FROM public.mvp_material_imports')).rows;
+   if(old.length!==1||old[0].import_key!==packet.importKey.toLowerCase())fail('PRIVATE_TARGET_OCCUPIED');
+  }
+  const schema=await materialSchemaDigest(c);
+  const proof={packetSha256:privatePacketDigest(packet),sourceCommit,target,protectedSha256:before,recoveryReceiptSha256:permit.recoveryReceiptSha256,fenceReceiptSha256:permit.fenceReceiptSha256,schemaSha256:schema};
+  const result=await writePreparedMaterialRows(c,p,packet.importKey,proof);
+  if(await protectedState(c)!==before||await materialSchemaDigest(c)!==schema)fail('PRIVATE_POSTFLIGHT_DRIFT');
+  await requireCleanMarkers(c);
+  const authority=(await c.query("SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1")).rows[0];
+  if(authority?.phase!=='BLOCKED'||authority.snapshot_sha256!==p.checksum||authority.fence_receipt_sha256!==null)fail('PRIVATE_AUTHORITY_DRIFT');
+  // Recheck signature/expiry immediately before the only commit.
+  verifyPrivatePermit({packet,permit,signature,publicKeyPem,target,mode,sourceCommit:exactPrivateSource()});
+  await c.query('COMMIT');
+  return {imported:result.imported,replayed:result.replayed,counts:result.counts,authority:'BLOCKED',protectedParity:true};
+ }catch(e){if(c)await c.query('ROLLBACK').catch(()=>{});throw e;}
+ finally{if(c)c.release();await pool.end();}
+}
+// Synthetic qualification hard-pinned to a loopback disposable database.
+export function qualifyPrivateMaterialImport({packet,permit,signature,publicKeyPem,connectionString}){
+ return guardedPrivateImport({packet,permit,signature,publicKeyPem,connectionString,target:syntheticTarget,mode:'SYNTHETIC_QUALIFICATION'});
+}
+// No route, startup migration, or environment enable switch.
+export async function executePrivateMaterialImport({packet,permit,signature,connectionString,neonReadToken}={}){
+ const release=requirePrivateRelease();
+ try{
+  return await guardedPrivateImport({packet,permit,signature,connectionString,neonReadToken,publicKeyPem:release.publicKeyPem,target:release.target,mode:'REAL_IMPORT'});
+ }catch(e){
+  const code=typeof e?.message==='string'&&/^MAT01_(?:IMPORT|PRIVATE)_[A-Z0-9_]+$/.test(e.message)?e.message:'MAT01_PRIVATE_EXECUTION_FAILED_OR_UNKNOWN';
+  throw Error(code);
+ }
 }
