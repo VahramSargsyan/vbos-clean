@@ -167,6 +167,54 @@ function uploader(j,cfToken){
   try{wrangler(root,["deploy","--config","wrangler.hosted.json","--no-bundle","--secrets-file",p],{token:cfToken,account:j.account})}
   finally{fs.rmSync(p,{force:true})}
 }
+function verifyWorkerObservability(worker,legacy){
+  need(worker?.name===NAME&&hex32(worker.id),"OBSERVABILITY_WORKER_IDENTITY");
+  const o=worker.observability;
+  const empty=x=>Array.isArray(x)&&x.length===0;
+  const optionalEmpty=x=>x===undefined||x===null||empty(x);
+  const optionalOff=x=>x===undefined||x===null||x.enabled===false;
+  need(o?.enabled===false&&o.logs?.enabled===false&&o.traces?.enabled===false&&o.logs.invocation_logs===false,"OBSERVABILITY_MISMATCH");
+  need(optionalOff(o.issues)&&optionalOff(o.agents)&&optionalEmpty(o.logs.destinations)&&optionalEmpty(o.traces.destinations)&&worker.logpush===false&&empty(worker.tail_consumers),"OBSERVABILITY_EXPORTS_MISMATCH");
+  // The old endpoint is only a contradiction check. Null is not proof of disabled.
+  need(legacy?.logpush===false&&optionalEmpty(legacy.tail_consumers)&&Object.hasOwn(legacy,"observability"),"OBSERVABILITY_LEGACY_MISMATCH");
+  const old=legacy.observability;
+  if(old!==null){
+    need(old?.enabled===false&&optionalOff(old.logs)&&optionalOff(old.traces)&&optionalOff(old.issues)&&optionalOff(old.agents)&&old.logs?.invocation_logs!==true&&optionalEmpty(old.logs?.destinations)&&optionalEmpty(old.traces?.destinations),"OBSERVABILITY_LEGACY_MISMATCH");
+  }
+  return true;
+}
+function observationGuardFixtures(){
+  const good={name:NAME,id:"a".repeat(32),logpush:false,tail_consumers:[],observability:{enabled:false,logs:{enabled:false,invocation_logs:false,destinations:[]},traces:{enabled:false,destinations:[]}}};
+  const old={observability:null,logpush:false,tail_consumers:null};
+  const cases=[
+    [good,old,true],
+    [good,{...old,observability:{enabled:false}},true],
+    [{...good,name:"foreign"},old,false],
+    [{...good,id:"wrong"},old,false],
+    [{...good,observability:null},old,false],
+    [{...good,observability:{...good.observability,enabled:true}},old,false],
+    [{...good,observability:{...good.observability,logs:{enabled:true,invocation_logs:false}}},old,false],
+    [{...good,observability:{...good.observability,logs:{enabled:false,invocation_logs:true}}},old,false],
+    [{...good,observability:{...good.observability,logs:{enabled:false}}},old,false],
+    [{...good,observability:{...good.observability,traces:{enabled:true}}},old,false],
+    [{...good,observability:{...good.observability,traces:undefined}},old,false],
+    [{...good,observability:{...good.observability,issues:{enabled:true}}},old,false],
+    [{...good,observability:{...good.observability,agents:{enabled:true}}},old,false],
+    [{...good,observability:{...good.observability,logs:{enabled:false,invocation_logs:false,destinations:["cloudflare"]}}},old,false],
+    [{...good,observability:{...good.observability,traces:{enabled:false,destinations:["cloudflare"]}}},old,false],
+    [{...good,logpush:true},old,false],
+    [{...good,tail_consumers:[{}]},old,false],
+    [{...good,tail_consumers:null},old,false],
+    [good,{...old,logpush:true},false],
+    [good,{...old,tail_consumers:[{}]},false],
+    [good,{...old,observability:{enabled:true}},false],
+    [good,{...old,observability:{enabled:false,logs:{enabled:true}}},false],
+    [good,{...old,observability:{enabled:false,logs:{enabled:false,invocation_logs:true}}},false],
+    [good,{...old,observability:{enabled:false,traces:{enabled:true}}},false],
+    [good,{logpush:false,tail_consumers:null},false],
+  ];
+  return cases;
+}
 // Dedicated one-shot repair: no journal writes and no change to the normal proof.
 async function repairObservability(a){
   const t=await a.target(), slot=await a.load(), j=valid(slot?.value);
@@ -221,7 +269,8 @@ function makeAdapter(){
     verifyVersion(await get(script()+"/versions/"+p.versionId),j,p);
     const sub=await get(script()+"/subdomain");need(sub.enabled===true&&sub.previews_enabled===false,"ROUTING_MISMATCH");
     if(checkObservability){
-      const settings=await readObservability();need(settings.observability?.enabled===false,"OBSERVABILITY_MISMATCH");
+      const worker=await get(base+"/workers/workers/"+NAME);
+      verifyWorkerObservability(worker,await readObservability());
     }
     need(await moduleDigest(await cf.raw(script()+"/content/v2"))===BUNDLE,"DEPLOYED_MODULE_DIGEST_MISMATCH");
     const post=activeDeployment(await cf.api(script()+"/deployments"));
@@ -317,6 +366,9 @@ async function adapterTests(){
   await no(()=>bounded(new Response("012345"),5));
   const deletes=cfClient("mock",async()=>new Response(null,{status:204}));await deletes.remove("/fixture");yes(true);
   const failedDelete=cfClient("mock",async()=>Response.json({success:false},{status:200}));await no(()=>failedDelete.remove("/fixture"));
+  for(const [worker,legacy,expected] of observationGuardFixtures()){
+    if(expected)yes(verifyWorkerObservability(worker,legacy));else await no(()=>verifyWorkerObservability(worker,legacy));
+  }
   // Repair fixtures cover state/identity, single write, and fail-closed readback.
   const observation=(o,logpush=false)=>({observability:o,logpush,tail_consumers:null});
   const anchor={deploymentId:dep,versionId:ver,doId:"d".repeat(32)};
