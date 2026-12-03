@@ -28,8 +28,9 @@ const element=key=>{
  });
  return elements.get(key);
 };
+let openEstimatorMenu=null;
 const sandbox={
- document:{querySelector:element,body:element('body'),addEventListener(name,fn){docEvents[name]=fn}},
+ document:{querySelector:selector=>selector==='details[data-est-card-menu][open]'?(openEstimatorMenu?.open?openEstimatorMenu:null):element(selector),body:element('body'),addEventListener(name,fn){docEvents[name]=fn}},
  window:{addEventListener(){}},
  navigator:{},
  crypto:{randomUUID},
@@ -308,6 +309,15 @@ element('#appPanel').hidden=true;
 vm.runInContext("setMenuOpen(true,{restoreFocus:false})",sandbox);
 assert.equal(element('#tabs').hidden,true,'menu must stay closed when logged out');
 console.log('V4_MOBILE_MENU_OPEN_CLOSE_ESC_OUTSIDE_NAV_AUTH_AND_ARIA_PASS');
+// Model querySelector's absent-node semantics and verify real open-menu Escape priority.
+let estimatorMenuFocused=false;
+openEstimatorMenu={open:true,querySelector:selector=>selector==='summary'?{focus(){estimatorMenuFocused=true;}}:null};
+vm.runInContext('tab="estimator";estimatorSubtab="cards"',sandbox);
+docEvents.keydown({key:'Escape'});
+assert.equal(openEstimatorMenu.open,false);
+assert.equal(estimatorMenuFocused,true);
+openEstimatorMenu=null;
+console.log('ESTIMATOR_ESCAPE_OPEN_MENU_AND_ABSENT_NODE_DOM_PASS');
 element('#appPanel').hidden=false;
 vm.runInContext('data='+JSON.stringify(sample)+';tab="clients";clientDetailId=null',sandbox);
 await element('#content').events.click({target:{closest:sel=>sel==='button[data-client-open]'?{dataset:{clientOpen:id1}}:null}});

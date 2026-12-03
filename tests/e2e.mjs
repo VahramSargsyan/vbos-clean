@@ -42,6 +42,12 @@ async function create(type,payload,cookie) {
  assert.equal(r.body.saved,true,type+' did not confirm write');
  return r.body.item;
 }
+// Explicit historical reduced rows for compatibility tests; never an application writer.
+// This helper runs only inside the already guarded disposable E2E database.
+async function seedHistoricalReduced(day,p){
+ const row=(await database.query('INSERT INTO public.mvp_work_logs(request_key,day_date,order_id,title,minutes,quantity,unit,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',[p.requestKey||randomUUID(),day,p.orderId||null,p.title,p.minutes,p.quantity??null,p.unit||'',p.notes||''])).rows[0];
+ return row;
+}
 try{
  await database.connect();
  await database.query(readFileSync(new URL('../schema.sql',import.meta.url),'utf8'));
@@ -538,7 +544,7 @@ try{
  await database.query("INSERT INTO public.mvp_service_reference_batches(batch_id,source_system,source_modified_at,services_count,prices_count,manifest_sha256,verified_at,status) VALUES ($1,'LEGACY_GOOGLE_VBOS','2026-11-03T19:06:09.263Z',37,1,$2,now(),'VERIFIED')",[refBatch,'fc85e0e51751b50c689fceaba8d6c273706a25e577e798df3e886deef3a8d674']);
  await database.query(`INSERT INTO public.mvp_services_reference(batch_id,service_id,created_at,updated_at,status,category,service_name,default_unit,notes,action_code)
   SELECT $1,'SRV-2026-'||lpad(n::text,4,'0'), '2026-11-05T00:00:00Z','2026-11-05T00:00:00Z','active','Сантехника',
-  'Пробная услуга '||CASE WHEN n IN (3,5,7) THEN n-1 ELSE n END,'item','',CASE WHEN n=37 THEN NULL ELSE 'INSTALL' END
+  'Пробная услуга '||CASE WHEN n IN (3,5,7) THEN n-1 ELSE n END,CASE WHEN n IN (35,36) THEN 'point' ELSE 'item' END,'',CASE WHEN n=37 THEN NULL WHEN n IN (35,36) THEN 'CONNECT' ELSE 'INSTALL' END
   FROM generate_series(1,37) n`,[refBatch]);
  await database.query("INSERT INTO public.mvp_master_prices_reference(batch_id,master_price_id,created_at,updated_at,status,master_id,service_id,price_type,price_from,price_to,currency,unit,valid_from) VALUES ($1,'MPR-2026-0001','2026-11-05T00:00:00Z','2026-11-05T00:00:00Z','active','MST-2026-0001','SRV-2026-0001','range',3000,5000,'AMD','item','2026-08-16')",[refBatch]);
  const refFirst=await request('/api/reference/services?limit=20',undefined,cookie);
@@ -1272,7 +1278,10 @@ try{
  await database.query('DELETE FROM public.mvp_sessions WHERE id=$1',[directStarted.body.item.id]);
  console.log('MYWORK_V1_NATIVE_SESSION_START_STOP_REPLAY_INDEPENDENT_PRESENCE_ORDER_STATUS_PASS');
  const logKey=randomUUID();
- const log=await create('log_create',{orderId:order.id,title:'Pipe installation',minutes:95,quantity:'12.5',unit:'m',requestKey:logKey},cookie);
+ const oldReduced={orderId:order.id,title:'Pipe installation',minutes:95,quantity:'12.5',unit:'m',requestKey:logKey};
+ assert.equal((await request('/api/action',{type:'log_create',payload:oldReduced},cookie)).status,409);
+ assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_work_logs')).rows[0].n,0);
+ const log=await seedHistoricalReduced(now,oldReduced);
  const logAgain=await create('log_create',{orderId:order.id,title:'Pipe installation',minutes:95,quantity:'12.5',unit:'m',requestKey:logKey},cookie);
  assert.equal(log.id,logAgain.id);
  const loggedWork=await request('/api/my-work',undefined,cookie);
@@ -1329,8 +1338,8 @@ try{
  assert.equal(correctedWork.status,200);
  assert.equal(correctedWork.body.todayTotals.workMinutes,72);
  assert.equal(correctedWork.body.todayLogs[0].title,'Corrected installation');
- const another=await create('log_create',{orderId:order.id,title:'Second item',minutes:20},cookie);
- await create('log_create',{title:'Unlinked item',minutes:15},cookie);
+ const another=await seedHistoricalReduced(now,{orderId:order.id,title:'Second item',minutes:20});
+ await seedHistoricalReduced(now,{title:'Unlinked item',minutes:15});
  const page1=await request('/api/history?from='+now+'&to='+now+'&limit=1',undefined,cookie);
  assert.equal(page1.status,200,page1.body.error);
  assert.equal(page1.body.items.length,1);
@@ -1462,7 +1471,7 @@ try{
  console.log('CLIENT_OBJECT_LOG_OPTIMISTIC_EDIT_RELATIONS_READBACK_PASS');
  console.log('WORKLOG_HISTORY_FILTER_CURSOR_PAGINATION_AUTH_PASS');
  console.log('TODAY_WORKLOG_SAVE_RELOAD_HISTORY_DAY_CLOSE_POSTGRES_PASS');
- for(let i=0;i<11;i++)await create('log_create',{title:'V5 extra '+i,minutes:1},cookie);
+ for(let i=0;i<11;i++)await seedHistoricalReduced(now,{title:'V5 extra '+i,minutes:1});
  const boundedWork=await request('/api/my-work',undefined,cookie);
  assert.equal(boundedWork.body.todayLogs.length,10);
  assert.equal(boundedWork.body.moreTodayLogs,true);
@@ -1864,7 +1873,9 @@ try{
   assert.equal(stillOpen.status,'open');
   assert.equal(stillOpen.revision,imported.revision);
   await create('session_stop',{id:started.id},cookie);
-  const log=await create('log_create',{orderId:imported.id,title:'Synthetic V10 performed work',minutes:12},cookie);
+  const legacyService=(await database.query("SELECT service_id,category,action_code FROM public.mvp_services_reference WHERE status='active' AND action_code IS NOT NULL ORDER BY service_id LIMIT 1")).rows[0];
+  assert.ok(legacyService,'classified verified legacy fixture required');
+  const log=await create('work_log_full_create',{orderId:imported.id,dayDate:now,startClock:'08:00',endClock:'08:12',location:'Synthetic V10',workType:'Synthetic V10 performed work',category:legacyService.category,actionCode:legacyService.action_code,serviceId:legacyService.service_id},cookie);
   assert.equal(log.order_id,imported.id);
   assert.equal((await database.query('SELECT status FROM public.mvp_orders WHERE id=$1',[imported.id])).rows[0].status,'open');
   console.log('V10_GOOGLE_ORDER_DENY_METADATA_EDITS_ALLOW_ASSIGNMENT_SESSION_LOG_PRESERVE_STATUS_PASS');
@@ -3103,6 +3114,82 @@ try{
   console.log('MS1_MS2_MS3_REAL_PG_MIGRATION_LEGACY_DENIAL_CLEAN_CATALOG_HISTORY_CRM_TRANSFER_ARCHIVE_PASS');
  }
 
+ // EST-SAVED-LINK: isolated synthetic MS1-MS3 catalog, never occupied TEST.
+ {
+  const sql=readFileSync(new URL('../migrations/estimator_saved_estimate_service_link_CANDIDATE_TEST_ONLY.sql',import.meta.url),'utf8');
+  await database.query('BEGIN');
+  try{await database.query(sql);await database.query(sql);await database.query('COMMIT');}catch(e){await database.query('ROLLBACK');throw e;}
+  const cardKey='BATH',actionType='FIXTURE_INSTALL',serviceId=msWorklogService.serviceId;
+  const bridgePayload={cardKey,actionType,serviceId,expectedBridgeId:'',requestKey:randomUUID()};
+  assert.equal((await request('/api/action',{type:'estimator_bridge_set',payload:bridgePayload})).status,401);
+  await database.query("UPDATE public.mvp_masters_services_authority SET phase='LEGACY' WHERE id=1");
+  try{
+   assert.equal((await request('/api/action',{type:'estimator_bridge_set',payload:bridgePayload},cookie)).status,409);
+   const {bridgeSnapshotManifest,importEstimatorBridgeSnapshotTx}=await import('../estimate-service-links.mjs');
+   class E extends Error{constructor(status,msg){super(msg);this.status=status;}}
+   const rows=[['FIXTURE_INSTALL','ITEM_QUANTITY','SRV-2026-0034'],['WATER','WATER_POINT_TOTAL','SRV-2026-0035'],['SEWER','SEWER_POINT_COUNT','SRV-2026-0036']].map(([actionType,quantityRule,serviceId],i)=>({
+    estimatorServiceBridgeId:'ESB-2026-900'+(i+1),cardKey:'WC',actionType,quantityRule,serviceId,status:'active',relationKey:'WC|'+actionType,
+    notes:'synthetic only',createdAt:'2026-01-01T00:00:00Z',updatedAt:'2026-01-01T00:00:00Z',clientRequestId:'fixture-'+i
+   }));
+   const manifest=bridgeSnapshotManifest(rows,E);
+   const importTx=async (input=rows,sha=manifest.sha256)=>{
+    await database.query('BEGIN');
+    try{const r=await importEstimatorBridgeSnapshotTx(database,input,sha,E);await database.query('COMMIT');return r;}
+    catch(e){await database.query('ROLLBACK');throw e;}
+   };
+   await assert.rejects(()=>importTx(rows,'0'.repeat(64)),e=>e.status===409);
+   assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_estimator_service_bridges')).rows[0].n,0);
+   const invalid=[...rows.slice(0,2),{...rows[2],serviceId:rows[0].serviceId}];
+   await assert.rejects(()=>importTx(invalid,bridgeSnapshotManifest(invalid,E).sha256),e=>e.status===409);
+   assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_estimator_service_bridges')).rows[0].n,0);
+   assert.deepEqual(await importTx(),{imported:3,deduplicated:false});
+   assert.deepEqual(await importTx([...rows].reverse()),{imported:0,deduplicated:true});
+   const read=await request('/api/estimator/service-bridges?cardKey=WC',undefined,cookie);
+   assert.equal(read.status,200,read.body.error);assert.equal(read.body.writeEnabled,false);assert.equal(read.body.items.length,3);
+   const actual=(await database.query('SELECT bridge_id,service_id,source_snapshot FROM public.mvp_estimator_service_bridges ORDER BY bridge_id')).rows;
+   assert.deepEqual(actual.map(r=>r.bridge_id),rows.map(r=>r.estimatorServiceBridgeId));
+   assert.deepEqual(actual.map(r=>r.service_id),rows.map(r=>r.serviceId));
+   assert.deepEqual(actual.map(r=>r.source_snapshot),rows);
+   // Mutate only disposable fixture in a rolled-back transaction; exact replay must deny drift.
+   await database.query('BEGIN');
+   try{
+    await database.query("UPDATE public.mvp_estimator_service_bridges SET status='archived',service_id=$2 WHERE bridge_id=$1",[rows[0].estimatorServiceBridgeId,rows[1].serviceId]);
+    await assert.rejects(()=>importEstimatorBridgeSnapshotTx(database,rows,manifest.sha256,E),e=>e.status===409);
+   }finally{await database.query('ROLLBACK');}
+   assert.deepEqual(await importTx(),{imported:0,deduplicated:true});
+   console.log('EST_BRIDGE_IMPORT_THREE_IDS_ATOMIC_FAILURE_REPLAY_PROJECTION_DRIFT_PASS');
+  }finally{await database.query("UPDATE public.mvp_masters_services_authority SET phase='CLEAN' WHERE id=1");}
+  const linked=await request('/api/action',{type:'estimator_bridge_set',payload:bridgePayload},cookie);
+  assert.equal(linked.status,200,linked.body.error);
+  assert.equal((await request('/api/action',{type:'estimator_bridge_set',payload:bridgePayload},cookie)).body.deduplicated,true);
+  const lead=await create('lead_create',{title:'Structured Estimate fixture'},cookie);
+  const draft=await request('/api/action',{type:'estimate_create',payload:{leadId:lead.id,title:'Synthetic structured estimate',requestKey:randomUUID()}},cookie);
+  assert.equal(draft.status,200,draft.body.error);
+  const batch={id:randomUUID(),mode:'BATCH',sourcePackageSha256:'a'.repeat(64),inputSnapshot:{tariff:'ECONOM',cards:{BATH:{quantity:'2'}},config:{BATH:{install:true}}}};
+  const line={lineKey:randomUUID(),kind:'WORK',description:'Synthetic install',quantity:'2.000',unit:'шт',unitPriceAMD:'500',calculation:{batchId:batch.id,cardKey,sourceAction:actionType,original:{description:'Synthetic install',quantity:'2.000',unit:'шт',unitPriceAMD:'500',priceMode:'OWNER_ENTERED'}}};
+  const payload={estimateId:draft.body.item.id,revision:draft.body.item.revision,title:'Structured estimate',notes:'',lines:[line],calculationBatches:[batch],requestKey:randomUUID()};
+  assert.equal((await request('/api/estimates/save',{type:'estimate_save',payload})).status,401);
+  const saved=await request('/api/estimates/save',{type:'estimate_save',payload},cookie);
+  assert.equal(saved.status,200,saved.body.error);assert.equal(saved.body.lines[0].serviceId,serviceId);
+  assert.equal(saved.body.lines[0].actionCode,'INSTALL');assert.equal(saved.body.totals.knownTotalAMD,'1000.000');
+  assert.equal((await request('/api/estimates/save',{type:'estimate_save',payload},cookie)).body.deduplicated,true);
+  const reopened=await request('/api/estimates?leadId='+lead.id,undefined,cookie);
+  assert.equal(reopened.body.lines[0].calculation.cardKey,cardKey);
+  assert.equal(reopened.body.lines[0].serviceId,serviceId);
+  assert.deepEqual(reopened.body.calculationBatches,[batch]);
+  const archived=await request('/api/action',{type:'estimator_bridge_set',payload:{...bridgePayload,expectedBridgeId:linked.body.bridgeId,serviceId:'',requestKey:randomUUID()}},cookie);
+  assert.equal(archived.status,200,archived.body.error);
+  const edit={...payload,revision:saved.body.item.revision,lines:[{...line,serviceId,unitPriceAMD:'700'}],requestKey:randomUUID()};
+  const edited=await request('/api/estimates/save',{type:'estimate_save',payload:edit},cookie);
+  assert.equal(edited.status,200,edited.body.error);assert.equal(edited.body.lines[0].serviceId,serviceId);
+  assert.deepEqual(edited.body.lines[0].serviceSnapshot,saved.body.lines[0].serviceSnapshot);
+  const v=(await database.query('SELECT snapshot FROM public.mvp_estimate_versions WHERE estimate_id=$1 AND revision=$2',[payload.estimateId,saved.body.item.revision])).rows[0].snapshot;
+  assert.equal(v.lines[0].unitPriceAMD,'500');assert.equal(v.lines[0].serviceId,serviceId);
+  assert.equal((await request('/api/estimates/save',{type:'estimate_save',payload:{...edit,revision:edited.body.item.revision,lines:[{...line,unit:'м',serviceId}],requestKey:randomUUID()}},cookie)).status,409);
+  assert.equal((await request('/api/estimates/save',{type:'estimate_save',payload:{...edit,revision:edited.body.item.revision,calculationBatches:[{...batch,inputSnapshot:{tariff:'VIP',cards:batch.inputSnapshot.cards,config:batch.inputSnapshot.config}}],requestKey:randomUUID()}},cookie)).status,409);
+  console.log('EST_SAVED_LINK_SYNTHETIC_PG_ROUNDTRIP_HISTORY_BRIDGE_ARCHIVE_PASS');
+ }
+
  // CRM26A — immutable old Google LeadTransfers archive. Fake source rows, disposable PostgreSQL only.
  {
   const {TRANSFER_HEADER,LEAD_EVIDENCE_HEADER,prepareLegacyTransfers,importPreparedLegacyTransfers}=
@@ -3620,12 +3707,18 @@ try{
   const payload={orderId:fullOrder.id,dayDate:fullDay,startClock:'08:00',endClock:'10:00',
    performerMode:'OWNER',location:'Кухня',workType:'Монтаж труб',workDetail:'20 мм',
    quantity:'12.5',unit:'м',points:'4',nodes:'2',meters:'12.5',complexity:'3',
-   lossMinutes:'15',lossReason:'материалы',reworkStatus:'no',reworkMinutes:'0',notes:'CI work',serviceId:msWorklogService.serviceId};
+   lossMinutes:'15',lossReason:'материалы',reworkStatus:'no',reworkMinutes:'0',notes:'CI work',serviceId:msWorklogService.serviceId,category:msWorklogService.category,actionCode:msWorklogService.actionCode};
   const k=randomUUID();
   assert.equal((await request('/api/action',{type:'work_log_full_create',payload:{...payload,requestKey:k}})).status,401);
   assert.equal((await request('/api/worklogs/full-context?orderId='+fullOrder.id+
    '&dayDate='+fullDay+'&startClock=08%3A00&endClock=10%3A00')).status,401);
   assert.equal((await request('/api/action',{type:'work_log_full_create',payload:{...payload,serviceId:msArchivedServiceId,requestKey:randomUUID()}},cookie)).status,409);
+  const beforeRejected=(await database.query('SELECT count(*)::int n FROM public.mvp_work_logs')).rows[0].n;
+  for(const [overrides,status] of [[{category:''},400],[{actionCode:''},400],[{serviceId:''},400],[{category:'Wrong category'},409],[{actionCode:'REPAIR'},409],[{serviceId:'SRV-9999-9999'},409]]){
+   const denied=await request('/api/action',{type:'work_log_full_create',payload:{...payload,...overrides,requestKey:randomUUID()}},cookie);
+   assert.equal(denied.status,status,JSON.stringify(overrides)+': '+denied.body.error);
+  }
+  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_work_logs')).rows[0].n,beforeRejected);
   const saved=await request('/api/action',{type:'work_log_full_create',payload:{...payload,requestKey:k}},cookie);
   assert.equal(saved.status,200,saved.body.error);
   assert.equal(saved.body.saved,true);
@@ -3634,6 +3727,8 @@ try{
   assert.equal(saved.body.item.detail.clean_minutes,105);
   assert.equal(saved.body.item.detail.work_day_id,ciDay);
   assert.equal(saved.body.item.detail.service_id,msWorklogService.serviceId);
+  assert.equal((await request('/api/action',{type:'log_create',payload:{title:'Bypass',minutes:1,requestKey:k}},cookie)).status,409);
+  assert.equal((await request('/api/action',{type:'work_log_full_create',payload:{...payload,category:'Wrong category',requestKey:k}},cookie)).status,409);
   assert.equal(saved.body.item.detail.loss_minutes,15);
   const id=saved.body.item.id;
   assert.equal((await request('/api/action',{type:'work_log_full_create',payload:{...payload,requestKey:k}},cookie)).body.deduplicated,true);
@@ -3684,6 +3779,26 @@ try{
   assert.equal(postArchiveHistory.body.items.find(x=>x.id===id).detail.service_id,msWorklogService.serviceId);
   assert.equal((await request('/api/action',{type:'work_log_full_update',payload:changed},cookie)).body.deduplicated,true);
   assert.equal((await request('/api/action',{type:'work_log_full_create',payload:{...payload,startClock:'13:00',endClock:'14:00',requestKey:randomUUID()}},cookie)).status,409);
+  // Existing linked rows cannot be cleared, and unchanged archived associations remain historical facts.
+  const keep={...changed,revision:corrected.body.item.revision,requestKey:randomUUID()};
+  delete keep.category;delete keep.actionCode;delete keep.serviceId;
+  assert.equal((await request('/api/action',{type:'work_log_full_update',payload:{...keep,serviceId:'',requestKey:randomUUID()}},cookie)).status,409);
+  assert.equal((await request('/api/action',{type:'work_log_full_update',payload:{...keep,serviceId:'SRV-2026-0034',requestKey:randomUUID()}},cookie)).status,409);
+  const kept=await request('/api/action',{type:'work_log_full_update',payload:keep},cookie);
+  assert.equal(kept.status,200,kept.body.error);assert.equal(kept.body.item.detail.service_id,msWorklogService.serviceId);
+  assert.equal((await request('/api/action',{type:'work_log_full_update',payload:keep},cookie)).body.deduplicated,true);
+  // Exact pre-UI02 unclassified detailed request receipt, seeded in disposable history only.
+  const old={...payload,startClock:'16:00',endClock:'17:00',serviceId:'',lossMinutes:'0',lossReason:'',gapReason:'lunch',requestKey:randomUUID()};
+  delete old.category;delete old.actionCode;
+  const oldHash=createHash('sha256').update(JSON.stringify(['',0,old.orderId,old.dayDate,old.startClock,old.endClock,60,'OWNER',null,old.location,old.workType,old.workDetail,'',12.5,'м',4,2,12.5,3,0,60,'','no','',0,'lunch','','',old.notes])).digest('hex');
+  const historical=await seedHistoricalReduced(fullDay,{orderId:fullOrder.id,title:old.workType,minutes:60,quantity:old.quantity,unit:old.unit,notes:old.notes,requestKey:old.requestKey});
+  await database.query('INSERT INTO public.mvp_work_log_details(work_log_id,payload_sha256,work_day_id,performer_mode,start_clock,end_clock,location,work_type,work_detail,service_id,points,nodes,meters,complexity,clean_minutes,gap_reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)',[historical.id,oldHash,ciDay,'OWNER',old.startClock,old.endClock,old.location,old.workType,old.workDetail,'',4,2,12.5,3,60,'lunch']);
+  const oldReplay=await request('/api/action',{type:'work_log_full_create',payload:old},cookie);
+  assert.equal(oldReplay.status,200,oldReplay.body.error);assert.equal(oldReplay.body.item.id,historical.id);assert.equal(oldReplay.body.deduplicated,true);
+  assert.equal((await request('/api/action',{type:'work_log_full_create',payload:{...old,requestKey:randomUUID()}},cookie)).status,400);
+  const oldEdit=await request('/api/action',{type:'work_log_full_update',payload:{...old,id:historical.id,revision:1,workDetail:'Historical correction',requestKey:randomUUID()}},cookie);
+  assert.equal(oldEdit.status,200,oldEdit.body.error);assert.equal(oldEdit.body.item.detail.service_id,'');
+  console.log('UI02_CATALOG_TUPLE_DIRECT_BYPASS_REPLAY_AND_HISTORICAL_EDIT_PG_PASS');
   console.log('FULL_WORKLOG_OWNER_TRANSACTION_PG_CLOCK_CLEAN_TIME_REPLAY_GAP_OVERLAP_HISTORY_AND_LEGACY_COMPAT_PASS');
  }
 
