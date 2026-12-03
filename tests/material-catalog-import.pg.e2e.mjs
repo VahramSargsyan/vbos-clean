@@ -73,8 +73,8 @@ async function qualifyGuarded(){
   assert.equal(await count(),0);
   // An intentionally injected late INSERT failure after DDL must roll back
   // the entire material schema, not just the data.
-  await privatePool.query("CREATE FUNCTION public.mat01_private_abort_row() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'SYNTHETIC_ATOMIC_ABORT'; END $");
-  await privatePool.query("CREATE FUNCTION public.mat01_private_inject() RETURNS event_trigger LANGUAGE plpgsql AS $ BEGIN EXECUTE 'CREATE TRIGGER mat01_test_abort BEFORE INSERT ON public.mvp_material_imports FOR EACH ROW EXECUTE FUNCTION public.mat01_private_abort_row()'; END $");
+  await privatePool.query("CREATE FUNCTION public.mat01_private_abort_row() RETURNS trigger LANGUAGE plpgsql AS $mat01$ BEGIN RAISE EXCEPTION 'SYNTHETIC_ATOMIC_ABORT'; END $mat01$");
+  await privatePool.query("CREATE FUNCTION public.mat01_private_inject() RETURNS event_trigger LANGUAGE plpgsql AS $mat01$ BEGIN EXECUTE 'CREATE TRIGGER mat01_test_abort BEFORE INSERT ON public.mvp_material_imports FOR EACH ROW EXECUTE FUNCTION public.mat01_private_abort_row()'; END $mat01$");
   await privatePool.query("CREATE EVENT TRIGGER mat01_private_inject ON ddl_command_end WHEN TAG IN ('CREATE VIEW') EXECUTE FUNCTION public.mat01_private_inject()");
   const injected=await permitFor();
   await assert.rejects(run(packet,injected),/SYNTHETIC_ATOMIC_ABORT/);
