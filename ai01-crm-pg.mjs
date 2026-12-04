@@ -68,8 +68,8 @@ export function createAi01PgStore({pool,config,writerContext}){
     return {requestKey:approval.requestKey,payloadDigest:approval.payloadDigest,approved:true};
    });
   },
-  async getApproval(a,key){
-   return transaction(async c=>{await lockGrant(c,a,true);const r=(await c.query('SELECT approval_token FROM ai01_crm.approvals WHERE request_key=$1 AND grant_id=$2',[key,a.id])).rows[0];if(!r)fail(403,'APPROVAL_REQUIRED');return r.approval_token});
+  async getApproval(a,key,digest){
+   return transaction(async c=>{await lockGrant(c,a,true);const r=(await c.query('SELECT approval_token FROM ai01_crm.approvals WHERE request_key=$1 AND grant_id=$2 AND payload_digest=$3',[key,a.id,digest])).rows[0];if(!r)fail(403,'APPROVAL_REQUIRED');return r.approval_token});
   },
   async revokeGrant(a){
    scope(a);return transaction(async c=>{
