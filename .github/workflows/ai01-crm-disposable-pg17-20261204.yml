@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    if: github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/feature/ai01-crm-test-20261204' && github.event.head_commit.message == 'ci(ai01): one-shot exact CRM source and disposable PG17 qualification' && github.run_attempt == '1'
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/feature/ai01-crm-test-20261204' && github.event.head_commit.message == 'ci(ai01): repair YAML guard and run exact disposable PG17 qualification' && github.run_attempt == '1'"
     runs-on: ubuntu-24.04
     timeout-minutes: 36
     services:
