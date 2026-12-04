@@ -24,8 +24,10 @@ export function createAi01a({pool,config,release,sessionInfo,readBody,json,write
    const ident=(await c.query('SELECT current_database() AS db,current_user AS role,lane,installation_id::text AS installation FROM ai01_crm.identity WHERE singleton')).rows[0];
    if(!ident||ident.db!==config.database||ident.role!==config.role||ident.lane!==config.environment||ident.installation!==config.installation)deny(503,'AI01A_IDENTITY');
    // Lock one isolated control row before inspecting owner/intent state. No alternate writer.
-   const pilot=(await c.query('SELECT *,clock_timestamp() AS now FROM ai01_crm.owner_pilot WHERE singleton FOR UPDATE')).rows[0];
+   await c.query("SET LOCAL lock_timeout='3s'");
+   const pilot=(await c.query('SELECT * FROM ai01_crm.owner_pilot WHERE singleton FOR UPDATE')).rows[0];
    if(!pilot)deny(503,'AI01A_PILOT_MISSING');
+   pilot.now=(await c.query('SELECT clock_timestamp() AS now')).rows[0].now;
    const out=await fn(c,pilot);await c.query('COMMIT');return out;
   }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e}finally{c.release()}
  }
@@ -56,12 +58,17 @@ export function createAi01a({pool,config,release,sessionInfo,readBody,json,write
   await c.query('UPDATE ai01_crm.owner_pilot SET invalidated_at=clock_timestamp(),closed_at=COALESCE(closed_at,clock_timestamp()) WHERE singleton');
   await c.query("UPDATE ai01_crm.owner_intents SET state='revoked' WHERE state='pending'");
  })}
+ let intakeWindow=0,intakeCount=0,intakeInFlight=0;
  async function handle(req,res,path){
   const op=path.slice('/api/ai01a/'.length);
   if(req.method!=='POST'||!['intent','inspect','confirm','revoke'].includes(op))deny(404,'AI01A_ROUTE_NOT_FOUND');
   if(op==='intent'){
    // Public intake is deliberately untrusted; no owner claim, credential, CRM query or result.
    if(req.headers.cookie||req.headers.authorization)deny(400,'UNTRUSTED_INTAKE_ONLY');
+   const now=Date.now();if(now-intakeWindow>=60000){intakeWindow=now;intakeCount=0}
+   if(++intakeCount>16||intakeInFlight>=2)deny(429,'INTAKE_RATE_LIMIT');
+   intakeInFlight++;
+   try{
    const b=await readBody(req,1024);exact(b,['card','installation','release']);
    exact(b.card,Object.keys(syntheticCard));
    const card=normalizeCard(b.card);
@@ -75,6 +82,7 @@ export function createAi01a({pool,config,release,sessionInfo,readBody,json,write
     return {intentId:id,pairing:pairing(id),payloadDigest:allowedDigest,approvalUrl:config.origin+'/ai01a/approval?intent='+id,expiresAt:expires.toISOString(),saved:false};
    });
    return json(res,201,out);
+   }finally{intakeInFlight--}
   }
   // Never trust identity fields from the tool; browser owner session and strict origin precede DB.
   const s=sessionInfo(req);
@@ -100,9 +108,12 @@ export function createAi01a({pool,config,release,sessionInfo,readBody,json,write
    admission(p);if(expired||r.state==='revoked')deny(403,'INTENT_INACTIVE');
    if(r.state==='committed')return {...await receipt(c,r),replayed:true};
    if((await c.query("SELECT 1 FROM ai01_crm.owner_intents WHERE state='committed' LIMIT 1")).rows.length)deny(409,'PILOT_CONSUMED');
+   // Check again after any preceding lock waits. The canonical writer and receipt remain atomic.
+   p.now=(await c.query('SELECT clock_timestamp() AS now')).rows[0].now;
+   admission(p);if(ms(p.now)>=ms(r.expires_at))deny(403,'INTENT_INACTIVE');
    const saved=await guardedClientActionInTransaction({...writerContext,client:c,type:'client_create',p:card,key:r.request_key,strictNew:true});
    if(!saved.saved||saved.deduplicatedRequest||!uuid.test(saved.item?.id??'')||saved.item.request_key!==r.request_key)deny(502,'CANONICAL_UNCONFIRMED');
-   const changed=(await c.query("UPDATE ai01_crm.owner_intents SET state='committed',client_id=$2,committed_at=clock_timestamp() WHERE request_key=$1 AND state='pending' RETURNING client_id::text",[r.request_key,saved.item.id])).rows[0];
+   const changed=(await c.query("UPDATE ai01_crm.owner_intents SET state='committed',client_id=$2,committed_at=clock_timestamp() WHERE request_key=$1 AND state='pending' AND expires_at>clock_timestamp() RETURNING client_id::text",[r.request_key,saved.item.id])).rows[0];
    if(!changed||changed.client_id!==saved.item.id)deny(502,'RECEIPT_UNCONFIRMED');
    return {...result({...r,client_id:changed.client_id}),replayed:false};
   });
