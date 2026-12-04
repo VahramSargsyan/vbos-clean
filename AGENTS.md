@@ -2,6 +2,7 @@
 
 Status: standalone source repository. Universal governance v1.1.0 was adopted on main in PR #1; read current acceptance state from docs/status/VBOS_CLEAN_ACCEPTANCE_MIGRATION_REGISTER_20261116.md.
 Read CODEX_USER_GATE.md, PROJECT_GOVERNANCE.md, docs/governance/VAHRAM_APP_UNIVERSAL_GOVERNANCE_v1.1.0.md and docs/governance/BOUNDED_CHAT_WORK_CONTRACT_v1.1.0.md before material work. Extend the existing README Build Packets, not a parallel requirements system.
+Read the [VBOS Clean local engineering knowledge index](docs/status/KNOWLEDGE_INDEX.md) and the relevant latest task capsule before continuation. Keep local decisions, research, lessons and evidence in this repository; use the common APPs governance only for shared management rules. Update the existing task record and reusable pointers after material outcomes, not every microstep. These references neither change the adopted version nor grant new permissions.
 
 This is an EXISTING PostgreSQL/Node.js Clean application. Never rebuild it to solve a GitHub/Render deployment problem. Existing legacy VBOS in VahramSargsyan/vbos-app is a separate system.
 - Source authority: this repository's accepted main; feature work on bounded branches; PR and verified TEST before main for runtime changes.
