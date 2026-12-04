@@ -69,7 +69,7 @@ export function createAi01McpClient({config,authorizeCaller,fetchImpl=fetch,now=
   if(!UUID.test(input.requestKey??'')||!HEX.test(input.payloadDigest??''))deny('INVALID_REQUEST_KEY');
   await ready(); // no write attempted until exact isolated runtime is ready
   try{
-   const r=await request('/api/ai01/create',{card:input.card,requestKey:input.requestKey});
+   const r=await request('/api/ai01/create',{card:input.card,requestKey:input.requestKey,payloadDigest:input.payloadDigest});
    if(r.saved!==true||!receiptMatches(r,input))deny('COMMIT_UNCONFIRMED');
    return r;
   }catch(e){
