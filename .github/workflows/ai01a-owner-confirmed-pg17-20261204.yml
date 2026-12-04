@@ -1,0 +1,94 @@
+# Owner authorized AI-01 isolated CRM qualification, zero extra cost, no hosted credentials.
+name: AI-01A owner-confirmed exact qualification
+on:
+  push:
+    branches: [feature/ai01a-owner-confirmed-20261204]
+    paths: [.github/workflows/ai01a-owner-confirmed-pg17-20261204.yml]
+permissions:
+  contents: read
+concurrency:
+  group: ai01a-owner-confirmed-pg17-20261204
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/feature/ai01a-owner-confirmed-20261204' && github.event.head_commit.message == 'ci(ai01a): qualify exact owner-confirmed candidate and disposable restore' && github.run_attempt == '1'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 36
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ai01_local_synthetic_only
+          POSTGRES_DB: vbos_mvp_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_mvp_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      CI: 'true'
+      TEST_DATABASE_URL: postgresql://postgres:ai01_local_synthetic_only@127.0.0.1:5432/vbos_mvp_ci
+      AI01_TEST_DATABASE_URL: postgresql://postgres:ai01_local_synthetic_only@127.0.0.1:5432/vbos_ai01_crm_test
+    steps:
+      - name: Exact checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install existing dependencies
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund
+      - name: Exact source and disposable boundary
+        id: boundary
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor 9780e58810f1415f02f42af38f18b815d59c4431 HEAD
+          test "$(git hash-object ai01-crm.mjs)" = 08a67efb7096e2d68561ee256a2851ca6805f2ce
+          test "$(git hash-object ai01-crm.test.mjs)" = 461d2c67b31f3c107032fc4e1b2a9658c13681ba
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          const u=new URL(process.env.TEST_DATABASE_URL),v=new URL(process.env.AI01_TEST_DATABASE_URL);
+          if(u.hostname!=='127.0.0.1'||v.hostname!=='127.0.0.1'||u.pathname!=='/vbos_mvp_ci'||v.pathname!=='/vbos_ai01_crm_test'||u.search||v.search)throw Error('AI01_LOCAL_ONLY');
+          const c=new pg.Client({connectionString:process.env.TEST_DATABASE_URL,ssl:false});
+          await c.connect();try{
+            const r=(await c.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS version,(SELECT count(*)::int FROM pg_tables WHERE schemaname='public') AS tables")).rows[0];
+            if(r.db!=='vbos_mvp_ci'||r.version<170000||r.version>=180000||r.tables!==0)throw Error('AI01_DISPOSABLE_PG17_REQUIRED');
+            await c.query('CREATE DATABASE vbos_ai01_crm_test');
+            console.log('AI01_DISPOSABLE_LOCAL_PG17_PASS');
+          }finally{await c.end()}
+          NODE
+      - name: Mandatory source preflight and changed syntax
+        id: source
+        run: |
+          npm run verify:source
+          for f in ai01a-owner-intents.mjs ai01a-mcp-intent.mjs server.mjs public/ai01a-approval.js tests/ai01a-mcp-intent.test.mjs tests/ai01a-owner-intents.pg.e2e.mjs; do node --check "$f" || exit 1; done
+      - name: Focused AI-01 transport and canonical writer regression
+        id: focused
+        run: node --test tests/ai01a-mcp-intent.test.mjs
+      - name: Real isolated AI-01 PostgreSQL17 and HTTP E2E
+        id: ai01pg
+        env:
+          AI01_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: node tests/ai01a-owner-intents.pg.e2e.mjs
+      - name: Full repository regression
+        id: unit
+        run: npm test
+      - name: Full repository disposable PostgreSQL17 E2E
+        id: pg
+        run: npm run test:e2e
+      - name: Exact source receipt
+        if: always()
+        env:
+          BOUNDARY: ${{ steps.boundary.outcome }}
+          SOURCE: ${{ steps.source.outcome }}
+          FOCUSED: ${{ steps.focused.outcome }}
+          AI01PG: ${{ steps.ai01pg.outcome }}
+          UNIT: ${{ steps.unit.outcome }}
+          PG: ${{ steps.pg.outcome }}
+        run: |
+          echo "AI01A_SOURCE=$GITHUB_SHA BOUNDARY=$BOUNDARY SOURCE=$SOURCE FOCUSED=$FOCUSED AI01_PG17=$AI01PG UNIT=$UNIT PG17=$PG"
+          test "$BOUNDARY/$SOURCE/$FOCUSED/$AI01PG/$UNIT/$PG" = "success/success/success/success/success/success"
