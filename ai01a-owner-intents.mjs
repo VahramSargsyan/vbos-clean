@@ -58,6 +58,23 @@ export function createAi01a({pool,config,release,sessionInfo,readBody,json,write
   await c.query('UPDATE ai01_crm.owner_pilot SET invalidated_at=clock_timestamp(),closed_at=COALESCE(closed_at,clock_timestamp()) WHERE singleton');
   await c.query("UPDATE ai01_crm.owner_intents SET state='revoked' WHERE state='pending'");
  })}
+ // Correlation only; not authentication. No raw headers, payload or exception text.
+ const traceUuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+ const traceWindows={health:{start:0,count:0},closed:{start:0,count:0}};
+ function observe(req,res,kind){
+  const id=req.headers['x-ai01a-trace'];
+  if(typeof id!=='string'||!traceUuid.test(id))return;
+  const w=traceWindows[kind],now=Date.now();
+  if(now-w.start>=60000){w.start=now;w.count=0}
+  if(w.count>=16)return;
+  w.count++;
+  const health=kind==='health';
+  // Echo only when an allowlisted observation was emitted. Never change the business response.
+  try{
+   console.info('AI01A_TRACE '+JSON.stringify({traceId:id,route:health?'GET /health':'POST /api/ai01a/intent',status:health?200:403,code:health?'HEALTH_OK':'PILOT_CLOSED',release,installation:config.installation}));
+   res.setHeader('X-AI01A-Trace',id);
+  }catch{}
+ }
  let intakeWindow=0,intakeCount=0,intakeInFlight=0;
  async function handle(req,res,path){
   const op=path.slice('/api/ai01a/'.length);
@@ -82,6 +99,9 @@ export function createAi01a({pool,config,release,sessionInfo,readBody,json,write
     return {intentId:id,pairing:pairing(id),payloadDigest:allowedDigest,approvalUrl:config.origin+'/ai01a/approval?intent='+id,expiresAt:expires.toISOString(),saved:false};
    });
    return json(res,201,out);
+   }catch(e){
+    if(e instanceof Ai01Error&&e.status===403&&e.message==='PILOT_CLOSED')observe(req,res,'closed');
+    throw e;
    }finally{intakeInFlight--}
   }
   // Never trust identity fields from the tool; browser owner session and strict origin precede DB.
@@ -120,5 +140,5 @@ export function createAi01a({pool,config,release,sessionInfo,readBody,json,write
   if(op==='confirm'&&out.saved&&!out.replayed)await afterCreate({requestKey:out.requestKey});
   return json(res,200,out);
  }
- return Object.freeze({handle,invalidateSessions});
+ return Object.freeze({handle,invalidateSessions,observeHealth:(req,res)=>observe(req,res,'health')});
 }

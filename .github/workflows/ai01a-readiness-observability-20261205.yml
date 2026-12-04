@@ -1,0 +1,46 @@
+name: AI01A readiness observability
+on:
+  push:
+    branches: [feature/ai01a-readiness-observability-20261205]
+    paths: [.github/workflows/ai01a-readiness-observability-20261205.yml]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == '1'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: synthetic_local_ci_only
+          POSTGRES_DB: vbos_ai01_crm_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_ai01_crm_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      CI: 'true'
+      AI01_TEST_DATABASE_URL: postgresql://postgres:synthetic_local_ci_only@127.0.0.1:5432/vbos_ai01_crm_test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund
+      - name: Source and affected unit tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run verify:source
+          node --check server.mjs
+          node --check ai01a-owner-intents.mjs
+          node --test tests/ai01a-mcp-intent.test.mjs tests/ai01a-observability.test.mjs
+      - name: Real isolated PG17 HTTP and correlation
+        run: node tests/ai01a-observability.pg.e2e.mjs
+      - name: Shared server regression
+        run: npm test

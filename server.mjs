@@ -506,7 +506,7 @@ async function handler(req,res){
    res.writeHead(200,{'Content-Type':files[pathname][0],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
    res.end(files[pathname][1]);return;
   }
-  if(pathname==='/health'&&req.method==='GET'){await pool.query('SELECT 1');if(ai01Store)await ai01Store.verifyTarget();return json(res,200,{ok:true,database:'PostgreSQL',mode:'CLEAN_START',transactionalWriteRollback:'PASS',commit:process.env.RENDER_GIT_COMMIT||'local',...(ai01Config?{ai01Lane:ai01Config.environment,ai01Installation:ai01Config.installation}:{}),...(ai01a?{ai01aProtocol:'OWNER_INTENT_V1'}:{})});}
+  if(pathname==='/health'&&req.method==='GET'){await pool.query('SELECT 1');if(ai01Store)await ai01Store.verifyTarget();if(ai01a)ai01a.observeHealth(req,res);return json(res,200,{ok:true,database:'PostgreSQL',mode:'CLEAN_START',transactionalWriteRollback:'PASS',commit:process.env.RENDER_GIT_COMMIT||'local',...(ai01Config?{ai01Lane:ai01Config.environment,ai01Installation:ai01Config.installation}:{}),...(ai01a?{ai01aProtocol:'OWNER_INTENT_V1'}:{})});}
    // Legacy machine path is disabled even with valid historical credentials.
    if(pathname.startsWith('/api/ai01/')||['/ai01/approval','/ai01-approval.js'].includes(pathname))throw new AppError(410,'AI01_LEGACY_DISABLED');
    if(req.method==='GET'&&['/ai01a/approval','/ai01a-approval.js'].includes(pathname)){
