@@ -1,0 +1,54 @@
+name: AI01A release gaps exact runtime
+on:
+  push:
+    branches: [verification/ai01a-release-gaps-20261204]
+    paths: [.github/workflows/ai01a-release-gaps-20261204.yml]
+permissions:
+  contents: read
+jobs:
+  gaps:
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.ref == 'refs/heads/verification/ai01a-release-gaps-20261204' && github.event.head_commit.message == 'ci(ai01a): qualify remaining gaps against unchanged exact runtime' && github.run_attempt == '1'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: synthetic_local_ci_only
+          POSTGRES_DB: vbos_ai01_crm_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_ai01_crm_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      CI: 'true'
+      AI01A_SOURCE: da5e32538ec5b2f526300bb52f84f2a01a152ba7
+      AI01_TEST_DATABASE_URL: postgresql://postgres:synthetic_local_ci_only@127.0.0.1:5432/vbos_ai01_crm_test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Exact runtime checkout plus external harness
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git show "$GITHUB_SHA:tests/ai01a-release-gaps.pg.e2e.mjs" > "$RUNNER_TEMP/ai01a-release-gaps.pg.e2e.mjs"
+          git checkout --detach "$AI01A_SOURCE"
+          test "$(git rev-parse HEAD)" = "$AI01A_SOURCE"
+          test "$(git hash-object ai01a-owner-intents.mjs)" = cee1bf1b431dc9a955f0f615491f3d37806494c3
+          test "$(git hash-object migrations/ai01a_owner_intents_TEST_ONLY.sql)" = 733e1e352bab40668c75d48ed8cafa2c4b688948
+          test "$(git hash-object ai01a-mcp-intent.mjs)" = 003f78ee11d219c26c55d41f2b77cbf648d1ddfe
+          git diff --exit-code
+          cp "$RUNNER_TEMP/ai01a-release-gaps.pg.e2e.mjs" tests/ai01a-release-gaps.pg.e2e.mjs
+          node --check tests/ai01a-release-gaps.pg.e2e.mjs
+          echo "EXACT_RUNTIME=$AI01A_SOURCE HARNESS=$GITHUB_SHA"
+      - name: Install existing dependencies
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund
+      - name: Targeted PG17 HTTP qualification
+        run: node tests/ai01a-release-gaps.pg.e2e.mjs
