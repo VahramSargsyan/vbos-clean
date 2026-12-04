@@ -1,0 +1,37 @@
+# HOME-EXPORT: one bounded source/UI regression, no external secrets or deployed resources.
+name: HOME-EXPORT source and Node regression
+on:
+  push:
+    branches: [feature/home-monthly-export-access-20261204]
+    paths: [.github/workflows/home-export-check-20261204.yml]
+permissions:
+  contents: read
+concurrency:
+  group: home-export-check-20261204
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      EXACT_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing dependencies
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund
+      - name: Verify exact candidate and source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXACT_SHA"
+          npm run verify:source
+      - name: Existing full Node regression including Today and Analytics
+        run: npm test
+      - name: Exact source receipt
+        run: echo "HOME_EXPORT_SOURCE=$EXACT_SHA SOURCE=PASS NODE=PASS"
