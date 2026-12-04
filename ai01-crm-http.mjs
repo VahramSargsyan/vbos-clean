@@ -16,7 +16,6 @@ export function createAi01Http({config,store,sessionValid,ownerLogin,readBody,js
  return async(req,res,pathname)=>{
   const op=pathname.slice('/api/ai01/'.length);
   if(req.method!=='POST'||!known.has(op))fail(404,'AI01_ROUTE_NOT_FOUND');
-  const now=Date.now();if(now-since>=60000){since=now;count=0}if(++count>120)fail(429,'AI01_RATE_LIMIT');
   const header=req.headers.authorization;
   if(op==='approve'||op==='revoke'){
    const ctx=await owner(req),p=await readBody(req,16000);
@@ -24,7 +23,10 @@ export function createAi01Http({config,store,sessionValid,ownerLogin,readBody,js
    const approval=await api.approve(ctx,p);
    return json(res,200,await store.saveApproval(scope,approval));
   }
-  const grant=machineArgs(header),p=await readBody(req,16000);
+  const grant=machineArgs(header);
+  // Revocation and owner confirmation never share the machine rate-limit bucket.
+  const now=Date.now();if(now-since>=60000){since=now;count=0}if(++count>120)fail(429,'AI01_RATE_LIMIT');
+  const p=await readBody(req,16000);
   if(op==='search')return json(res,200,await api.search(header,p));
   if(op==='draft')return json(res,200,await api.draft(header,p));
   if(op==='readback')return json(res,200,await api.readback(header,p));
