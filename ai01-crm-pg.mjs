@@ -10,7 +10,7 @@ export function assertAi01Config(env){
  if(env.AI01_ENABLED!=='true')return null;
  const u=new URL(env.DATABASE_URL),o=new URL(env.ALLOWED_ORIGIN);
  const local=env.NODE_ENV==='test'&&env.MVP_DATABASE_SSL==='disable'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)&&['localhost','127.0.0.1','[::1]'].includes(o.hostname);
- if(u.pathname!=='/'+db||u.hostname!==env.AI01_DB_HOST||decodeURIComponent(u.username)!==env.AI01_DB_ROLE||
+ if(!['postgresql:','postgres:'].includes(u.protocol)||u.hash||[...u.searchParams.keys()].some(k=>k!=='sslmode')||u.searchParams.getAll('sslmode').length>1||(!local&&u.searchParams.has('sslmode')&&u.searchParams.get('sslmode')!=='verify-full')||(!local&&env.MVP_DATABASE_SSL==='disable')||u.pathname!=='/'+db||u.hostname!==env.AI01_DB_HOST||decodeURIComponent(u.username)!==env.AI01_DB_ROLE||
     !env.AI01_DB_ROLE||!uuidRe.test(env.AI01_INSTALLATION_ID??'')||!uuidRe.test(env.AI01_GRANT_ID??'')||
     !hexRe.test(env.AI01_SIGNING_KEY??'')||!/^[a-z0-9_.-]{3,48}$/.test(env.AI01_OWNER??'')||
     o.origin!==env.ALLOWED_ORIGIN||(!local&&(o.protocol!=='https:'||o.hostname!=='vbos-ai01-crm-test.onrender.com'||!u.hostname.endsWith('.neon.tech'))))
