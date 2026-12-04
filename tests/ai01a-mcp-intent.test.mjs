@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {createIntentClient,intentTool} from '../ai01a-mcp-intent.mjs';
+import {syntheticCard} from '../ai01a-owner-intents.mjs';
+const origin='https://vbos-ai01-crm-test.onrender.com',release='a'.repeat(40),installation=randomUUID(),intentId=randomUUID();
+const health={ok:true,database:'PostgreSQL',mode:'CLEAN_START',transactionalWriteRollback:'PASS',commit:release,ai01Lane:'AI01_CRM_TEST',ai01Installation:installation,ai01aProtocol:'OWNER_INTENT_V1'};
+const intent={saved:false,intentId,pairing:intentId.replaceAll('-','').slice(0,12).toUpperCase(),approvalUrl:origin+'/ai01a/approval?intent='+intentId,payloadDigest:'b'.repeat(64),expiresAt:new Date(Date.now()+300000).toISOString()};
+const fixture=replies=>{let clock=0;const calls=[];return {calls,invoke:createIntentClient({release,installation,now:()=>clock,sleep:async t=>{clock+=t},fetchImpl:async(url,opts)=>{calls.push({url,opts});const r=replies.shift();if(r instanceof Error)throw r;if(!r)throw Error('unexpected call');return r}})}};
+test('only synthetic intent tool, one POST no credentials, no write claim',async()=>{
+ const f=fixture([new Response(null,{status:503}),Response.json(health),Response.json(intent,{status:201})]);
+ assert.equal(intentTool.name,'crm_client_intent');
+ assert.deepEqual(await f.invoke({card:syntheticCard}),intent);
+ assert.deepEqual(f.calls.map(c=>c.opts.method),['GET','GET','POST']);
+ assert.ok(f.calls.every(c=>c.opts.credentials==='omit'&&c.opts.redirect==='error'&&!c.opts.headers.Authorization&&!c.opts.headers.Cookie));
+ assert.deepEqual(JSON.parse(f.calls.at(-1).opts.body),{card:syntheticCard,release,installation});
+});
+test('arbitrary card rejected without network',async()=>{const f=fixture([]);await assert.rejects(f.invoke({card:{...syntheticCard,name:'other'}}),/SYNTHETIC_SCOPE_ONLY/);assert.equal(f.calls.length,0)});
+test('wrong source or installation never POSTs',async()=>{const f=fixture([Response.json({...health,commit:'b'.repeat(40)})]);await assert.rejects(f.invoke({card:syntheticCard}),/HEALTH_IDENTITY_MISMATCH/);assert.equal(f.calls.length,1)});
+test('unknown POST result never retried',async()=>{const f=fixture([Response.json(health),Error('disconnect')]);await assert.rejects(f.invoke({card:syntheticCard}),/DO_NOT_RETRY/);assert.equal(f.calls.length,2)});
+test('wrong approval URL rejected without retry',async()=>{const f=fixture([Response.json(health),Response.json({...intent,approvalUrl:'https://example.com'},{status:201})]);await assert.rejects(f.invoke({card:syntheticCard}),/DO_NOT_RETRY/);assert.equal(f.calls.length,2)});
