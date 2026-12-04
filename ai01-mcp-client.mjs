@@ -53,7 +53,7 @@ export function createAi01McpClient({config,authorizeCaller,fetchImpl=fetch,now=
  }
  const receiptMatches=(r,p)=>UUID.test(r.id??'')&&r.requestKey===p.requestKey&&r.payloadDigest===p.payloadDigest;
  return async function invoke(name,input){
-  if(!await authorizeCaller())deny('SITE_OWNER_REQUIRED');
+  if(await authorizeCaller()!==true)deny('SITE_OWNER_REQUIRED');
   if(!toolDefinitions.some(x=>x.name===name))deny('UNKNOWN_TOOL');
   if(name==='crm_client_search'){
    exact(input,['q']);if(typeof input.q!=='string'||input.q.trim().length<2||input.q.length>80)deny('INVALID_QUERY');
@@ -66,7 +66,7 @@ export function createAi01McpClient({config,authorizeCaller,fetchImpl=fetch,now=
    return {...d,approvalUrl:ORIGIN+'/ai01/approval'};
   }
   exact(input,['card','requestKey','payloadDigest']);card(input.card);
-  if(!UUID.test(input.requestKey??'')||!HEX.test(input.payloadDigest??''))deny('INVALID_REQUEST_KEY');
+  if(typeof input.requestKey!=='string'||!UUID.test(input.requestKey)||typeof input.payloadDigest!=='string'||!HEX.test(input.payloadDigest))deny('INVALID_REQUEST_KEY');
   await ready(); // no write attempted until exact isolated runtime is ready
   try{
    const r=await request('/api/ai01/create',{card:input.card,requestKey:input.requestKey,payloadDigest:input.payloadDigest});
