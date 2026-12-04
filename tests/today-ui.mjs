@@ -79,6 +79,7 @@ assert.match(html,/data-today-route="myWork"/);
 assert.match(html,/data-today-route="crm"/);
 assert.match(html,/data-today-intent="newLead"/);
 assert.match(html,/data-today-route="finance"/);
+assert.match(html,/data-today-route="analytics"[^>]*>Месячный отчёт TXT<\/button>/);
 assert.match(html,/data-today-refresh/);
 assert.doesNotMatch(html,/data-act="(?:work_start_order|log_create|session_start|day_open)"/,
  'Today is a command dashboard; writers belong to My Work');
@@ -146,6 +147,13 @@ assert.equal(vm.runInContext('todayDashboard.loaded',sandbox),true);
 assert.equal(vm.runInContext('todayDashboard.work.todayTotals.logCount',sandbox),7);
 sandbox.fetch=originalFetch;
 console.log('TODAY_V1_THREE_CANONICAL_READ_ONLY_ENDPOINTS_LOAD_PASS');
+// Reuse the existing Analytics screen; navigating must not start a second export.
+vm.runInContext('tab="today"',sandbox);
+await element('#content').events.click({target:{closest:sel=>sel==='button[data-today-route]'?{dataset:{todayRoute:'analytics'}}:null}});
+assert.equal(vm.runInContext('tab',sandbox),'analytics');
+assert.match(element('#content').innerHTML,/id="analyticsA1Mount"/);
+vm.runInContext('tab="today"',sandbox);
+console.log('TODAY_MONTHLY_TXT_EXISTING_ANALYTICS_ROUTE_PASS');
 vm.runInContext('data='+JSON.stringify(data),sandbox);
 assert.match(vm.runInContext('ordersView()',sandbox),/value="2026-11-03"/);
 console.log('ORDER_FORM_DEFAULTS_PLANNED_DATE_TO_TODAY_PASS');

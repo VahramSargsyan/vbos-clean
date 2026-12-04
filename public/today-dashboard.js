@@ -33,7 +33,7 @@ function todayDashboardView(){
   '<button type="button" class="compact" data-today-refresh'+(view.loading?' disabled':'')+'>Обновить</button></div>'+
   '<div class="today-quick-actions">'+todayRouteButton('crm','+ Новый лид','data-today-intent="newLead"')+
   todayRouteButton('myWork','Моя работа')+todayRouteButton('schedule','План')+
-  todayRouteButton('finance','Деньги')+'</div>';
+  todayRouteButton('finance','Деньги')+todayRouteButton('analytics','Месячный отчёт TXT')+'</div>';
  s+=a1Card();
  s+='<section class="card"><div class="row"><h2>Требует внимания</h2>'+todayRouteButton('crm','Открыть CRM')+'</div>';
  if(!crm)s+=todayStatusError('crm');
