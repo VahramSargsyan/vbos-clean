@@ -1,0 +1,62 @@
+name: AI01A legacy wire 410
+on:
+  push:
+    branches: [verification/ai01a-legacy-wire-410-20261204]
+    paths: [.github/workflows/ai01a-legacy-wire-410-20261204.yml]
+permissions: {}
+jobs:
+  wire:
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == '1' && github.event.head_commit.message == 'ci(ai01a): verify deployed legacy wire status once'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Unauthenticated HTTPS wire status
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          BASE = 'https://vbos-ai01-crm-test.onrender.com'
+          SHA = 'da5e32538ec5b2f526300bb52f84f2a01a152ba7'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          def request(path, method='GET'):
+              req = urllib.request.Request(BASE + path, method=method, data=b'{}' if method=='POST' else None, headers={'Accept':'application/json','Cache-Control':'no-cache','Content-Type':'application/json'})
+              try:
+                  response=opener.open(req, timeout=55 if path=='/health' else 8)
+              except urllib.error.HTTPError as e:
+                  response=e
+              with response:
+                  status=response.getcode()
+                  body=response.read(8192)
+              try:
+                  data=json.loads(body)
+              except (ValueError, UnicodeError):
+                  data={}
+              return status,data
+          status,h=request('/health')
+          exact=(status==200 and h.get('ok') is True and h.get('commit')==SHA and h.get('ai01Lane')=='AI01_CRM_TEST' and h.get('ai01aProtocol')=='OWNER_INTENT_V1')
+          print(f'HEALTH HTTP={status} EXACT_TARGET={exact}',flush=True)
+          if not exact:
+              raise SystemExit('TARGET_MISMATCH: no legacy probes sent')
+          paths=['/api/ai01/search','/api/ai01/draft','/api/ai01/create','/api/ai01/readback','/api/ai01/approve','/api/ai01/revoke','/ai01/approval','/ai01-approval.js']
+          checks=[('GET',p) for p in paths]+[('POST',p) for p in paths[:6]]
+          def has_code(data):
+              if isinstance(data,dict): return any(has_code(v) for v in data.values())
+              if isinstance(data,list): return any(has_code(v) for v in data)
+              return data=='AI01_LEGACY_DISABLED'
+          passed=0
+          for method,path in checks:
+              try:
+                  status,data=request(path,method)
+                  code=has_code(data)
+                  ok=status==410 and code
+                  print(f'{method} {path} HTTP={status} CODE={"AI01_LEGACY_DISABLED" if code else "NOT_CONFIRMED"} RESULT={"PASS" if ok else "FAIL"}',flush=True)
+                  passed+=ok
+              except Exception as e:
+                  print(f'{method} {path} TRANSPORT_ERROR={type(e).__name__}',flush=True)
+          print(f'WIRE_RESULT={passed}/{len(checks)}',flush=True)
+          if passed!=len(checks):
+              raise SystemExit(1)
+          PY
