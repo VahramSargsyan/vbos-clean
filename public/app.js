@@ -3877,7 +3877,7 @@ $('#content').addEventListener('click',async e=>{
  const todayRoute=e.target.closest('button[data-today-route]');
  if(tab==='today'&&todayRoute){
   const dest=todayRoute.dataset.todayRoute;
-  if(!['myWork','schedule','crm','finance','catalog','report'].includes(dest))return;
+  if(!['myWork','schedule','crm','finance','catalog','report','analytics'].includes(dest))return;
   tab=dest;message('');
   if(dest==='schedule'){schedule.viewMode='week';schedule.anchorDate=data.today;schedule.selectedDay=data.today;schedule.loaded=false;}
   if(dest==='catalog'){catalog.entity='objects';catalog.loaded=false;}
