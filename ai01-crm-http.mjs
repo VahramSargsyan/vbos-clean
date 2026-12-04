@@ -28,8 +28,8 @@ export function createAi01Http({config,store,sessionValid,ownerLogin,readBody,js
   if(op==='search')return json(res,200,await api.search(header,p));
   if(op==='draft')return json(res,200,await api.draft(header,p));
   if(op==='readback')return json(res,200,await api.readback(header,p));
-  if(Object.keys(p).length!==2||!Object.hasOwn(p,'card')||!uuid.test(p.requestKey??''))fail(400,'INVALID_FIELDS');
-  const token=await store.getApproval(grant,p.requestKey);
+  if(Object.keys(p).length!==3||!Object.hasOwn(p,'card')||typeof p.requestKey!=='string'||!uuid.test(p.requestKey)||typeof p.payloadDigest!=='string'||!/^[a-f0-9]{64}$/.test(p.payloadDigest))fail(400,'INVALID_FIELDS');
+  const token=await store.getApproval(grant,p.requestKey,p.payloadDigest);
   const result=await api.create(header,{card:p.card,approvalToken:token});
   if(result.requestKey!==p.requestKey)fail(502,'RECEIPT_MISMATCH');
   if(!result.replayed)await afterCreate({...p.card,requestKey:result.requestKey});
