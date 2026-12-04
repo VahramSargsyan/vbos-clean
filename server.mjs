@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {Ai01Error} from './ai01-crm.mjs';
 import {assertAi01Config,createAi01PgStore} from './ai01-crm-pg.mjs';
-import {createAi01Http} from './ai01-crm-http.mjs';
+import {createAi01a} from './ai01a-owner-intents.mjs';
 import {knowledgeRead,knowledgeSave} from './knowledge.mjs';
 import {readAnalyticsA1} from './domains/analytics/analytics-a1.mjs';
 import {AnalyticsError} from './domains/analytics/analytics-a1-model.mjs';
@@ -409,7 +409,12 @@ async function closeDaySafely(){
 }
 
 const ai01Store=ai01Config?createAi01PgStore({pool,config:ai01Config,writerContext:{uuid,safeRevision,requireText,optText,allow,AppError}}):null;
-const ai01Http=ai01Config?createAi01Http({config:ai01Config,store:ai01Store,sessionValid,ownerLogin,readBody,json,afterCreate:p=>crmScoreHistoryAfterAction({pool,type:'client_create',p})}):null;
+const ai01a=ai01Config&&process.env.AI01A_ENABLED==='true'?createAi01a({pool,config:ai01Config,release:process.env.RENDER_GIT_COMMIT,sessionInfo:req=>{
+ if(!sessionValid(req))return null;
+ const value=getCookies(req).vbos_sid;
+ return {issued:Number(value.split('.')[0]),binding:createHash('sha256').update(value).digest('hex')};
+},readBody,json,writerContext:{uuid,safeRevision,requireText,optText,allow,AppError},afterCreate:p=>crmScoreHistoryAfterAction({pool,type:'client_create',p})}):null;
+if(process.env.AI01A_ENABLED==='true'&&!ai01a)throw Error('AI01A_DISABLED_FENCE');
 async function action(type,p){
  const key=uuid(p.requestKey||randomUUID());
  if(type==='client_create'||type==='client_update')return guardedClientAction({pool,type,p,key,uuid,safeRevision,requireText,optText,allow,AppError});
@@ -502,10 +507,13 @@ async function handler(req,res){
    res.end(files[pathname][1]);return;
   }
   if(pathname==='/health'&&req.method==='GET'){await pool.query('SELECT 1');if(ai01Store)await ai01Store.verifyTarget();return json(res,200,{ok:true,database:'PostgreSQL',mode:'CLEAN_START',transactionalWriteRollback:'PASS',commit:process.env.RENDER_GIT_COMMIT||'local',...(ai01Config?{ai01Lane:ai01Config.environment,ai01Installation:ai01Config.installation}:{})});}
-   if(ai01Config&&req.method==='GET'&&['/ai01/approval','/ai01-approval.js'].includes(pathname)){
-    const page=pathname==='/ai01/approval';res.writeHead(200,{'Content-Type':page?'text/html; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(readFileSync(new URL(page?'./public/ai01-approval.html':'./public/ai01-approval.js',import.meta.url)));return;
+   // Legacy machine path is disabled even with valid historical credentials.
+   if(pathname.startsWith('/api/ai01/')||['/ai01/approval','/ai01-approval.js'].includes(pathname))throw new AppError(410,'AI01_LEGACY_DISABLED');
+   if(req.method==='GET'&&['/ai01a/approval','/ai01a-approval.js'].includes(pathname)){
+    if(!ai01a)throw new AppError(404,'AI01A_DISABLED');
+    const page=pathname==='/ai01a/approval';res.writeHead(200,{'Content-Type':page?'text/html; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(readFileSync(new URL(page?'./public/ai01a-approval.html':'./public/ai01a-approval.js',import.meta.url)));return;
    }
-   if(pathname.startsWith('/api/ai01/')){if(!ai01Http)throw new AppError(404,'AI01_DISABLED');return await ai01Http(req,res,pathname);}
+   if(pathname.startsWith('/api/ai01a/')){if(!ai01a)throw new AppError(404,'AI01A_DISABLED');return await ai01a.handle(req,res,pathname);}
   if(pathname==='/api/bootstrap'&&req.method==='GET'){
     return json(res,200,{setupRequired:!(await ownerLogin()),installable:true});
   }
@@ -549,7 +557,7 @@ async function handler(req,res){
       !financeStrictSameOrigin(req))
     throw new AppError(403,'FINANCE_B12_ORIGIN_REJECTED');
    if(req.method==='POST')originCheck(req);
-   if(pathname==='/api/logout'&&req.method==='POST'){cookie(res,req,true);return json(res,200,{ok:true});}
+   if(pathname==='/api/logout'&&req.method==='POST'){if(ai01a)await ai01a.invalidateSessions();cookie(res,req,true);return json(res,200,{ok:true});}
    // A1: read-only owner analytics and privacy-projected AI TXT. Never a writer or backup route.
    if((pathname==='/api/analytics/a1'||pathname==='/api/analytics/a1/export')&&req.method==='GET'){
     try{
@@ -1169,6 +1177,7 @@ async function handler(req,res){
      const body=await readBody(req);
      if(!verifyPassword(body.oldPassword||'',await authHash()))throw new AppError(403,'Неверный текущий пароль.');
      if(typeof body.newPassword!=='string'||body.newPassword.length<10||body.newPassword.length>200)throw new AppError(400,'Новый пароль: минимум 10 символов.');
+     if(ai01a)await ai01a.invalidateSessions();
      await pool.query("INSERT INTO public.mvp_settings(setting_key,setting_value) VALUES('password_hash',$1) ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,changed_at=now()",[newHash(body.newPassword)]);
      cookie(res,req,true);return json(res,200,{ok:true,requireLogin:true});
    }
