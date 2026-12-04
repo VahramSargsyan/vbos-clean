@@ -1,4 +1,7 @@
 import {createServer} from 'node:http';
+import {Ai01Error} from './ai01-crm.mjs';
+import {assertAi01Config,createAi01PgStore} from './ai01-crm-pg.mjs';
+import {createAi01Http} from './ai01-crm-http.mjs';
 import {knowledgeRead,knowledgeSave} from './knowledge.mjs';
 import {readAnalyticsA1} from './domains/analytics/analytics-a1.mjs';
 import {AnalyticsError} from './domains/analytics/analytics-a1-model.mjs';
@@ -77,8 +80,9 @@ import {referenceCatalogPage,ReferenceCatalogError} from './service-reference.mj
 import {servicesCatalogRead,servicesCatalogSave} from './services-catalog.mjs';
 import {masterPricesRead,masterPriceSave} from './master-prices.mjs';
 
+const ai01Config=assertAi01Config(process.env);
 const isolatedCiDatabase = process.env.NODE_ENV==='test' && process.env.MVP_DATABASE_SSL==='disable';
-const pool = new Pool({connectionString:process.env.DATABASE_URL, ssl:isolatedCiDatabase?false:{rejectUnauthorized:false}, max:4, connectionTimeoutMillis:10000, idleTimeoutMillis:10000});
+const pool = new Pool({connectionString:process.env.DATABASE_URL, ssl:isolatedCiDatabase?false:{rejectUnauthorized:!!ai01Config}, max:4, connectionTimeoutMillis:10000, idleTimeoutMillis:10000});
 const COOKIE_KEY = process.env.COOKIE_KEY || '';
 const CLAIM_TOKEN_SHA256 = process.env.CLAIM_TOKEN_SHA256 || '';
 if(!process.env.DATABASE_URL || COOKIE_KEY.length<40 || !/^[0-9a-f]{64}$/.test(CLAIM_TOKEN_SHA256)) throw Error('MVP_REQUIRED_SERVER_SECRETS_MISSING');
@@ -404,6 +408,8 @@ async function closeDaySafely(){
  finally{client.release();}
 }
 
+const ai01Store=ai01Config?createAi01PgStore({pool,config:ai01Config,writerContext:{uuid,safeRevision,requireText,optText,allow,AppError}}):null;
+const ai01Http=ai01Config?createAi01Http({config:ai01Config,store:ai01Store,sessionValid,ownerLogin,readBody,json,afterCreate:p=>crmScoreHistoryAfterAction({pool,type:'client_create',p})}):null;
 async function action(type,p){
  const key=uuid(p.requestKey||randomUUID());
  if(type==='client_create'||type==='client_update')return guardedClientAction({pool,type,p,key,uuid,safeRevision,requireText,optText,allow,AppError});
@@ -495,7 +501,11 @@ async function handler(req,res){
    res.writeHead(200,{'Content-Type':files[pathname][0],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
    res.end(files[pathname][1]);return;
   }
-  if(pathname==='/health'&&req.method==='GET'){await pool.query('SELECT 1');return json(res,200,{ok:true,database:'PostgreSQL',mode:'CLEAN_START',transactionalWriteRollback:'PASS',commit:process.env.RENDER_GIT_COMMIT||'local'});}
+  if(pathname==='/health'&&req.method==='GET'){await pool.query('SELECT 1');if(ai01Store)await ai01Store.verifyTarget();return json(res,200,{ok:true,database:'PostgreSQL',mode:'CLEAN_START',transactionalWriteRollback:'PASS',commit:process.env.RENDER_GIT_COMMIT||'local',...(ai01Config?{ai01Lane:ai01Config.environment,ai01Installation:ai01Config.installation}:{})});}
+   if(ai01Config&&req.method==='GET'&&['/ai01/approval','/ai01-approval.js'].includes(pathname)){
+    const page=pathname==='/ai01/approval';res.writeHead(200,{'Content-Type':page?'text/html; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(readFileSync(new URL(page?'./public/ai01-approval.html':'./public/ai01-approval.js',import.meta.url)));return;
+   }
+   if(pathname.startsWith('/api/ai01/')){if(!ai01Http)throw new AppError(404,'AI01_DISABLED');return await ai01Http(req,res,pathname);}
   if(pathname==='/api/bootstrap'&&req.method==='GET'){
     return json(res,200,{setupRequired:!(await ownerLogin()),installable:true});
   }
@@ -1165,7 +1175,7 @@ async function handler(req,res){
   }
   throw new AppError(404,'Страница не найдена.');
  }catch(err){
-  const status=err instanceof AppError?err.status:(err.code==='23503'?400:err.code==='23505'?409:500);
+  const status=err instanceof AppError||err instanceof Ai01Error?err.status:(err.code==='23503'?400:err.code==='23505'?409:500);
   if(status>=500)console.error('MVP_SERVER_ERROR',String(err.code||err.name||'error'));
   json(res,status,{error:status===500?'Ошибка сервера. Данные не подтверждены.':err.message});
  }
@@ -1188,4 +1198,4 @@ async function verifyPostgresWriteReadback(){
  console.log('MVP_POSTGRES_TRANSACTIONAL_WRITE_READBACK_ROLLBACK_PASS');
 }
 const port=Number(process.env.PORT||3000);
-verifyPostgresWriteReadback().then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>console.log('VBOS CLEAN MVP STARTED',port))).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
+Promise.resolve().then(()=>ai01Store?.verifyTarget()).then(verifyPostgresWriteReadback).then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>console.log('VBOS CLEAN MVP STARTED',port))).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
