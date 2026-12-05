@@ -24,7 +24,7 @@ function run(file,args,{cwd,env=baseEnv(),timeout=60000}={}) {
 function diagnostic(r){
  const text=String(r.out||'')+'\n'+String(r.err||'');
  const categories=[];
- const patterns=[['EXTERNAL_SOURCE_REF',/EXTERNAL_SOURCE_REF /g],['MISSING_IMPORT',/MISSING_IMPORT /g],['MISSING_REQUIRED',/MISSING_REQUIRED /g],['MISSING_SOURCE_FILE_REF',/MISSING_SOURCE_FILE_REF /g],['START_COMMAND_MISMATCH',/START_COMMAND_MISMATCH/g],['POSTGRES_DRIVER_MISSING',/POSTGRES_DRIVER_MISSING/g],['NODE_20_REQUIRED',/NODE_20_REQUIRED/g],['NODE_MODULE_ERROR',/ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_REQUIRE_ESM/g],['NODE_SYNTAX_ERROR',/SyntaxError|ERR_UNKNOWN_FILE_EXTENSION/g],['ACCESS_DENIED',/permission denied|access is denied|access denied|EACCES|EPERM|0x80070005|отказано в доступе|отказ в доступе/gi],['PG_AUTH_METHOD_UNSUPPORTED',/invalid authentication method|unrecognized authentication method|authentication method .* not supported/gi],['PG_AUTH_FAILED',/SSPI authentication failed|authentication failed|no pg_hba\.conf entry|could not acquire credentials/gi],['PG_DATA_DIR_NOT_EMPTY',/directory .* exists but is not empty|directory .* is not empty/gi],['PG_LOCALE_ENCODING',/invalid locale|invalid encoding|locale .* not supported|encoding .* does not match|could not set locale/gi],['PG_SERVER_BINARY',/program .*postgres.* was not found|program .*postgres.* same version|postgres\.exe.*not found|could not find.*postgres/gi],['PG_BOOTSTRAP_FAILED',/child process exited|bootstrap script|could not execute command|could not run.*postgres/gi],['PG_ADMIN_CONTEXT',/cannot be run as root|administrative permissions|administrator privileges|restricted token|could not create restricted token/gi],['PG_PORT_CONFLICT',/address already in use|could not bind|could not create any TCP\/IP sockets/gi],['PG_DISK_SPACE',/no space left|disk full|not enough space/gi],['PG_FILE_SYSTEM',/could not create directory|could not open file|could not write|could not change permissions|could not remove/gi]];
+ const patterns=[['EXTERNAL_SOURCE_REF',/EXTERNAL_SOURCE_REF /g],['MISSING_IMPORT',/MISSING_IMPORT /g],['MISSING_REQUIRED',/MISSING_REQUIRED /g],['MISSING_SOURCE_FILE_REF',/MISSING_SOURCE_FILE_REF /g],['START_COMMAND_MISMATCH',/START_COMMAND_MISMATCH/g],['POSTGRES_DRIVER_MISSING',/POSTGRES_DRIVER_MISSING/g],['NODE_20_REQUIRED',/NODE_20_REQUIRED/g],['NODE_MODULE_ERROR',/ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|ERR_REQUIRE_ESM/g],['NODE_SYNTAX_ERROR',/SyntaxError|ERR_UNKNOWN_FILE_EXTENSION/g],['ACCESS_DENIED',/permission denied|access is denied|access denied|EACCES|EPERM|0x80070005|отказано в доступе|отказ в доступе/gi],['PG_AUTH_METHOD_UNSUPPORTED',/invalid authentication method|unrecognized authentication method|authentication method .* not supported/gi],['PG_AUTH_FAILED',/SSPI authentication failed|authentication failed|no pg_hba\.conf entry|could not acquire credentials/gi],['PG_DATA_DIR_NOT_EMPTY',/directory .* exists but is not empty|directory .* is not empty/gi],['PG_LOCALE_ENCODING',/invalid locale|invalid encoding|locale .* not supported|encoding .* does not match|could not set locale/gi],['PG_SERVER_BINARY',/program .*postgres.* was not found|program .*postgres.* same version|postgres\.exe.*not found|could not find.*postgres/gi],['PG_BOOTSTRAP_FAILED',/child process exited|bootstrap script|could not execute command|could not run.*postgres/gi],['PG_ADMIN_CONTEXT',/cannot be run as root|administrative permissions|administrator privileges|restricted token|could not create restricted token/gi],['PG_PORT_CONFLICT',/address already in use|could not bind|could not create any TCP\/IP sockets/gi],['PG_DISK_SPACE',/no space left|disk full|not enough space/gi],['PG_FILE_SYSTEM',/could not create directory|could not open file|could not write|could not change permissions|could not remove|could not access directory|could not stat|No such file or directory|Invalid argument/gi],['PG_BAD_OPTION',/unrecognized option|invalid option|unknown option|too many command-line arguments/gi],['PG_RESTRICTED_TOKEN',/restricted token|restricted process|could not re-execute|could not create process|could not start process|failed to create.*process/gi],['PG_PATH_ENCODING',/invalid byte sequence|character.*encoding|could not convert|non-ASCII|Unicode|invalid multibyte/gi],['PG_SHARE_FILES',/does not exist|not a valid data directory|corrupted installation|share_path|postgres\.bki/gi],['PG_INITDB_AUTH',/authentication method|password.*specified|must specify.*password/gi],['PG_INITDB_BOOTSTRAP',/running bootstrap script|performing post-bootstrap initialization|child process.*exit|could not execute/gi],['PG_INITDB_LOCALE',/locale|encoding|code page/gi],['PG_SYSTEM_ERROR',/system error|error code|win32 error|fatal error|failed to|cannot /gi]];
  for(const [code,re] of patterns){const n=(text.match(re)||[]).length;if(n)categories.push({code,count:Math.min(n,10000)});}
  const spawn=['ENOENT','EACCES','EPERM','ETIMEDOUT','ENOBUFS','EINVAL'].includes(r.spawnCode)?r.spawnCode:r.spawnCode?'OTHER':null;
  return {exitCode:Number.isInteger(r.status)?r.status:null,spawnCode:spawn,signal:['SIGTERM','SIGKILL','SIGINT','SIGABRT','SIGSEGV'].includes(r.signal)?r.signal:r.signal?'OTHER':null,categories:categories.length?categories:[{code:'UNKNOWN',count:1}]};
@@ -38,13 +38,31 @@ function baseEnv(){const allowed=/^(path|systemroot|windir|systemdrive|comspec|p
 function gitEnv(){return {...baseEnv(),GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'NUL',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'};}
 function pgEnv(){return baseEnv();}
 function cleanNodeEnv(){return baseEnv();}
-const ERROR_CODES=new Set(['NPM_CLI_UNAVAILABLE','NPM_VERSION_FAILED','CHECKOUT_PIN_INVALID','CHECKOUT_PIN_UNAVAILABLE','CHECKOUT_PIN_MISMATCH','CHECKOUT_ORIGIN_UNVERIFIED','CHECKOUT_DIRECTORY_UNVERIFIED','CHECKOUT_INDEX_UNVERIFIED','COMMAND_UNAVAILABLE', 'EXACT_EXISTING_CHECKOUT_AMBIGUOUS', 'EXACT_EXISTING_CHECKOUT_NOT_FOUND', 'HEAD_FAILED', 'LOCAL_DIRECTORY_ACCESS_BOUNDARY_NOT_VERIFIED', 'LOCAL_FIXED_PATH_REQUIRED', 'LOCAL_PORT_UNAVAILABLE', 'MISSING_REQUIRED', 'NODE_20_REQUIRED', 'NODE_SYNTAX_FAILED', 'NODE_TARGETED_TEST_FAILED', 'NODE_TEST_COUNT_MISMATCH', 'PG17_REQUIRED', 'PG_AUTH_FAILED', 'PG_BOOTSTRAP_FAILED', 'PG_DATA_DIR_NOT_EMPTY', 'PG_TOOL_UNAVAILABLE', 'POST_TEST_STATUS_FAILED', 'QUERY_FAILED', 'REPAIR_ALREADY_ATTEMPTED', 'SOURCE_CHANGED_DURING_TEST', 'SOURCE_LAYOUT_PORTABLE_FAILED', 'SOURCE_LAYOUT_RECEIPT_MISSING', 'STAGE2_WORKSPACE_AMBIGUOUS', 'START_COMMAND_MISMATCH', 'STATUS_FAILED', 'SYNTHETIC_BASELINE_INVALID', 'SYNTHETIC_DIRECTORY_ACCESS_BOUNDARY_NOT_VERIFIED', 'SYNTHETIC_DUMP_EMPTY', 'SYNTHETIC_DUMP_FAILED', 'SYNTHETIC_INITDB_FAILED', 'SYNTHETIC_RESTORE_FAILED', 'SYNTHETIC_RESTORE_OR_SHUTDOWN_UNCONFIRMED', 'SYNTHETIC_RESTORE_PARITY_FAILED', 'SYNTHETIC_SQL_FAILED', 'SYNTHETIC_START_FAILED', 'SYNTHETIC_TARGET_MISMATCH', 'TREE_FAILED', 'VERIFY_SOURCE_BLOB_MISMATCH', 'VERIFY_SOURCE_PATCH_ANCHOR_MISMATCH', 'WINDOWS_IDENTITY_UNAVAILABLE', 'WINDOWS_REQUIRED', 'WINDOWS_SSPI_MAPPING_UNAVAILABLE']);
+const ERROR_CODES=new Set(['POWERSHELL7_UNAVAILABLE','POWERSHELL7_UNVERIFIED','PG_DATA_PATH_UNSUPPORTED','PG_DATA_DIR_EXISTS','PG_STOP_UNCONFIRMED','NPM_CLI_UNAVAILABLE','NPM_VERSION_FAILED','CHECKOUT_PIN_INVALID','CHECKOUT_PIN_UNAVAILABLE','CHECKOUT_PIN_MISMATCH','CHECKOUT_ORIGIN_UNVERIFIED','CHECKOUT_DIRECTORY_UNVERIFIED','CHECKOUT_INDEX_UNVERIFIED','COMMAND_UNAVAILABLE', 'EXACT_EXISTING_CHECKOUT_AMBIGUOUS', 'EXACT_EXISTING_CHECKOUT_NOT_FOUND', 'HEAD_FAILED', 'LOCAL_DIRECTORY_ACCESS_BOUNDARY_NOT_VERIFIED', 'LOCAL_FIXED_PATH_REQUIRED', 'LOCAL_PORT_UNAVAILABLE', 'MISSING_REQUIRED', 'NODE_20_REQUIRED', 'NODE_SYNTAX_FAILED', 'NODE_TARGETED_TEST_FAILED', 'NODE_TEST_COUNT_MISMATCH', 'PG17_REQUIRED', 'PG_AUTH_FAILED', 'PG_BOOTSTRAP_FAILED', 'PG_DATA_DIR_NOT_EMPTY', 'PG_TOOL_UNAVAILABLE', 'POST_TEST_STATUS_FAILED', 'QUERY_FAILED', 'REPAIR_ALREADY_ATTEMPTED', 'SOURCE_CHANGED_DURING_TEST', 'SOURCE_LAYOUT_PORTABLE_FAILED', 'SOURCE_LAYOUT_RECEIPT_MISSING', 'STAGE2_WORKSPACE_AMBIGUOUS', 'START_COMMAND_MISMATCH', 'STATUS_FAILED', 'SYNTHETIC_BASELINE_INVALID', 'SYNTHETIC_DIRECTORY_ACCESS_BOUNDARY_NOT_VERIFIED', 'SYNTHETIC_DUMP_EMPTY', 'SYNTHETIC_DUMP_FAILED', 'SYNTHETIC_INITDB_FAILED', 'SYNTHETIC_RESTORE_FAILED', 'SYNTHETIC_RESTORE_OR_SHUTDOWN_UNCONFIRMED', 'SYNTHETIC_RESTORE_PARITY_FAILED', 'SYNTHETIC_SQL_FAILED', 'SYNTHETIC_START_FAILED', 'SYNTHETIC_TARGET_MISMATCH', 'TREE_FAILED', 'VERIFY_SOURCE_BLOB_MISMATCH', 'VERIFY_SOURCE_PATCH_ANCHOR_MISMATCH', 'WINDOWS_IDENTITY_UNAVAILABLE', 'WINDOWS_REQUIRED', 'WINDOWS_SSPI_MAPPING_UNAVAILABLE']);
 const safeCode=e=>ERROR_CODES.has(e?.message)?e.message:'UNEXPECTED_LOCAL_FAILURE';
+
+let verifiedPwsh=null;
+function requirePwsh(){
+ if(verifiedPwsh)return verifiedPwsh;
+ const env=baseEnv(),key=Object.keys(env).find(k=>k.toLowerCase()==='path');
+ for(const raw of String(env[key]||'').split(path.delimiter)){
+  const dir=raw.replace(/^"|"$/g,'');
+  if(!path.win32.isAbsolute(dir))continue;
+  const exe=path.join(dir,'pwsh.exe');
+  let st;try{st=fs.lstatSync(exe)}catch(e){if(e.code==='ENOENT'||e.code==='ENOTDIR')continue;fail('POWERSHELL7_UNVERIFIED')}
+  if(!st.isFile()||st.isSymbolicLink())fail('POWERSHELL7_UNVERIFIED');
+  const v=run(exe,['-NoLogo','-NoProfile','-NonInteractive','-Command','[Console]::WriteLine($PSVersionTable.PSVersion.ToString())'],{env,timeout:20000});
+  if(!v.ok||!/^7\.\d+\.\d+(?:\.\d+)?$/.test(v.out.trim()))fail('POWERSHELL7_UNVERIFIED');
+  verifiedPwsh=exe;return exe;
+ }
+ fail('POWERSHELL7_UNAVAILABLE');
+}
+
 function checkStorage(root){
  // Read-only storage boundary. Hidden .git is valid only if the same ACL,
  // fixed-NTFS and non-reparse checks pass. Encryption is queried separately.
  const code=`$ErrorActionPreference='Stop'; $stage='ITEM'; try { $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; if(!$p.PSIsContainer){throw 'not directory'}; $stage='ANCESTORS'; $q=$p; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'reparse'};$q=$q.Parent}; $stage='VOLUME'; $mount=[IO.Path]::GetPathRoot($p.FullName); $drive=[IO.DriveInfo]::new($mount); if($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS'){throw 'volume'}; $stage='ACL'; $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $allowed=@($me,'S-1-5-18','S-1-5-32-544'); $acl=Get-Acl -LiteralPath $p.FullName; $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; $aclOK=($allowed -contains $owner); foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($a.AccessControlType -eq 'Allow' -and $allowed -notcontains $a.IdentityReference.Value){$aclOK=$false}}; [Console]::WriteLine((@{fixedNTFS=$true;aclRestricted=[bool]$aclOK;stage='COMPLETE'} | ConvertTo-Json -Compress)) } catch { [Console]::WriteLine((@{fixedNTFS=$false;aclRestricted=$false;stage=$stage} | ConvertTo-Json -Compress)) }`;
- const r=run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{env:{...baseEnv(),MAT01_CHECK_DIR:root},timeout:20000});
+ const r=run(requirePwsh(),['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{env:{...baseEnv(),MAT01_CHECK_DIR:root},timeout:20000});
  const allowed=['ITEM','ANCESTORS','VOLUME','ACL','COMPLETE'];
  try{const x=JSON.parse(r.out.trim());if(!r.ok||!allowed.includes(x.stage))throw Error('unavailable');return {fixedNTFS:x.fixedNTFS===true,aclRestricted:x.aclRestricted===true,stage:x.stage};}catch{return {fixedNTFS:false,aclRestricted:false,stage:'PROBE_FAILED',diagnostic:diagnostic(r)};}
 }
@@ -159,8 +177,8 @@ function qualifyNode(repo){
  if(repo.g(['status','--porcelain','--untracked-files=all'],'POST_TEST_STATUS_FAILED')!=='')fail('SOURCE_CHANGED_DURING_TEST');
 }
 function extendedStorage(root){
- const code=`$ErrorActionPreference='Stop'; $b='UNKNOWN'; $efs=$false; $cli=$false; try { $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; $efs=(($p.Attributes -band [IO.FileAttributes]::Encrypted) -ne 0); $mount=[IO.Path]::GetPathRoot($p.FullName).TrimEnd('\\'); if(!(Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)){$b='COMMAND_UNAVAILABLE'} else {try {$v=Get-BitLockerVolume -MountPoint $mount -ErrorAction Stop; if($null -eq $v){$b='NO_VOLUME_RESULT'} elseif($v.ProtectionStatus -eq 'On' -and $v.VolumeStatus -eq 'FullyEncrypted' -and $v.EncryptionPercentage -eq 100){$b='PROTECTED_FULL'} elseif($v.ProtectionStatus -eq 'Off'){$b='PROTECTION_OFF'} else {$b='NOT_FULLY_PROTECTED'}}catch{if($_.Exception -is [System.UnauthorizedAccessException] -or $_.CategoryInfo.Category -eq 'PermissionDenied' -or $_.Exception.HResult -eq -2147024891){$b='ACCESS_DENIED'}else{$b='QUERY_FAILED'}}}; $cli=[bool](Get-Command neonctl,neonctl.cmd,neonctl.exe -ErrorAction SilentlyContinue | Select-Object -First 1)}catch{}; [Console]::WriteLine((@{bitlocker=$b;directoryEfsAttribute=[bool]$efs;neonCliCommandAvailable=[bool]$cli} | ConvertTo-Json -Compress))`;
- const r=run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{env:{...baseEnv(),MAT01_CHECK_DIR:root},timeout:20000});
+ const code=`$ErrorActionPreference='Stop'; $b='UNKNOWN'; $efs=$false; $cli=$false; try { $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; $efs=(($p.Attributes -band [IO.FileAttributes]::Encrypted) -ne 0); $mount=[IO.Path]::GetPathRoot($p.FullName).TrimEnd('\\'); if(!(Get-Module -ListAvailable BitLocker)){$b='COMMAND_UNAVAILABLE'} else {try {Import-Module BitLocker -SkipEditionCheck -ErrorAction Stop; $v=Get-BitLockerVolume -MountPoint $mount -ErrorAction Stop; if($null -eq $v){$b='NO_VOLUME_RESULT'} elseif($v.ProtectionStatus -eq 'On' -and $v.VolumeStatus -eq 'FullyEncrypted' -and $v.EncryptionPercentage -eq 100){$b='PROTECTED_FULL'} elseif($v.ProtectionStatus -eq 'Off'){$b='PROTECTION_OFF'} else {$b='NOT_FULLY_PROTECTED'}}catch{if($_.Exception -is [System.UnauthorizedAccessException] -or $_.CategoryInfo.Category -eq 'PermissionDenied' -or $_.Exception.HResult -eq -2147024891){$b='ACCESS_DENIED'}else{$b='QUERY_FAILED'}}}; $cli=[bool](Get-Command neonctl,neonctl.cmd,neonctl.exe -ErrorAction SilentlyContinue | Select-Object -First 1)}catch{}; [Console]::WriteLine((@{bitlocker=$b;directoryEfsAttribute=[bool]$efs;neonCliCommandAvailable=[bool]$cli} | ConvertTo-Json -Compress))`;
+ const r=run(requirePwsh(),['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{env:{...baseEnv(),MAT01_CHECK_DIR:root},timeout:20000});
  try{const v=JSON.parse(r.out.trim());const allowed=['UNKNOWN','COMMAND_UNAVAILABLE','NO_VOLUME_RESULT','PROTECTED_FULL','PROTECTION_OFF','NOT_FULLY_PROTECTED','ACCESS_DENIED','QUERY_FAILED'];return {bitlocker:allowed.includes(v.bitlocker)?v.bitlocker:'UNKNOWN',directoryEfsAttribute:v.directoryEfsAttribute===true,neonCliCommandAvailable:v.neonCliCommandAvailable===true};}catch{return {bitlocker:'UNKNOWN',directoryEfsAttribute:false,neonCliCommandAvailable:false,diagnostic:diagnostic(r)};}
 }
 function pickPort(){return new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',()=>reject(new Error('LOCAL_PORT_UNAVAILABLE')));s.listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(err=>err?reject(new Error('LOCAL_PORT_UNAVAILABLE')):resolve(port));});});}
@@ -198,8 +216,9 @@ function identityOK(o,data,port,db){return o&&o.db===db&&Number(o.port)===port&&
 async function qualifyPG(root){
   const env={...pgEnv(),PGPASSFILE:path.join(root,'absent-pgpass'),PGSERVICEFILE:path.join(root,'absent-pgservice'),PGSSLMODE:'disable'},dir=path.join(root,'synthetic-cluster'),log=path.join(root,'synthetic-postgres.log'),dump=path.join(root,'synthetic-only.dump');
   const opts={env,cwd:root,timeout:90000};
-  for(const exe of ['psql','pg_dump','pg_restore','initdb','pg_ctl']){const v=version(must(exe+'.exe',['--version'],opts,'PG_TOOL_UNAVAILABLE'));if(!v||!v.startsWith('17.'))fail('PG17_REQUIRED');}
-  const identity=must('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command','[Security.Principal.WindowsIdentity]::GetCurrent().Name'],{env:baseEnv(),timeout:20000},'WINDOWS_IDENTITY_UNAVAILABLE');
+  if(fs.existsSync(dir))fail('PG_DATA_DIR_EXISTS');
+  const versions={};for(const exe of ['psql','pg_dump','pg_restore','initdb','pg_ctl']){const v=version(must(exe+'.exe',['--version'],opts,'PG_TOOL_UNAVAILABLE'));if(!v||!v.startsWith('17.'))fail('PG17_REQUIRED');versions[exe]=v;} record('PG17 tools','PASS',versions);
+  const identity=must(requirePwsh(),['-NoLogo','-NoProfile','-NonInteractive','-Command','[Security.Principal.WindowsIdentity]::GetCurrent().Name'],{env:baseEnv(),timeout:20000},'WINDOWS_IDENTITY_UNAVAILABLE');
   const parts=identity.split('\\'); if(parts.length!==2||parts.some(x=>! /^[A-Za-z0-9_.-]+$/.test(x)))fail('WINDOWS_SSPI_MAPPING_UNAVAILABLE');
   const principal=parts[1]+'@'+parts[0];
   const port=await pickPort();let startAttempted=false;let stopped=false;let passed=false;
@@ -211,27 +230,32 @@ async function qualifyPG(root){
     // No password, trust authentication, wildcard identity, or fallback.
     must('initdb.exe',['-D',dir,'-U','mat01_stage2','--auth-host=sspi','--auth-local=reject','--no-locale','-E','UTF8'],opts,'SYNTHETIC_INITDB_FAILED');
     record('Synthetic initdb','PASS','New local synthetic data directory initialized');
+    if(!safeDirectory(dir))fail('SYNTHETIC_DIRECTORY_ACCESS_BOUNDARY_NOT_VERIFIED');
     fs.writeFileSync(path.join(dir,'pg_hba.conf'),'host all mat01_stage2 127.0.0.1/32 sspi include_realm=1 compat_realm=1 upn_username=0 map=mat01stage2\nhost all all 0.0.0.0/0 reject\nhost all all ::0/0 reject\n','utf8');
     fs.writeFileSync(path.join(dir,'pg_ident.conf'),'mat01stage2 '+principal+' mat01_stage2\n','utf8');
     startAttempted=true;
     must('pg_ctl.exe',['-D',dir,'-l',log,'-o',`-h 127.0.0.1 -p ${port} -c ssl=off -c shared_buffers=32MB -c max_connections=10`,'-w','-t','30','start'],{...opts,timeout:45000},'SYNTHETIC_START_FAILED');
-    boundary('postgres');sql('postgres','CREATE DATABASE mat01_stage2_source');
+    boundary('postgres');record('Synthetic server identity','PASS',{major:17,loopback:true,exactDataDirectory:true,exactPort:true,database:'postgres'});sql('postgres','CREATE DATABASE mat01_stage2_source');
     boundary('mat01_stage2_source');sql('mat01_stage2_source',FIXTURE);
     const a=JSON.parse(sql('mat01_stage2_source',OBS));if(a.reader_can_select!==true||a.reader_can_insert!==false||a.parent?.length!==1||a.child?.length!==1)fail('SYNTHETIC_BASELINE_INVALID');
     boundary('mat01_stage2_source');must('pg_dump.exe',[...common,'-d','mat01_stage2_source','-Fc','-f',dump],opts,'SYNTHETIC_DUMP_FAILED');
-    if(!fs.existsSync(dump)||fs.statSync(dump).size<128)fail('SYNTHETIC_DUMP_EMPTY');
+    if(!fs.existsSync(dump)||fs.statSync(dump).size<128)fail('SYNTHETIC_DUMP_EMPTY');record('Synthetic backup','PASS',{format:'custom',bytes:fs.statSync(dump).size});
     boundary('postgres');sql('postgres','CREATE DATABASE mat01_stage2_restore');
     boundary('mat01_stage2_restore');must('pg_restore.exe',[...common,'-d','mat01_stage2_restore','--exit-on-error','--single-transaction',dump],opts,'SYNTHETIC_RESTORE_FAILED');
     boundary('mat01_stage2_restore');const b=JSON.parse(sql('mat01_stage2_restore',OBS));
-    if(JSON.stringify(a)!==JSON.stringify(b))fail('SYNTHETIC_RESTORE_PARITY_FAILED');
+    if(JSON.stringify(a)!==JSON.stringify(b))fail('SYNTHETIC_RESTORE_PARITY_FAILED');record('Synthetic restore parity','PASS',{sha256:crypto.createHash('sha256').update(JSON.stringify(a)).digest('hex'),parentRows:a.parent.length,childRows:a.child.length,sequence:true,columns:true,constraints:true,indexes:true,functions:true,triggers:true,view:true,acl:true,authority:true});
     passed=true;
   } catch(e) {
     if(e?.message==='SYNTHETIC_START_FAILED'){try{const st=fs.lstatSync(log);if(st.isFile()&&!st.isSymbolicLink()&&st.size<=1048576)record('Synthetic server start log categories','BLOCKED',diagnostic({err:fs.readFileSync(log,'utf8'),status:null}));}catch{}}
     throw e;
   } finally {
-    if(startAttempted){const r=run('pg_ctl.exe',['-D',dir,'status'],{...opts,timeout:10000});if(r.ok){const end=run('pg_ctl.exe',['-D',dir,'-m','fast','-w','-t','25','stop'],{...opts,timeout:40000});stopped=end.ok;if(!stopped)record('Shutdown diagnosis','BLOCKED',diagnostic(end));}else{stopped=r.status===3;if(!stopped)record('Shutdown diagnosis','BLOCKED',diagnostic(r));}}
-    else stopped=true;
-    record('Synthetic cluster shutdown',stopped?'PASS':'BLOCKED',stopped?'New temporary instance stopped or never started':'STOP_UNCONFIRMED_DO_NOT_RERUN');
+    if(startAttempted){
+      const r=run('pg_ctl.exe',['-D',dir,'status'],{...opts,timeout:10000});
+      if(r.ok){const end=run('pg_ctl.exe',['-D',dir,'-m','fast','-w','-t','25','stop'],{...opts,timeout:40000});if(!end.ok)record('Shutdown diagnosis','BLOCKED',diagnostic(end));}
+      const final=run('pg_ctl.exe',['-D',dir,'status'],{...opts,timeout:10000});
+      stopped=final.status===3&&!final.spawnCode&&!fs.existsSync(path.join(dir,'postmaster.pid'));
+      record('Synthetic cluster shutdown',stopped?'PASS':'BLOCKED',stopped?'pg_ctl status=3 and postmaster.pid absent':'STOP_UNCONFIRMED_DO_NOT_RERUN');
+    }else record('Synthetic cluster shutdown','NOT_RUN','Cluster start never attempted');
   }
   if(!passed||!stopped)fail('SYNTHETIC_RESTORE_OR_SHUTDOWN_UNCONFIRMED');
 }
@@ -244,6 +268,7 @@ function authPresence(){
 async function main(){
   if(process.platform!=='win32'){record('Owner platform','BLOCKED','WINDOWS_REQUIRED');return;}
   receipt.node=process.versions.node;
+  requirePwsh();record('PowerShell 7','PASS',{legacyFallback:false,installation:false});
   const app=process.env.LOCALAPPDATA;
   if(!app||!path.win32.isAbsolute(app)||! /^[A-Za-z]:\\/.test(app)) {record('Workspace','BLOCKED','LOCAL_FIXED_PATH_REQUIRED');return;}
   // Reuse one deterministically pinned, fully checked prior checkout. Never fetch, clone or install.
@@ -268,4 +293,4 @@ async function main(){
 }
 function finish(){const s=JSON.stringify(receipt,null,2);console.log(s);try{const f=path.join(__dirname,'MAT01_WINDOWS_RECEIPT.json');fs.writeFileSync(f,s+'\n',{encoding:'utf8',flag:'wx'});console.log('Sanitized receipt saved: MAT01_WINDOWS_RECEIPT.json');}catch{console.log('Receipt not written (existing file or access issue). Copy the displayed JSON.');}process.exitCode=2;}
 if(require.main===module){if(process.argv.length!==2){record('Arguments','BLOCKED','NO_ARGUMENTS_ALLOWED');finish();}else if(fs.existsSync(path.join(__dirname,'MAT01_WINDOWS_RECEIPT.json'))){console.log('Receipt already exists; do not repeat this repair.');process.exitCode=2;}else main().catch(e=>record('Local session','BLOCKED',reportError(e))).finally(finish);}
-module.exports={blob,version,tapPass,identityOK,safeCode,diagnostic,portableVerifier,replaceOnce,validFetchHead,validPin,chooseMatch,readPin,writePin,locateCheckout,checkStorage,qualifyNode,qualifyPG,run,baseEnv,gitEnv,receipt};
+module.exports={requirePwsh,blob,version,tapPass,identityOK,safeCode,diagnostic,portableVerifier,replaceOnce,validFetchHead,validPin,chooseMatch,readPin,writePin,locateCheckout,checkStorage,qualifyNode,qualifyPG,run,baseEnv,gitEnv,receipt};

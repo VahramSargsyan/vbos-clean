@@ -1,5 +1,5 @@
-# MAT-01 bounded root-cause probes only; existing branch, no ACL mutation.
-name: MAT01 Windows root cause only
+# MAT-01 final Windows qualification, synthetic only; one exact gated job.
+name: MAT01 Windows qualification
 on:
   push:
     branches: [verification/mat01-windows-ci-20261205]
@@ -10,99 +10,26 @@ concurrency:
   group: mat01-windows-ci-20261205
   cancel-in-progress: false
 jobs:
-  diagnose:
-    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == 1 && github.event.head_commit.message == 'ci(mat01): Windows root cause only'"
+  qualify:
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == 1 && github.event.head_commit.message == 'ci(mat01): final Windows qualification 1'"
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '26.13.0'
-      - name: Independent read-only Windows probes
+      - name: Existing Windows matrix (synthetic only)
         shell: pwsh
         run: |
-          $ErrorActionPreference='Stop'
-          $ProgressPreference='SilentlyContinue'
-          $base=$env:LOCALAPPDATA
-          if(!$base -or $base -notmatch '^[A-Za-z]:\\'){throw 'FIXTURE_PATH_INVALID'}
-          $parent=Get-Item -Force -LiteralPath $base
-          while($null -ne $parent){if(($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'FIXTURE_ANCESTOR_REPARSE'};$parent=$parent.Parent}
-          $root=Join-Path $base ('MAT01 root cause '+[char]0x416+' '+$env:GITHUB_RUN_ID)
-          if(Test-Path -LiteralPath $root){throw 'FIXTURE_EXISTS'}
-          [void](New-Item -ItemType Directory -Path $root)
-          $env:MAT01_CHECK_DIR=$root
-          Write-Host "MAT01_ROOT_PLATFORM pwsh=$($PSVersionTable.PSVersion) node=$(& node.exe --version) fixture=NEW_INHERITED_ACL noAclMutation=true"
-          function Native([string]$id,[string]$exe,[string[]]$argv){
-           $sw=[Diagnostics.Stopwatch]::StartNew();$p=[Diagnostics.Process]::new();$i=[Diagnostics.ProcessStartInfo]::new()
-           $i.FileName=$exe;$i.UseShellExecute=$false;$i.CreateNoWindow=$true
-           $i.RedirectStandardOutput=$true;$i.RedirectStandardError=$true;$i.RedirectStandardInput=$true
-           $i.Environment.Clear()
-           foreach($n in @('Path','SystemRoot','WINDIR','SystemDrive','ComSpec','PATHEXT','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOMEDRIVE','HOMEPATH','USERNAME','USERDOMAIN','COMPUTERNAME','ProgramFiles','ProgramFiles(x86)','ProgramData','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS','OS','MAT01_CHECK_DIR')){
-             $v=[Environment]::GetEnvironmentVariable($n);if($null -ne $v){$i.Environment[$n]=$v}
-           }
-           foreach($arg in $argv){$i.ArgumentList.Add($arg)}
-           $p.StartInfo=$i;$cat='START_FAILED';$ec=$null;$out=''
-           try{
-             if(!$p.Start()){throw 'START_FAILED'}
-             $p.StandardInput.Close();$o=$p.StandardOutput.ReadToEndAsync();$e=$p.StandardError.ReadToEndAsync()
-             if(!$p.WaitForExit(20000)){$cat='TIMEOUT';try{$p.Kill($true);if(!$p.WaitForExit(3000)){$cat='TIMEOUT_TERMINATION_UNCONFIRMED'}}catch{$cat='TIMEOUT_TERMINATION_UNCONFIRMED'}}
-             else{$ec=$p.ExitCode;$cat=if($ec -eq 0){'OK'}else{'NONZERO'}}
-             if($o.Wait(3000)){$out=$o.Result}else{$cat='PIPE_DRAIN_TIMEOUT'}
-             if($e.Wait(3000)){if($cat -eq 'NONZERO' -and $e.Result -match 'access denied|access is denied|unauthorized|permission denied'){$cat='ACCESS_DENIED'}}
-           }catch{$cat='PROCESS_EXCEPTION'}finally{$sw.Stop();$p.Dispose()}
-           $markers=@($out -split '\r?\n' | Where-Object {$_ -cmatch '^MAT01_MARK (ENTER|ITEM_BEGIN|ITEM_END|ANCESTORS_BEGIN|PARENT_NEXT|ANCESTORS_END|ROOT_BEGIN|ROOT_END|DRIVE_BEGIN|DRIVE_END|NTFS_BEGIN|NTFS_END|IDENTITY_BEGIN|IDENTITY_END|GET_ACL_BEGIN|GET_ACL_END|OWNER_BEGIN|OWNER_END|RULES_BEGIN|FIRST_RULE|RULES_END|JSON_BEGIN|JSON_END|CATCH_BEGIN|CATCH_END|MINIMAL_OK)\s*$'}|ForEach-Object{$_.Trim().Substring(11)}|Select-Object -First 80)
-           $result=$null
-           foreach($l in ($out -split '\r?\n')){try{$v=$l|ConvertFrom-Json -ErrorAction Stop;if($v.stage -in @('ITEM','ANCESTORS','VOLUME','ACL','COMPLETE')){$result=@{stage=$v.stage;fixedNTFS=($v.fixedNTFS -eq $true);aclRestricted=($v.aclRestricted -eq $true)}}}catch{}}
-           Write-Host ('MAT01_ROOT_PROBE '+(@{id=$id;ms=$sw.ElapsedMilliseconds;exit=$ec;category=$cat;markers=$markers;last=($markers|Select-Object -Last 1);result=$result}|ConvertTo-Json -Compress -Depth 5))
-          }
-          $win=(Get-Command powershell.exe -ErrorAction Stop).Source
-          $pw=(Get-Command pwsh.exe -ErrorAction Stop).Source
-          $ic=(Get-Command icacls.exe -ErrorAction Stop).Source
-          $flags=@('-NoLogo','-NoProfile','-NonInteractive','-Command')
-          Native 'NATIVE_MINIMAL' $win ($flags+@("[Console]::WriteLine('MAT01_MARK MINIMAL_OK')"))
-          $trace=@'
-          $ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK ENTER'); [Console]::Out.Flush();  $stage='ITEM'; try { [Console]::WriteLine('MAT01_MARK ITEM_BEGIN'); [Console]::Out.Flush(); $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK ITEM_END'); [Console]::Out.Flush();  if(!$p.PSIsContainer){throw 'not directory'}; $stage='ANCESTORS'; [Console]::WriteLine('MAT01_MARK ANCESTORS_BEGIN'); [Console]::Out.Flush(); $q=$p; $matN=0; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'reparse'};$matN++; if($matN -le 12){ [Console]::WriteLine('MAT01_MARK PARENT_NEXT'); [Console]::Out.Flush();  }; $q=$q.Parent}; [Console]::WriteLine('MAT01_MARK ANCESTORS_END'); [Console]::Out.Flush();  $stage='VOLUME'; [Console]::WriteLine('MAT01_MARK ROOT_BEGIN'); [Console]::Out.Flush(); $mount=[IO.Path]::GetPathRoot($p.FullName); [Console]::WriteLine('MAT01_MARK ROOT_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK DRIVE_BEGIN'); [Console]::Out.Flush(); $drive=[IO.DriveInfo]::new($mount); [Console]::WriteLine('MAT01_MARK DRIVE_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK NTFS_BEGIN'); [Console]::Out.Flush(); if($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS'){throw 'volume'}; [Console]::WriteLine('MAT01_MARK NTFS_END'); [Console]::Out.Flush(); $stage='ACL'; [Console]::WriteLine('MAT01_MARK IDENTITY_BEGIN'); [Console]::Out.Flush(); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; [Console]::WriteLine('MAT01_MARK IDENTITY_END'); [Console]::Out.Flush();  $allowed=@($me,'S-1-5-18','S-1-5-32-544'); [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $p.FullName; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK OWNER_BEGIN'); [Console]::Out.Flush(); $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; [Console]::WriteLine('MAT01_MARK OWNER_END'); [Console]::Out.Flush();  $aclOK=($allowed -contains $owner); [Console]::WriteLine('MAT01_MARK RULES_BEGIN'); [Console]::Out.Flush(); foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){ if(!$matRuleSeen){ [Console]::WriteLine('MAT01_MARK FIRST_RULE'); [Console]::Out.Flush();  $matRuleSeen=$true }; if($a.AccessControlType -eq 'Allow' -and $allowed -notcontains $a.IdentityReference.Value){$aclOK=$false}}; [Console]::WriteLine('MAT01_MARK RULES_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK JSON_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$true;aclRestricted=[bool]$aclOK;stage='COMPLETE'} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK JSON_END'); [Console]::Out.Flush();  } catch { [Console]::WriteLine('MAT01_MARK CATCH_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$false;aclRestricted=$false;stage=$stage} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK CATCH_END'); [Console]::Out.Flush();  }
-          '@
-          Native 'NATIVE_LEGACY_TRACE' $win ($flags+@($trace))
-          Native 'NATIVE_PWSH_TRACE' $pw ($flags+@($trace))
-          Native 'ICACLS_READ' $ic @($root)
-          Native 'ICACLS_VERIFY' $ic @($root,'/verify')
-          $diag=@'
-          'use strict';
-          const {spawnSync}=require('node:child_process');
-          function baseEnv(){const allowed=/^(path|systemroot|windir|systemdrive|comspec|pathext|temp|tmp|userprofile|localappdata|appdata|homedrive|homepath|username|userdomain|computername|programfiles|programfiles\(x86\)|programdata|processor_architecture|number_of_processors|os)$/i;return Object.fromEntries(Object.keys(process.env).filter(k=>allowed.test(k)).map(k=>[k,process.env[k]]));}
-          function run(file,args,{cwd,env=baseEnv(),timeout=60000}={}) {
-            // Never print subprocess arguments, stdout/stderr, exception strings or paths.
-            const r=spawnSync(file,args,{cwd,env,timeout,windowsHide:true,encoding:'utf8',maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe']});
-            return {ok:r.status===0&&!r.error,out:r.stdout||'',err:r.stderr||'',status:r.status,signal:r.signal,spawnCode:r.error?.code};
-          }
-          
-          const cases=[["NODE_MINIMAL","[Console]::WriteLine('MAT01_MARK MINIMAL_OK')"],["LEGACY_ITEM","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK ITEM_BEGIN'); [Console]::Out.Flush(); $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; if(!$p.PSIsContainer){throw 'NOT_DIRECTORY'}; [Console]::WriteLine('MAT01_MARK ITEM_END'); [Console]::Out.Flush(); "],["LEGACY_ANCESTORS","$ErrorActionPreference='Stop'; $q=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK ANCESTORS_BEGIN'); [Console]::Out.Flush(); $n=0; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'REPARSE_POINT'}; $n++; if($n -le 12){[Console]::WriteLine('MAT01_MARK PARENT_NEXT'); [Console]::Out.Flush(); };$q=$q.Parent}; [Console]::WriteLine('MAT01_MARK ANCESTORS_END'); [Console]::Out.Flush(); "],["LEGACY_NTFS","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK DRIVE_BEGIN'); [Console]::Out.Flush(); $d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:MAT01_CHECK_DIR)); [Console]::WriteLine('MAT01_MARK DRIVE_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK NTFS_BEGIN'); [Console]::Out.Flush(); if($d.DriveType -ne [IO.DriveType]::Fixed -or $d.DriveFormat -ne 'NTFS'){throw 'FIXED_NTFS_REQUIRED'}; [Console]::WriteLine('MAT01_MARK NTFS_END'); [Console]::Out.Flush(); "],["LEGACY_IDENTITY","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK IDENTITY_BEGIN'); [Console]::Out.Flush(); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; if(!$me){throw 'IDENTITY_MISSING'}; [Console]::WriteLine('MAT01_MARK IDENTITY_END'); [Console]::Out.Flush(); "],["LEGACY_GET_ACL","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $env:MAT01_CHECK_DIR; if($null -eq $acl){throw 'ACL_MISSING'}; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush(); "],["LEGACY_ACL_RULES","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK OWNER_BEGIN'); [Console]::Out.Flush(); $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; [Console]::WriteLine('MAT01_MARK OWNER_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK RULES_BEGIN'); [Console]::Out.Flush(); $rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]); foreach($a in $rules){$null=$a.IdentityReference.Value}; [Console]::WriteLine('MAT01_MARK RULES_END'); [Console]::Out.Flush(); "],["LEGACY_JSON","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK JSON_BEGIN'); [Console]::Out.Flush(); $null=@{fixedNTFS=$true;aclRestricted=$false;stage='COMPLETE'} | ConvertTo-Json -Compress; [Console]::WriteLine('MAT01_MARK JSON_END'); [Console]::Out.Flush(); "],["LEGACY_TRACE","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK ENTER'); [Console]::Out.Flush();  $stage='ITEM'; try { [Console]::WriteLine('MAT01_MARK ITEM_BEGIN'); [Console]::Out.Flush(); $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK ITEM_END'); [Console]::Out.Flush();  if(!$p.PSIsContainer){throw 'not directory'}; $stage='ANCESTORS'; [Console]::WriteLine('MAT01_MARK ANCESTORS_BEGIN'); [Console]::Out.Flush(); $q=$p; $matN=0; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'reparse'};$matN++; if($matN -le 12){ [Console]::WriteLine('MAT01_MARK PARENT_NEXT'); [Console]::Out.Flush();  }; $q=$q.Parent}; [Console]::WriteLine('MAT01_MARK ANCESTORS_END'); [Console]::Out.Flush();  $stage='VOLUME'; [Console]::WriteLine('MAT01_MARK ROOT_BEGIN'); [Console]::Out.Flush(); $mount=[IO.Path]::GetPathRoot($p.FullName); [Console]::WriteLine('MAT01_MARK ROOT_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK DRIVE_BEGIN'); [Console]::Out.Flush(); $drive=[IO.DriveInfo]::new($mount); [Console]::WriteLine('MAT01_MARK DRIVE_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK NTFS_BEGIN'); [Console]::Out.Flush(); if($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS'){throw 'volume'}; [Console]::WriteLine('MAT01_MARK NTFS_END'); [Console]::Out.Flush(); $stage='ACL'; [Console]::WriteLine('MAT01_MARK IDENTITY_BEGIN'); [Console]::Out.Flush(); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; [Console]::WriteLine('MAT01_MARK IDENTITY_END'); [Console]::Out.Flush();  $allowed=@($me,'S-1-5-18','S-1-5-32-544'); [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $p.FullName; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK OWNER_BEGIN'); [Console]::Out.Flush(); $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; [Console]::WriteLine('MAT01_MARK OWNER_END'); [Console]::Out.Flush();  $aclOK=($allowed -contains $owner); [Console]::WriteLine('MAT01_MARK RULES_BEGIN'); [Console]::Out.Flush(); foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){ if(!$matRuleSeen){ [Console]::WriteLine('MAT01_MARK FIRST_RULE'); [Console]::Out.Flush();  $matRuleSeen=$true }; if($a.AccessControlType -eq 'Allow' -and $allowed -notcontains $a.IdentityReference.Value){$aclOK=$false}}; [Console]::WriteLine('MAT01_MARK RULES_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK JSON_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$true;aclRestricted=[bool]$aclOK;stage='COMPLETE'} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK JSON_END'); [Console]::Out.Flush();  } catch { [Console]::WriteLine('MAT01_MARK CATCH_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$false;aclRestricted=$false;stage=$stage} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK CATCH_END'); [Console]::Out.Flush();  }"],["PWSH_TRACE","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK ENTER'); [Console]::Out.Flush();  $stage='ITEM'; try { [Console]::WriteLine('MAT01_MARK ITEM_BEGIN'); [Console]::Out.Flush(); $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK ITEM_END'); [Console]::Out.Flush();  if(!$p.PSIsContainer){throw 'not directory'}; $stage='ANCESTORS'; [Console]::WriteLine('MAT01_MARK ANCESTORS_BEGIN'); [Console]::Out.Flush(); $q=$p; $matN=0; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'reparse'};$matN++; if($matN -le 12){ [Console]::WriteLine('MAT01_MARK PARENT_NEXT'); [Console]::Out.Flush();  }; $q=$q.Parent}; [Console]::WriteLine('MAT01_MARK ANCESTORS_END'); [Console]::Out.Flush();  $stage='VOLUME'; [Console]::WriteLine('MAT01_MARK ROOT_BEGIN'); [Console]::Out.Flush(); $mount=[IO.Path]::GetPathRoot($p.FullName); [Console]::WriteLine('MAT01_MARK ROOT_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK DRIVE_BEGIN'); [Console]::Out.Flush(); $drive=[IO.DriveInfo]::new($mount); [Console]::WriteLine('MAT01_MARK DRIVE_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK NTFS_BEGIN'); [Console]::Out.Flush(); if($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS'){throw 'volume'}; [Console]::WriteLine('MAT01_MARK NTFS_END'); [Console]::Out.Flush(); $stage='ACL'; [Console]::WriteLine('MAT01_MARK IDENTITY_BEGIN'); [Console]::Out.Flush(); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; [Console]::WriteLine('MAT01_MARK IDENTITY_END'); [Console]::Out.Flush();  $allowed=@($me,'S-1-5-18','S-1-5-32-544'); [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $p.FullName; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK OWNER_BEGIN'); [Console]::Out.Flush(); $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; [Console]::WriteLine('MAT01_MARK OWNER_END'); [Console]::Out.Flush();  $aclOK=($allowed -contains $owner); [Console]::WriteLine('MAT01_MARK RULES_BEGIN'); [Console]::Out.Flush(); foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){ if(!$matRuleSeen){ [Console]::WriteLine('MAT01_MARK FIRST_RULE'); [Console]::Out.Flush();  $matRuleSeen=$true }; if($a.AccessControlType -eq 'Allow' -and $allowed -notcontains $a.IdentityReference.Value){$aclOK=$false}}; [Console]::WriteLine('MAT01_MARK RULES_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK JSON_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$true;aclRestricted=[bool]$aclOK;stage='COMPLETE'} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK JSON_END'); [Console]::Out.Flush();  } catch { [Console]::WriteLine('MAT01_MARK CATCH_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$false;aclRestricted=$false;stage=$stage} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK CATCH_END'); [Console]::Out.Flush();  }"]];
-          const marks=new Set(["MINIMAL_OK","ITEM_BEGIN","ITEM_END","ANCESTORS_BEGIN","PARENT_NEXT","ANCESTORS_END","DRIVE_BEGIN","DRIVE_END","NTFS_BEGIN","NTFS_END","IDENTITY_BEGIN","IDENTITY_END","GET_ACL_BEGIN","GET_ACL_END","OWNER_BEGIN","OWNER_END","RULES_BEGIN","RULES_END","JSON_BEGIN","JSON_END","ENTER","ROOT_BEGIN","ROOT_END","FIRST_RULE","CATCH_BEGIN","CATCH_END"]);
-          function clean(r,ms,id){
-           const markers=String(r.out).split(/\r?\n/).map(s=>s.trim()).filter(s=>s.startsWith('MAT01_MARK ')&&marks.has(s.slice(11))).map(s=>s.slice(11));
-           let result=null;for(const l of String(r.out).split(/\r?\n/)){try{let x=JSON.parse(l);if(['ITEM','ANCESTORS','VOLUME','ACL','COMPLETE'].includes(x.stage))result={stage:x.stage,fixedNTFS:x.fixedNTFS===true,aclRestricted:x.aclRestricted===true}}catch{}}
-           const cat=r.spawnCode==='ETIMEDOUT'?'TIMEOUT':r.spawnCode?'SPAWN_ERROR':r.status===0?'OK':/access denied|access is denied|unauthorized|permission denied/i.test(r.err)?'ACCESS_DENIED':'NONZERO';
-           const o={id,ms,exit:Number.isInteger(r.status)?r.status:null,spawnCode:['ETIMEDOUT','ENOENT','EACCES','EPERM','EINVAL','ENOBUFS'].includes(r.spawnCode)?r.spawnCode:r.spawnCode?'OTHER':null,signal:['SIGTERM','SIGKILL'].includes(r.signal)?r.signal:null,category:cat,markers:markers.slice(0,80),last:markers.at(-1)||null,result};
-           console.log('MAT01_ROOT_PROBE '+JSON.stringify(o));return o;
-          }
-          let records=[];
-          for(const [id,code] of cases){
-           const t=Date.now();
-           try{
-           const r=run(id==='PWSH_TRACE'?'pwsh.exe':'powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{env:{...baseEnv(),MAT01_CHECK_DIR:process.env.MAT01_CHECK_DIR},timeout:20000});
-           records.push(clean(r,Date.now()-t,id));
-           }catch{records.push({id,category:'INTERNAL_ERROR'});console.log('MAT01_ROOT_PROBE '+JSON.stringify(records.at(-1)))}
-          }
-          console.log('MAT01_ROOT_END '+JSON.stringify({count:records.length,failed:records.filter(x=>x.category!=='OK').length}));
-          process.exitCode=records.some(x=>x.category!=='OK')?1:0;
-          
-          '@
-          $file=Join-Path $env:RUNNER_TEMP ('mat01-root-probes-'+$env:GITHUB_RUN_ID+'.cjs')
-          if(Test-Path -LiteralPath $file){throw 'DIAGNOSTIC_FILE_EXISTS'}
-          [IO.File]::WriteAllText($file,$diag,[Text.UTF8Encoding]::new($false))
-          & node.exe $file
-          $ec=$LASTEXITCODE
-          Write-Host "MAT01_ROOT_DIAGNOSTIC_COMPLETE nodeExit=$ec"
-          exit $ec
-          
+          $ErrorActionPreference = 'Stop'
+          if (!(Test-Path "$env:PGBIN\initdb.exe")) { throw 'PG17_TOOLS_UNAVAILABLE' }
+          $env:Path = "$env:PGBIN;$env:Path"
+          node --check tools/mat01-windows-ci/mat01-windows.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --check tools/mat01-windows-ci/windows-matrix.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/mat01-windows-ci/windows-matrix.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

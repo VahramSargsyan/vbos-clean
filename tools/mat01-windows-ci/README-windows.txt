@@ -5,3 +5,6 @@ private backup, importer or migration. Only a new isolated synthetic local PG17
 instance using existing Windows SSPI authentication; stops it after verification.
 If any check is blocked, do not repeat or remove previous folders. No private
 execution or rollback is qualified by this package. RELEASE_DISABLED remains.
+
+PowerShell 7 (pwsh.exe) must already be available on PATH. If missing or unverified,
+the launcher stops safely; no automatic installation or legacy PowerShell fallback.
