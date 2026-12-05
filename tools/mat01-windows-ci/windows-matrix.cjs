@@ -4,7 +4,7 @@ const fs=require('node:fs'), path=require('node:path'), cp=require('node:child_p
 const impl=require('./mat01-windows.cjs');
 const EXPECTED='2cdcb0ced8bcfbdf39ceba6d6a1dc72b61db9a79';
 const URL='https://github.com/VahramSargsyan/vbos-clean.git';
-const base=path.join(process.env.RUNNER_TEMP,'MAT01 Windows '+String.fromCharCode(0x0416)+' fixtures');
+const base=path.join(process.env.LOCALAPPDATA,'MAT01 Windows '+String.fromCharCode(0x0416)+' fixtures');
 const pkg=path.join(__dirname,'START_MAT01_WINDOWS.cmd');
 const sent='MAT01_SYNTHETIC_SECRET_CANARY_72f6c1d4';
 let stage='START';
@@ -23,11 +23,12 @@ try {
  // Dedicated CI root only. Ensure native ACL checks can run, not mocked.
  fs.mkdirSync(base); const code="$ErrorActionPreference='Stop'; $p=$env:MAT01_CI_FIXTURE; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $a=New-Object Security.AccessControl.DirectorySecurity; $a.SetOwner($sid); $a.SetAccessRuleProtection($true,$false); foreach($s in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')),(New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')))){ $r=New-Object Security.AccessControl.FileSystemAccessRule($s,'FullControl','ContainerInherit,ObjectInherit','None','Allow');$a.AddAccessRule($r)}; Set-Acl -LiteralPath $p -AclObject $a";
  ok(run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',code],base,{...impl.baseEnv(),MAT01_CI_FIXTURE:base}),'CI_ACL');
- assert.equal(impl.checkStorage(base).fixedNTFS,true);assert.equal(impl.checkStorage(base).aclRestricted,true);pass('NATIVE_NTFS_ACL');
+ stage='NATIVE_NTFS_ACL';const b=impl.checkStorage(base);console.log('MAT01_WINDOWS_STORAGE_PROBE '+JSON.stringify(b));assert.equal(b.fixedNTFS,true);assert.equal(b.aclRestricted,true);pass('NATIVE_NTFS_ACL');
  stage='EXACT_STAGE2_FETCH';fs.mkdirSync(initial);fs.mkdirSync(seed);const cwd=path.join(seed,'source'), template=path.join(seed,'empty-git-template');fs.mkdirSync(cwd);fs.mkdirSync(template);
  git(cwd,['init','--template='+template,'--quiet']);git(cwd,['config','core.autocrlf','false']);git(cwd,['config','core.hooksPath','NUL']);git(cwd,['config','credential.helper','']);
  git(cwd,['-c','http.sslVerify=true','-c','http.followRedirects=false','fetch','--quiet','--no-tags','--depth=1',URL,EXPECTED]);git(cwd,['checkout','--quiet','--detach',EXPECTED]);assert.equal(git(cwd,['rev-parse','HEAD']),EXPECTED);assert.equal(impl.validFetchHead(fs.readFileSync(path.join(cwd,'.git','FETCH_HEAD'),'utf8')),true);pass('STAGE2_EXACT_PUBLIC_FETCH_PROVENANCE');
  stage='OLD_LAYOUT';const original=run(process.execPath,['scripts/verify-source.mjs'],cwd);assert.notEqual(original.status,0);assert.match(original.stderr,/EXTERNAL_SOURCE_REF/);pass('REPRODUCED_SOURCE_LAYOUT_FAILED');
+ stage='HIDDEN_GIT';const gp=path.join(cwd,'.git');const probe=ok(run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',"$p=$env:MAT01_CI_FIXTURE; $hidden=((Get-Item -Force -LiteralPath $p).Attributes -band [IO.FileAttributes]::Hidden) -ne 0; $plain=$true; try {Get-Item -LiteralPath $p -ErrorAction Stop | Out-Null}catch{$plain=$false}; [Console]::WriteLine((@{hidden=[bool]$hidden;plainReadable=[bool]$plain} | ConvertTo-Json -Compress))"],cwd,{...impl.baseEnv(),MAT01_CI_FIXTURE:gp}),'HIDDEN_GIT');console.log('MAT01_WINDOWS_HIDDEN_GIT '+probe);const gpStore=impl.checkStorage(gp);console.log('MAT01_WINDOWS_GIT_STORAGE '+JSON.stringify(gpStore));assert.equal(gpStore.fixedNTFS,true);assert.equal(gpStore.aclRestricted,true);pass('HIDDEN_GIT_BOUNDARY');
  stage='SINGLE';reset();const s=impl.locateCheckout(initial);assert.equal(s.name,'MAT01-stage2-aaaaaa');assert.equal(impl.receipt.results.at(-1).detail.eligibleCopies,1);pass('SINGLE_EXACT_CHECKOUT');
  stage='MULTIPLE';const multi=newApp('multi');copy(multi,'MAT01-stage2-zzzzzz');copy(multi,'MAT01-stage2-bbbbbb');const prior=old('previous-repair.cjs');assert.throws(()=>prior.locateCheckout(multi),e=>e.message==='EXACT_EXISTING_CHECKOUT_AMBIGUOUS');pass('REPRODUCED_AMBIGUOUS');reset();assert.equal(impl.locateCheckout(multi).name,'MAT01-stage2-bbbbbb');copy(multi,'MAT01-stage2-aaaaaa');reset();assert.equal(impl.locateCheckout(multi).name,'MAT01-stage2-bbbbbb');pass('MULTIPLE_AND_PIN');
  stage='NEGATIVES';const absent=newApp('absent');mustFail(absent,'EXACT_EXISTING_CHECKOUT_NOT_FOUND');pass('ABSENT');
@@ -47,4 +48,4 @@ try {
  // Probe sanitize with injected dummy content: no raw diagnostic lines exported.
  assert(!JSON.stringify(impl.diagnostic({out:sent+' permission denied',err:'postgresql://'+sent,status:1})).includes(sent));pass('SANITIZED_CANARY');
  console.log('MAT01_WINDOWS_QUALIFICATION_PASS exact='+EXPECTED+' node='+process.versions.node);
-} catch(e){console.log('MAT01_WINDOWS_MATRIX_BLOCKED stage='+stage+' category='+(['AssertionError','Error','TypeError'].includes(e?.name)?e.name:'OTHER'));process.exitCode=1;}
+} catch(e){console.log('MAT01_WINDOWS_MATRIX_BLOCKED stage='+stage+' category='+(['AssertionError','Error','TypeError'].includes(e?.name)?e.name:'OTHER'));for(const x of impl.receipt.results)console.log('MAT01_WINDOWS_SAFE_DETAIL '+JSON.stringify(x));process.exitCode=1;}
