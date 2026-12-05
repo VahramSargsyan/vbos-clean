@@ -1,0 +1,35 @@
+# Bounded MAT-01 launcher qualification only, not a release or private migration.
+name: MAT01 Windows launcher qualification
+on:
+  push:
+    branches: [verification/mat01-windows-ci-20261205]
+    paths: [.github/workflows/mat01-windows-ci-20261205.yml]
+permissions:
+  contents: read
+concurrency:
+  group: mat01-windows-ci-20261205
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: "github.event.head_commit.message == 'ci(mat01): qualify Windows launcher recovery 1'"
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+      - name: Exact Windows qualification (no credentials or application startup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Test-Path "$env:PGBIN\initdb.exe")) { throw 'PG17_TOOLS_UNAVAILABLE' }
+          $env:Path = "$env:PGBIN;$env:Path"
+          node --version
+          git --version
+          npm --version
+          & "$env:PGBIN\initdb.exe" --version
+          node tools/mat01-windows-ci/windows-matrix.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
