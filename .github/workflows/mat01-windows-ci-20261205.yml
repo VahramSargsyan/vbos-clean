@@ -1,5 +1,5 @@
-# MAT-01: one native Windows diagnostic. Synthetic-only, no release.
-name: MAT01 native Windows diagnostic
+# MAT-01 bounded root-cause probes only; existing branch, no ACL mutation.
+name: MAT01 Windows root cause only
 on:
   push:
     branches: [verification/mat01-windows-ci-20261205]
@@ -10,308 +10,99 @@ concurrency:
   group: mat01-windows-ci-20261205
   cancel-in-progress: false
 jobs:
-  qualify:
-    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == 1 && github.event.head_commit.message == 'ci(mat01): one native Windows diagnostic'"
+  diagnose:
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == 1 && github.event.head_commit.message == 'ci(mat01): Windows root cause only'"
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - name: Exact Node version (independent setup)
-        continue-on-error: true
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '26.13.0'
-      - name: Native A B C D isolated diagnostics
-        if: always()
+      - name: Independent read-only Windows probes
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $ProgressPreference='SilentlyContinue'
-          $expected='2cdcb0ced8bcfbdf39ceba6d6a1dc72b61db9a79'
-          $tree='cb83150b9adf5215d0fe222d02a4687e3fd925ad'
-          $guard='8c948edba3e624a1f279b12dffeaa64b74bbb4c5'
-          $verify='10b18688acc43b07f0037c1e8026ccb3834f4f55'
-          $url='https://github.com/VahramSargsyan/vbos-clean.git'
-          $tag='MAT01 native '+[char]0x416+' '+$env:GITHUB_RUN_ID
-          $stages=[ordered]@{}
-          $all=[Diagnostics.Stopwatch]::StartNew()
-          function Need([bool]$ok,[string]$code){if(!$ok){throw $code}}
-          function SafeError($e){
-            $m=[string]$e.Exception.Message
-            if($m -cmatch '^[A-Z][A-Z0-9_]{2,80}$'){return $m}
-            if($e.Exception -is [UnauthorizedAccessException] -or $e.CategoryInfo.Category -eq 'PermissionDenied'){return 'ACCESS_DENIED'}
-            if($e.Exception -is [IO.IOException]){return 'IO_ERROR'}
-            return 'UNCLASSIFIED'
+          $base=$env:LOCALAPPDATA
+          if(!$base -or $base -notmatch '^[A-Za-z]:\\'){throw 'FIXTURE_PATH_INVALID'}
+          $parent=Get-Item -Force -LiteralPath $base
+          while($null -ne $parent){if(($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'FIXTURE_ANCESTOR_REPARSE'};$parent=$parent.Parent}
+          $root=Join-Path $base ('MAT01 root cause '+[char]0x416+' '+$env:GITHUB_RUN_ID)
+          if(Test-Path -LiteralPath $root){throw 'FIXTURE_EXISTS'}
+          [void](New-Item -ItemType Directory -Path $root)
+          $env:MAT01_CHECK_DIR=$root
+          Write-Host "MAT01_ROOT_PLATFORM pwsh=$($PSVersionTable.PSVersion) node=$(& node.exe --version) fixture=NEW_INHERITED_ACL noAclMutation=true"
+          function Native([string]$id,[string]$exe,[string[]]$argv){
+           $sw=[Diagnostics.Stopwatch]::StartNew();$p=[Diagnostics.Process]::new();$i=[Diagnostics.ProcessStartInfo]::new()
+           $i.FileName=$exe;$i.UseShellExecute=$false;$i.CreateNoWindow=$true
+           $i.RedirectStandardOutput=$true;$i.RedirectStandardError=$true;$i.RedirectStandardInput=$true
+           $i.Environment.Clear()
+           foreach($n in @('Path','SystemRoot','WINDIR','SystemDrive','ComSpec','PATHEXT','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOMEDRIVE','HOMEPATH','USERNAME','USERDOMAIN','COMPUTERNAME','ProgramFiles','ProgramFiles(x86)','ProgramData','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS','OS','MAT01_CHECK_DIR')){
+             $v=[Environment]::GetEnvironmentVariable($n);if($null -ne $v){$i.Environment[$n]=$v}
+           }
+           foreach($arg in $argv){$i.ArgumentList.Add($arg)}
+           $p.StartInfo=$i;$cat='START_FAILED';$ec=$null;$out=''
+           try{
+             if(!$p.Start()){throw 'START_FAILED'}
+             $p.StandardInput.Close();$o=$p.StandardOutput.ReadToEndAsync();$e=$p.StandardError.ReadToEndAsync()
+             if(!$p.WaitForExit(20000)){$cat='TIMEOUT';try{$p.Kill($true);if(!$p.WaitForExit(3000)){$cat='TIMEOUT_TERMINATION_UNCONFIRMED'}}catch{$cat='TIMEOUT_TERMINATION_UNCONFIRMED'}}
+             else{$ec=$p.ExitCode;$cat=if($ec -eq 0){'OK'}else{'NONZERO'}}
+             if($o.Wait(3000)){$out=$o.Result}else{$cat='PIPE_DRAIN_TIMEOUT'}
+             if($e.Wait(3000)){if($cat -eq 'NONZERO' -and $e.Result -match 'access denied|access is denied|unauthorized|permission denied'){$cat='ACCESS_DENIED'}}
+           }catch{$cat='PROCESS_EXCEPTION'}finally{$sw.Stop();$p.Dispose()}
+           $markers=@($out -split '\r?\n' | Where-Object {$_ -cmatch '^MAT01_MARK (ENTER|ITEM_BEGIN|ITEM_END|ANCESTORS_BEGIN|PARENT_NEXT|ANCESTORS_END|ROOT_BEGIN|ROOT_END|DRIVE_BEGIN|DRIVE_END|NTFS_BEGIN|NTFS_END|IDENTITY_BEGIN|IDENTITY_END|GET_ACL_BEGIN|GET_ACL_END|OWNER_BEGIN|OWNER_END|RULES_BEGIN|FIRST_RULE|RULES_END|JSON_BEGIN|JSON_END|CATCH_BEGIN|CATCH_END|MINIMAL_OK)\s*$'}|ForEach-Object{$_.Trim().Substring(11)}|Select-Object -First 80)
+           $result=$null
+           foreach($l in ($out -split '\r?\n')){try{$v=$l|ConvertFrom-Json -ErrorAction Stop;if($v.stage -in @('ITEM','ANCESTORS','VOLUME','ACL','COMPLETE')){$result=@{stage=$v.stage;fixedNTFS=($v.fixedNTFS -eq $true);aclRestricted=($v.aclRestricted -eq $true)}}}catch{}}
+           Write-Host ('MAT01_ROOT_PROBE '+(@{id=$id;ms=$sw.ElapsedMilliseconds;exit=$ec;category=$cat;markers=$markers;last=($markers|Select-Object -Last 1);result=$result}|ConvertTo-Json -Compress -Depth 5))
           }
-          function Run([string]$exe,[string[]]$argv,[string]$cwd,[int]$seconds,[string]$label,[hashtable]$extra=@{}){
-            $sw=[Diagnostics.Stopwatch]::StartNew()
-            $p=[Diagnostics.Process]::new();$i=[Diagnostics.ProcessStartInfo]::new()
-            $i.FileName=$exe;$i.WorkingDirectory=$cwd;$i.UseShellExecute=$false
-            $i.RedirectStandardOutput=$true;$i.RedirectStandardError=$true;$i.RedirectStandardInput=$true
-            $i.StandardOutputEncoding=[Text.Encoding]::UTF8;$i.StandardErrorEncoding=[Text.Encoding]::UTF8
-            $i.CreateNoWindow=$true;$i.Environment.Clear()
-            foreach($n in @('Path','SystemRoot','WINDIR','SystemDrive','ComSpec','PATHEXT','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','HOMEDRIVE','HOMEPATH','USERNAME','USERDOMAIN','COMPUTERNAME','ProgramFiles','ProgramFiles(x86)','ProgramData','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS','OS')){
-              $v=[Environment]::GetEnvironmentVariable($n);if($null -ne $v){$i.Environment[$n]=$v}
-            }
-            foreach($k in $extra.Keys){$i.Environment[$k]=[string]$extra[$k]}
-            foreach($arg in $argv){$i.ArgumentList.Add($arg)}
-            $p.StartInfo=$i;$ec=$null;$out='';$err='';$cat='START_FAILED'
-            try{
-              if(!$p.Start()){throw 'START_FAILED'}
-              $p.StandardInput.Close()
-              $o=$p.StandardOutput.ReadToEndAsync();$e=$p.StandardError.ReadToEndAsync()
-              if(!$p.WaitForExit($seconds*1000)){
-                $cat='TIMEOUT';try{$p.Kill($true);if(!$p.WaitForExit(3000)){$cat='TIMEOUT_TERMINATION_UNCONFIRMED'}}catch{$cat='TIMEOUT_TERMINATION_UNCONFIRMED'}
-              }elseif(!$o.Wait(3000) -or !$e.Wait(3000)){$cat='PIPE_DRAIN_TIMEOUT';$ec=$p.ExitCode}
-              else{
-                $out=$o.Result;$err=$e.Result;$ec=$p.ExitCode
-                if($ec -eq 0){$cat='OK'}else{
-                  $cat='NONZERO';$both=$out+[char]10+$err
-                  if($both -match 'EXTERNAL_SOURCE_REF'){$cat='EXTERNAL_SOURCE_REF'}
-                  elseif($both -match 'permission denied|access is denied|access denied|0x80070005'){$cat='ACCESS_DENIED'}
-                  elseif($both -match 'SSPI authentication failed|authentication failed|no pg_hba.conf entry'){$cat='PG_AUTH_FAILED'}
-                  elseif($both -match 'address already in use|could not bind'){$cat='PG_PORT_CONFLICT'}
-                  elseif($both -match 'administrator privileges|restricted token|administrative permissions'){$cat='PG_ADMIN_CONTEXT'}
-                  elseif($both -match 'could not find.*postgres|postgres.exe.*not found'){$cat='PG_SERVER_BINARY'}
-                }
-              }
-            }catch{$cat=SafeError $_}finally{$sw.Stop();$p.Dispose()}
-            $ecText=if($null -eq $ec){'null'}else{[string]$ec}
-            Write-Host "MAT01_STEP $label elapsedMs=$($sw.ElapsedMilliseconds) exit=$ecText category=$cat"
-            [pscustomobject]@{ok=($cat -eq 'OK');code=$ec;out=$out.Trim();err=$err;category=$cat}
-          }
-          function Must($res,[string]$code){Need $res.ok $code;return $res.out}
-          function Ancestors([string]$p){
-            $q=Get-Item -Force -LiteralPath $p;Need $q.PSIsContainer 'NOT_DIRECTORY'
-            while($null -ne $q){Need (($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'REPARSE_POINT';$q=$q.Parent}
-          }
-          function SafeDir([string]$p){
-            Ancestors $p
-            $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot((Get-Item -Force -LiteralPath $p).FullName))
-            Need ($drive.DriveType -eq [IO.DriveType]::Fixed -and $drive.DriveFormat -eq 'NTFS') 'FIXED_NTFS_REQUIRED'
-            $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$allow=@($me,'S-1-5-18','S-1-5-32-544')
-            $acl=Get-Acl -LiteralPath $p
-            Need ($allow -contains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) 'ACL_OWNER_REJECTED'
-            foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
-              Need ($a.AccessControlType -ne 'Allow' -or $allow -contains $a.IdentityReference.Value) 'ACL_ALLOW_REJECTED'
-            }
-          }
-          function NewFixture([string]$suffix,[bool]$verifyNow=$true){
-            $base=$env:LOCALAPPDATA;Need ($base -match '^[A-Za-z]:\\') 'LOCAL_PATH_REQUIRED';Ancestors $base
-            $p=Join-Path $base ($tag+' '+$suffix);Need (!(Test-Path -LiteralPath $p)) 'FIXTURE_EXISTS'
-            [void](New-Item -ItemType Directory -Path $p)
-            $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-            $acl=[Security.AccessControl.DirectorySecurity]::new();$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
-            foreach($s in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'),[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))){
-              $rule=[Security.AccessControl.FileSystemAccessRule]::new($s,'FullControl','ContainerInherit,ObjectInherit','None','Allow');$acl.AddAccessRule($rule)
-            }
-            Set-Acl -LiteralPath $p -AclObject $acl
-            if($verifyNow){SafeDir $p};return $p
-          }
-          function Stage([string]$name,[scriptblock]$body){
-            $sw=[Diagnostics.Stopwatch]::StartNew()
-            try{& $body;$stages[$name]='PASS';$cat='OK'}catch{$stages[$name]='FAIL';$cat=SafeError $_}
-            $sw.Stop();Write-Host "MAT01_STAGE $name status=$($stages[$name]) elapsedMs=$($sw.ElapsedMilliseconds) category=$cat"
-          }
-          function Git([string]$p,[string[]]$argv,[string]$label){
-            $exe=(Get-Command git.exe -ErrorAction Stop).Source
-            $args2=@('-c','core.hooksPath=NUL','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-c','core.quotePath=false')+$argv
-            Must (Run $exe $args2 $p 60 $label @{GIT_CONFIG_NOSYSTEM='1';GIT_CONFIG_GLOBAL='NUL';GIT_TERMINAL_PROMPT='0';GCM_INTERACTIVE='never';GIT_CONFIG_COUNT='0'}) 'GIT_COMMAND_FAILED'
-          }
-          function EqualPath([string]$a,[string]$b){
-            return [string]::Equals([IO.Path]::GetFullPath($a.Replace('/','\')).TrimEnd('\'),[IO.Path]::GetFullPath($b.Replace('/','\')).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)
-          }
-          function Ordinary([string]$p,[long]$limit){
-            $f=Get-Item -Force -LiteralPath $p
-            Need (!$f.PSIsContainer -and ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and $f.Length -le $limit) 'ORDINARY_FILE_REQUIRED'
-          }
-          function VerifyRepo([string]$p){
-            $gd=Join-Path $p '.git';SafeDir (Split-Path $p);SafeDir $p;SafeDir $gd
-            Need (EqualPath (Git $p @('rev-parse','--show-toplevel') 'GIT_ROOT') $p) 'GIT_ROOT_MISMATCH'
-            Need (EqualPath (Git $p @('rev-parse','--absolute-git-dir') 'GIT_DIR') $gd) 'GIT_DIR_MISMATCH'
-            Need ((Git $p @('rev-parse','HEAD') 'GIT_HEAD') -ceq $expected) 'HEAD_MISMATCH'
-            Need ((Git $p @('rev-parse','HEAD^{tree}') 'GIT_TREE') -ceq $tree) 'TREE_MISMATCH'
-            Need ((Git $p @('rev-parse','FETCH_HEAD') 'GIT_FETCH_HEAD') -ceq $expected) 'FETCH_HEAD_MISMATCH'
-            $fp=Join-Path $gd 'FETCH_HEAD';Ordinary $fp 4096
-            $fh=[IO.File]::ReadAllText($fp).TrimEnd([char[]]@(13,10))
-            $prefix=$expected+[char]9+[char]9+"'"+$expected+"' of "
-            Need ($fh -ceq ($prefix+$url) -or $fh -ceq ($prefix+$url.Substring(0,$url.Length-4))) 'FETCH_PROVENANCE_REJECTED'
-            Need ((Git $p @('remote') 'GIT_REMOTE') -ceq '') 'REMOTE_UNEXPECTED'
-            Ordinary (Join-Path $p 'material-catalog-private-guard.mjs') 1048576
-            Need ((Git $p @('hash-object','--no-filters','--','material-catalog-private-guard.mjs') 'GIT_GUARD') -ceq $guard) 'GUARD_MISMATCH'
-            Need ((Git $p @('status','--porcelain','--untracked-files=all','--ignored=matching') 'GIT_STATUS') -ceq '') 'DIRTY_WORKTREE'
-            $index=Git $p @('ls-files','-v') 'GIT_INDEX'
-            Need ($index.Length -gt 0 -and @($index -split '\r?\n'|Where-Object {!($_.StartsWith('H '))}).Count -eq 0) 'INDEX_FLAGS_REJECTED'
-          }
-          function FetchRepo([string]$root,[string]$name){
-            $parent=Join-Path $root $name;[void](New-Item -ItemType Directory -Path $parent);SafeDir $parent
-            $p=Join-Path $parent 'source';$template=Join-Path $parent 'empty-template'
-            [void](New-Item -ItemType Directory -Path $p);[void](New-Item -ItemType Directory -Path $template);SafeDir $p;SafeDir $template
-            [void](Git $p @('init',"--template=$template",'--quiet') 'GIT_INIT')
-            [void](Git $p @('config','core.autocrlf','false') 'GIT_CONFIG')
-            [void](Git $p @('config','core.hooksPath','NUL') 'GIT_HOOKS')
-            [void](Git $p @('config','credential.helper','') 'GIT_CREDENTIAL_HELPER_DISABLED')
-            [void](Git $p @('-c','http.sslVerify=true','-c','http.followRedirects=false','fetch','--quiet','--no-tags','--depth=1',$url,$expected) 'GIT_PUBLIC_FETCH')
-            [void](Git $p @('checkout','--quiet','--detach',$expected) 'GIT_CHECKOUT')
-            VerifyRepo $p;return $p
-          }
-          Stage 'A' {
-            Write-Host "MAT01_PWSH version=$($PSVersionTable.PSVersion) platform=$($PSVersionTable.Platform)"
-            $winps=(Get-Command powershell.exe -ErrorAction Stop).Source;$pw=(Get-Command pwsh.exe -ErrorAction Stop).Source
-            $prefix=@('-NoLogo','-NoProfile','-NonInteractive','-Command')
-            $mini=Run $winps ($prefix+@('[Console]::WriteLine("MAT01_CHILD_OK")')) $env:LOCALAPPDATA 20 'A_WINDOWS_PS_MINIMAL'
-            $ok=$mini.ok -and $mini.out -ceq 'MAT01_CHILD_OK'
-            $root=NewFixture 'A' $false;$extra=@{MAT01_CHECK_DIR=$root}
-            $checks=[ordered]@{
-              ITEM='$ErrorActionPreference="Stop";$p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR;if(!$p.PSIsContainer){throw "NOT_DIRECTORY"};[Console]::WriteLine("OK")'
-              ANCESTORS='$ErrorActionPreference="Stop";$p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR;while($null -ne $p){if(($p.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw "REPARSE_POINT"};$p=$p.Parent};[Console]::WriteLine("OK")'
-              NTFS='$ErrorActionPreference="Stop";$d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:MAT01_CHECK_DIR));if($d.DriveType -ne [IO.DriveType]::Fixed -or $d.DriveFormat -ne "NTFS"){throw "FIXED_NTFS_REQUIRED"};[Console]::WriteLine("OK")'
-              ACL='$ErrorActionPreference="Stop";$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$allow=@($me,"S-1-5-18","S-1-5-32-544");$acl=Get-Acl -LiteralPath $env:MAT01_CHECK_DIR;if($allow -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){throw "ACL_OWNER_REJECTED"};foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($a.AccessControlType -eq "Allow" -and $allow -notcontains $a.IdentityReference.Value){throw "ACL_ALLOW_REJECTED"}};[Console]::WriteLine("OK")'
-            }
-            foreach($k in $checks.Keys){$z=Run $pw ($prefix+@($checks[$k])) $root 20 "A_NATIVE_$k" $extra;if(!$z.ok -or $z.out -cne 'OK'){$ok=$false}}
-            $oldCode=@'
-          $ErrorActionPreference='Stop'; $stage='ITEM'; try { $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; if(!$p.PSIsContainer){throw 'not directory'}; $stage='ANCESTORS'; $q=$p; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'reparse'};$q=$q.Parent}; $stage='VOLUME'; $mount=[IO.Path]::GetPathRoot($p.FullName); $drive=[IO.DriveInfo]::new($mount); if($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS'){throw 'volume'}; $stage='ACL'; $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $allowed=@($me,'S-1-5-18','S-1-5-32-544'); $acl=Get-Acl -LiteralPath $p.FullName; $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; $aclOK=($allowed -contains $owner); foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($a.AccessControlType -eq 'Allow' -and $allowed -notcontains $a.IdentityReference.Value){$aclOK=$false}}; [Console]::WriteLine((@{fixedNTFS=$true;aclRestricted=[bool]$aclOK;stage='COMPLETE'} | ConvertTo-Json -Compress)) } catch { [Console]::WriteLine((@{fixedNTFS=$false;aclRestricted=$false;stage=$stage} | ConvertTo-Json -Compress)) }
+          $win=(Get-Command powershell.exe -ErrorAction Stop).Source
+          $pw=(Get-Command pwsh.exe -ErrorAction Stop).Source
+          $ic=(Get-Command icacls.exe -ErrorAction Stop).Source
+          $flags=@('-NoLogo','-NoProfile','-NonInteractive','-Command')
+          Native 'NATIVE_MINIMAL' $win ($flags+@("[Console]::WriteLine('MAT01_MARK MINIMAL_OK')"))
+          $trace=@'
+          $ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK ENTER'); [Console]::Out.Flush();  $stage='ITEM'; try { [Console]::WriteLine('MAT01_MARK ITEM_BEGIN'); [Console]::Out.Flush(); $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK ITEM_END'); [Console]::Out.Flush();  if(!$p.PSIsContainer){throw 'not directory'}; $stage='ANCESTORS'; [Console]::WriteLine('MAT01_MARK ANCESTORS_BEGIN'); [Console]::Out.Flush(); $q=$p; $matN=0; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'reparse'};$matN++; if($matN -le 12){ [Console]::WriteLine('MAT01_MARK PARENT_NEXT'); [Console]::Out.Flush();  }; $q=$q.Parent}; [Console]::WriteLine('MAT01_MARK ANCESTORS_END'); [Console]::Out.Flush();  $stage='VOLUME'; [Console]::WriteLine('MAT01_MARK ROOT_BEGIN'); [Console]::Out.Flush(); $mount=[IO.Path]::GetPathRoot($p.FullName); [Console]::WriteLine('MAT01_MARK ROOT_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK DRIVE_BEGIN'); [Console]::Out.Flush(); $drive=[IO.DriveInfo]::new($mount); [Console]::WriteLine('MAT01_MARK DRIVE_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK NTFS_BEGIN'); [Console]::Out.Flush(); if($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS'){throw 'volume'}; [Console]::WriteLine('MAT01_MARK NTFS_END'); [Console]::Out.Flush(); $stage='ACL'; [Console]::WriteLine('MAT01_MARK IDENTITY_BEGIN'); [Console]::Out.Flush(); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; [Console]::WriteLine('MAT01_MARK IDENTITY_END'); [Console]::Out.Flush();  $allowed=@($me,'S-1-5-18','S-1-5-32-544'); [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $p.FullName; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK OWNER_BEGIN'); [Console]::Out.Flush(); $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; [Console]::WriteLine('MAT01_MARK OWNER_END'); [Console]::Out.Flush();  $aclOK=($allowed -contains $owner); [Console]::WriteLine('MAT01_MARK RULES_BEGIN'); [Console]::Out.Flush(); foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){ if(!$matRuleSeen){ [Console]::WriteLine('MAT01_MARK FIRST_RULE'); [Console]::Out.Flush();  $matRuleSeen=$true }; if($a.AccessControlType -eq 'Allow' -and $allowed -notcontains $a.IdentityReference.Value){$aclOK=$false}}; [Console]::WriteLine('MAT01_MARK RULES_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK JSON_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$true;aclRestricted=[bool]$aclOK;stage='COMPLETE'} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK JSON_END'); [Console]::Out.Flush();  } catch { [Console]::WriteLine('MAT01_MARK CATCH_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$false;aclRestricted=$false;stage=$stage} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK CATCH_END'); [Console]::Out.Flush();  }
           '@
-            $native=Run $winps ($prefix+@($oldCode)) $root 20 'A_ORIGINAL_CODE_NATIVE_CHILD' $extra
-            if($native.ok){try{$v=$native.out|ConvertFrom-Json;if($v.stage -in @('ITEM','ANCESTORS','VOLUME','ACL','COMPLETE')){Write-Host "MAT01_ORIGINAL_NATIVE fixedNTFS=$($v.fixedNTFS -eq $true) aclRestricted=$($v.aclRestricted -eq $true) stage=$($v.stage)"}}catch{Write-Host 'MAT01_ORIGINAL_NATIVE INVALID_RESULT'}}
-            try{
-              $node=(Get-Command node.exe -ErrorAction Stop).Source
-              $js=@'
-          const {spawnSync}=require('node:child_process');const t=Date.now();const r=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',process.argv[1]],{env:process.env,timeout:20000,windowsHide:true,encoding:'utf8',maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe']});let x={};try{x=JSON.parse(r.stdout||'')}catch{};console.log(JSON.stringify({elapsedMs:Date.now()-t,exit:Number.isInteger(r.status)?r.status:null,spawnCode:['ETIMEDOUT','ENOENT','EACCES','EPERM'].includes(r.error?.code)?r.error.code:r.error?'OTHER':null,signal:['SIGTERM','SIGKILL'].includes(r.signal)?r.signal:null,stage:['ITEM','ANCESTORS','VOLUME','ACL','COMPLETE'].includes(x.stage)?x.stage:'PROBE_FAILED',fixedNTFS:x.fixedNTFS===true,aclRestricted:x.aclRestricted===true}));
+          Native 'NATIVE_LEGACY_TRACE' $win ($flags+@($trace))
+          Native 'NATIVE_PWSH_TRACE' $pw ($flags+@($trace))
+          Native 'ICACLS_READ' $ic @($root)
+          Native 'ICACLS_VERIFY' $ic @($root,'/verify')
+          $diag=@'
+          'use strict';
+          const {spawnSync}=require('node:child_process');
+          function baseEnv(){const allowed=/^(path|systemroot|windir|systemdrive|comspec|pathext|temp|tmp|userprofile|localappdata|appdata|homedrive|homepath|username|userdomain|computername|programfiles|programfiles\(x86\)|programdata|processor_architecture|number_of_processors|os)$/i;return Object.fromEntries(Object.keys(process.env).filter(k=>allowed.test(k)).map(k=>[k,process.env[k]]));}
+          function run(file,args,{cwd,env=baseEnv(),timeout=60000}={}) {
+            // Never print subprocess arguments, stdout/stderr, exception strings or paths.
+            const r=spawnSync(file,args,{cwd,env,timeout,windowsHide:true,encoding:'utf8',maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe']});
+            return {ok:r.status===0&&!r.error,out:r.stdout||'',err:r.stderr||'',status:r.status,signal:r.signal,spawnCode:r.error?.code};
+          }
+          
+          const cases=[["NODE_MINIMAL","[Console]::WriteLine('MAT01_MARK MINIMAL_OK')"],["LEGACY_ITEM","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK ITEM_BEGIN'); [Console]::Out.Flush(); $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; if(!$p.PSIsContainer){throw 'NOT_DIRECTORY'}; [Console]::WriteLine('MAT01_MARK ITEM_END'); [Console]::Out.Flush(); "],["LEGACY_ANCESTORS","$ErrorActionPreference='Stop'; $q=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK ANCESTORS_BEGIN'); [Console]::Out.Flush(); $n=0; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'REPARSE_POINT'}; $n++; if($n -le 12){[Console]::WriteLine('MAT01_MARK PARENT_NEXT'); [Console]::Out.Flush(); };$q=$q.Parent}; [Console]::WriteLine('MAT01_MARK ANCESTORS_END'); [Console]::Out.Flush(); "],["LEGACY_NTFS","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK DRIVE_BEGIN'); [Console]::Out.Flush(); $d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:MAT01_CHECK_DIR)); [Console]::WriteLine('MAT01_MARK DRIVE_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK NTFS_BEGIN'); [Console]::Out.Flush(); if($d.DriveType -ne [IO.DriveType]::Fixed -or $d.DriveFormat -ne 'NTFS'){throw 'FIXED_NTFS_REQUIRED'}; [Console]::WriteLine('MAT01_MARK NTFS_END'); [Console]::Out.Flush(); "],["LEGACY_IDENTITY","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK IDENTITY_BEGIN'); [Console]::Out.Flush(); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; if(!$me){throw 'IDENTITY_MISSING'}; [Console]::WriteLine('MAT01_MARK IDENTITY_END'); [Console]::Out.Flush(); "],["LEGACY_GET_ACL","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $env:MAT01_CHECK_DIR; if($null -eq $acl){throw 'ACL_MISSING'}; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush(); "],["LEGACY_ACL_RULES","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK OWNER_BEGIN'); [Console]::Out.Flush(); $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; [Console]::WriteLine('MAT01_MARK OWNER_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK RULES_BEGIN'); [Console]::Out.Flush(); $rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]); foreach($a in $rules){$null=$a.IdentityReference.Value}; [Console]::WriteLine('MAT01_MARK RULES_END'); [Console]::Out.Flush(); "],["LEGACY_JSON","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK JSON_BEGIN'); [Console]::Out.Flush(); $null=@{fixedNTFS=$true;aclRestricted=$false;stage='COMPLETE'} | ConvertTo-Json -Compress; [Console]::WriteLine('MAT01_MARK JSON_END'); [Console]::Out.Flush(); "],["LEGACY_TRACE","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK ENTER'); [Console]::Out.Flush();  $stage='ITEM'; try { [Console]::WriteLine('MAT01_MARK ITEM_BEGIN'); [Console]::Out.Flush(); $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK ITEM_END'); [Console]::Out.Flush();  if(!$p.PSIsContainer){throw 'not directory'}; $stage='ANCESTORS'; [Console]::WriteLine('MAT01_MARK ANCESTORS_BEGIN'); [Console]::Out.Flush(); $q=$p; $matN=0; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'reparse'};$matN++; if($matN -le 12){ [Console]::WriteLine('MAT01_MARK PARENT_NEXT'); [Console]::Out.Flush();  }; $q=$q.Parent}; [Console]::WriteLine('MAT01_MARK ANCESTORS_END'); [Console]::Out.Flush();  $stage='VOLUME'; [Console]::WriteLine('MAT01_MARK ROOT_BEGIN'); [Console]::Out.Flush(); $mount=[IO.Path]::GetPathRoot($p.FullName); [Console]::WriteLine('MAT01_MARK ROOT_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK DRIVE_BEGIN'); [Console]::Out.Flush(); $drive=[IO.DriveInfo]::new($mount); [Console]::WriteLine('MAT01_MARK DRIVE_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK NTFS_BEGIN'); [Console]::Out.Flush(); if($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS'){throw 'volume'}; [Console]::WriteLine('MAT01_MARK NTFS_END'); [Console]::Out.Flush(); $stage='ACL'; [Console]::WriteLine('MAT01_MARK IDENTITY_BEGIN'); [Console]::Out.Flush(); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; [Console]::WriteLine('MAT01_MARK IDENTITY_END'); [Console]::Out.Flush();  $allowed=@($me,'S-1-5-18','S-1-5-32-544'); [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $p.FullName; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK OWNER_BEGIN'); [Console]::Out.Flush(); $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; [Console]::WriteLine('MAT01_MARK OWNER_END'); [Console]::Out.Flush();  $aclOK=($allowed -contains $owner); [Console]::WriteLine('MAT01_MARK RULES_BEGIN'); [Console]::Out.Flush(); foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){ if(!$matRuleSeen){ [Console]::WriteLine('MAT01_MARK FIRST_RULE'); [Console]::Out.Flush();  $matRuleSeen=$true }; if($a.AccessControlType -eq 'Allow' -and $allowed -notcontains $a.IdentityReference.Value){$aclOK=$false}}; [Console]::WriteLine('MAT01_MARK RULES_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK JSON_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$true;aclRestricted=[bool]$aclOK;stage='COMPLETE'} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK JSON_END'); [Console]::Out.Flush();  } catch { [Console]::WriteLine('MAT01_MARK CATCH_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$false;aclRestricted=$false;stage=$stage} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK CATCH_END'); [Console]::Out.Flush();  }"],["PWSH_TRACE","$ErrorActionPreference='Stop'; [Console]::WriteLine('MAT01_MARK ENTER'); [Console]::Out.Flush();  $stage='ITEM'; try { [Console]::WriteLine('MAT01_MARK ITEM_BEGIN'); [Console]::Out.Flush(); $p=Get-Item -Force -LiteralPath $env:MAT01_CHECK_DIR; [Console]::WriteLine('MAT01_MARK ITEM_END'); [Console]::Out.Flush();  if(!$p.PSIsContainer){throw 'not directory'}; $stage='ANCESTORS'; [Console]::WriteLine('MAT01_MARK ANCESTORS_BEGIN'); [Console]::Out.Flush(); $q=$p; $matN=0; while($null -ne $q){if(($q.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'reparse'};$matN++; if($matN -le 12){ [Console]::WriteLine('MAT01_MARK PARENT_NEXT'); [Console]::Out.Flush();  }; $q=$q.Parent}; [Console]::WriteLine('MAT01_MARK ANCESTORS_END'); [Console]::Out.Flush();  $stage='VOLUME'; [Console]::WriteLine('MAT01_MARK ROOT_BEGIN'); [Console]::Out.Flush(); $mount=[IO.Path]::GetPathRoot($p.FullName); [Console]::WriteLine('MAT01_MARK ROOT_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK DRIVE_BEGIN'); [Console]::Out.Flush(); $drive=[IO.DriveInfo]::new($mount); [Console]::WriteLine('MAT01_MARK DRIVE_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK NTFS_BEGIN'); [Console]::Out.Flush(); if($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS'){throw 'volume'}; [Console]::WriteLine('MAT01_MARK NTFS_END'); [Console]::Out.Flush(); $stage='ACL'; [Console]::WriteLine('MAT01_MARK IDENTITY_BEGIN'); [Console]::Out.Flush(); $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; [Console]::WriteLine('MAT01_MARK IDENTITY_END'); [Console]::Out.Flush();  $allowed=@($me,'S-1-5-18','S-1-5-32-544'); [Console]::WriteLine('MAT01_MARK GET_ACL_BEGIN'); [Console]::Out.Flush(); $acl=Get-Acl -LiteralPath $p.FullName; [Console]::WriteLine('MAT01_MARK GET_ACL_END'); [Console]::Out.Flush();  [Console]::WriteLine('MAT01_MARK OWNER_BEGIN'); [Console]::Out.Flush(); $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; [Console]::WriteLine('MAT01_MARK OWNER_END'); [Console]::Out.Flush();  $aclOK=($allowed -contains $owner); [Console]::WriteLine('MAT01_MARK RULES_BEGIN'); [Console]::Out.Flush(); foreach($a in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){ if(!$matRuleSeen){ [Console]::WriteLine('MAT01_MARK FIRST_RULE'); [Console]::Out.Flush();  $matRuleSeen=$true }; if($a.AccessControlType -eq 'Allow' -and $allowed -notcontains $a.IdentityReference.Value){$aclOK=$false}}; [Console]::WriteLine('MAT01_MARK RULES_END'); [Console]::Out.Flush(); [Console]::WriteLine('MAT01_MARK JSON_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$true;aclRestricted=[bool]$aclOK;stage='COMPLETE'} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK JSON_END'); [Console]::Out.Flush();  } catch { [Console]::WriteLine('MAT01_MARK CATCH_BEGIN'); [Console]::Out.Flush(); [Console]::WriteLine((@{fixedNTFS=$false;aclRestricted=$false;stage=$stage} | ConvertTo-Json -Compress)); [Console]::WriteLine('MAT01_MARK CATCH_END'); [Console]::Out.Flush();  }"]];
+          const marks=new Set(["MINIMAL_OK","ITEM_BEGIN","ITEM_END","ANCESTORS_BEGIN","PARENT_NEXT","ANCESTORS_END","DRIVE_BEGIN","DRIVE_END","NTFS_BEGIN","NTFS_END","IDENTITY_BEGIN","IDENTITY_END","GET_ACL_BEGIN","GET_ACL_END","OWNER_BEGIN","OWNER_END","RULES_BEGIN","RULES_END","JSON_BEGIN","JSON_END","ENTER","ROOT_BEGIN","ROOT_END","FIRST_RULE","CATCH_BEGIN","CATCH_END"]);
+          function clean(r,ms,id){
+           const markers=String(r.out).split(/\r?\n/).map(s=>s.trim()).filter(s=>s.startsWith('MAT01_MARK ')&&marks.has(s.slice(11))).map(s=>s.slice(11));
+           let result=null;for(const l of String(r.out).split(/\r?\n/)){try{let x=JSON.parse(l);if(['ITEM','ANCESTORS','VOLUME','ACL','COMPLETE'].includes(x.stage))result={stage:x.stage,fixedNTFS:x.fixedNTFS===true,aclRestricted:x.aclRestricted===true}}catch{}}
+           const cat=r.spawnCode==='ETIMEDOUT'?'TIMEOUT':r.spawnCode?'SPAWN_ERROR':r.status===0?'OK':/access denied|access is denied|unauthorized|permission denied/i.test(r.err)?'ACCESS_DENIED':'NONZERO';
+           const o={id,ms,exit:Number.isInteger(r.status)?r.status:null,spawnCode:['ETIMEDOUT','ENOENT','EACCES','EPERM','EINVAL','ENOBUFS'].includes(r.spawnCode)?r.spawnCode:r.spawnCode?'OTHER':null,signal:['SIGTERM','SIGKILL'].includes(r.signal)?r.signal:null,category:cat,markers:markers.slice(0,80),last:markers.at(-1)||null,result};
+           console.log('MAT01_ROOT_PROBE '+JSON.stringify(o));return o;
+          }
+          let records=[];
+          for(const [id,code] of cases){
+           const t=Date.now();
+           try{
+           const r=run(id==='PWSH_TRACE'?'pwsh.exe':'powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',code],{env:{...baseEnv(),MAT01_CHECK_DIR:process.env.MAT01_CHECK_DIR},timeout:20000});
+           records.push(clean(r,Date.now()-t,id));
+           }catch{records.push({id,category:'INTERNAL_ERROR'});console.log('MAT01_ROOT_PROBE '+JSON.stringify(records.at(-1)))}
+          }
+          console.log('MAT01_ROOT_END '+JSON.stringify({count:records.length,failed:records.filter(x=>x.category!=='OK').length}));
+          process.exitCode=records.some(x=>x.category!=='OK')?1:0;
+          
           '@
-              $z=Run $node @('-e',$js,$oldCode) $root 30 'A_ORIGINAL_NODE_CONTROL' $extra
-              if($z.ok){$o=$z.out|ConvertFrom-Json;Write-Host ('MAT01_ORIGINAL_NODE '+($o|ConvertTo-Json -Compress));if($o.spawnCode -eq 'ETIMEDOUT'){Write-Host 'MAT01_OLD_TIMEOUT_REPRODUCED'}}else{Write-Host 'MAT01_OLD_TIMEOUT_REPRODUCTION_UNAVAILABLE'}
-            }catch{Write-Host 'MAT01_OLD_TIMEOUT_REPRODUCTION_UNAVAILABLE'}
-            Need $ok 'NATIVE_STORAGE_PROBE_FAILED'
-          }
-          Stage 'B' {
-            $root=NewFixture 'B';$names=[string[]]@('MAT01-stage2-zzzzzz','MAT01-stage2-bbbbbb');$copies=@{}
-            foreach($name in $names){$copies[$name]=FetchRepo $root $name}
-            [Array]::Sort($names,[StringComparer]::Ordinal);$selected=$names[0]
-            Need ($selected -ceq 'MAT01-stage2-bbbbbb') 'ORDINAL_SELECTION_FAILED'
-            $pin=Join-Path $root 'synthetic-pin.json'
-            [IO.File]::WriteAllText($pin,(@{version=1;head=$expected;tree=$tree;guard=$guard;workspace=$selected}|ConvertTo-Json -Compress))
-            Ordinary $pin 4096;$p=[IO.File]::ReadAllText($pin)|ConvertFrom-Json
-            Need ($p.version -eq 1 -and $p.head -ceq $expected -and $p.tree -ceq $tree -and $p.guard -ceq $guard -and $p.workspace -ceq $selected) 'PIN_MISMATCH'
-            VerifyRepo $copies[$p.workspace]
-            [IO.File]::WriteAllText((Join-Path $copies[$selected] 'synthetic-untracked'),'synthetic')
-            $rejected=$false;try{VerifyRepo $copies[$p.workspace]}catch{if((SafeError $_) -eq 'DIRTY_WORKTREE'){$rejected=$true}else{throw}}
-            Need $rejected 'DIRTY_PIN_NOT_REJECTED';VerifyRepo $copies[$names[1]]
-            Write-Host 'MAT01_B exact_HEAD_TREE_GUARD_FETCH_HEAD_clean_index=PASS eligibleCopies=2 ordinal=PASS pinned_dirty_rejected_no_fallback=PASS spaces_unicode=PASS'
-          }
-          Stage 'C' {
-            $root=NewFixture 'C';$p=FetchRepo $root 'MAT01-stage2-cccccc';$node=(Get-Command node.exe -ErrorAction Stop).Source
-            $v=Must (Run $node @('--version') $p 20 'C_NODE_VERSION') 'NODE_VERSION_FAILED';Need ($v -ceq 'v26.13.0') 'NODE_EXACT_VERSION_REQUIRED'
-            $npm=Join-Path (Split-Path $node) 'node_modules/npm/bin/npm-cli.js';Need (Test-Path -LiteralPath $npm -PathType Leaf) 'NPM_CLI_UNAVAILABLE'
-            $nv=Must (Run $node @($npm,'--version') $p 20 'C_NPM_VERSION') 'NPM_VERSION_FAILED';Need ($nv -match '^\d+\.\d+\.\d+$') 'NPM_VERSION_INVALID'
-            Write-Host "MAT01_C node=$v npm=$nv"
-            Need ((Git $p @('hash-object','--no-filters','--','scripts/verify-source.mjs') 'C_VERIFIER_BLOB') -ceq $verify) 'VERIFIER_BLOB_MISMATCH'
-            $native=Run $node @($npm,'run','verify:source') $p 60 'C_NPM_SOURCE_ORIGINAL'
-            $originalOK=$native.ok -and $native.out -match 'SOURCE_PREFLIGHT_PASS files=\d+ imports=\d+';$adaptOK=$false
-            if($originalOK){Write-Host 'MAT01_C_ORIGINAL_LAYOUT PASS'}
-            elseif($native.category -eq 'EXTERNAL_SOURCE_REF' -and ($native.err+[char]10+$native.out) -match 'SOURCE_PREFLIGHT_FAIL'){
-              Write-Host 'MAT01_C_ORIGINAL_LAYOUT FAIL EXTERNAL_SOURCE_REF REPRODUCED'
-              $raw=[IO.File]::ReadAllText((Join-Path $p 'scripts/verify-source.mjs'))
-              $from=@("import {dirname, join, resolve} from 'node:path';","const root = fileURLToPath(new URL('../', import.meta.url));","p.startsWith(resolve(root) + '/')")
-              $to=@("import {dirname, join, resolve, sep} from 'node:path';","const root = resolve(process.cwd()) + sep;","p.startsWith(resolve(root) + sep)")
-              for($ix=0;$ix -lt $from.Count;$ix++){Need ([regex]::Matches($raw,[regex]::Escape($from[$ix])).Count -eq 1) 'VERIFIER_ANCHOR_MISMATCH';$raw=$raw.Replace($from[$ix],$to[$ix])}
-              $portable=Run $node @('--input-type=module','-e',$raw) $p 60 'C_PORTABLE_LAYOUT'
-              $adaptOK=$portable.ok -and $portable.out -match '^SOURCE_PREFLIGHT_PASS files=\d+ imports=\d+ \(static layout only\)$'
-              if($adaptOK){Write-Host ('MAT01_C_PORTABLE_LAYOUT '+$portable.out)}
-            }else{Write-Host 'MAT01_C_ORIGINAL_LAYOUT FAIL OTHER_OR_UNATTRIBUTED'}
-            $syntax=$true
-            foreach($f in @('server.mjs','public/app.js','material-catalog-private-guard.mjs','material-catalog-import.mjs','material-catalog-connector-adapter.mjs')){if(!(Run $node @('--check',$f) $p 30 'C_SYNTAX').ok){$syntax=$false}}
-            $t=Run $node @('--test','--test-reporter=tap','tests/material-catalog-contract.test.mjs','tests/material-catalog-view.test.mjs','tests/material-catalog-owner-view.test.mjs') $p 90 'C_TARGETED_TESTS'
-            $tests=$t.ok -and $t.out -match '(?m)^# tests 10\s*$' -and $t.out -match '(?m)^# pass 10\s*$' -and $t.out -match '(?m)^# fail 0\s*$' -and $t.out -match '(?m)^# skipped 0\s*$' -and $t.out -match '(?m)^# cancelled 0\s*$'
-            VerifyRepo $p;Write-Host "MAT01_C originalLayout=$originalOK portableLayout=$adaptOK syntax=$syntax targeted10of10=$tests postClean=True"
-            Need ($syntax -and $tests) 'NODE_TARGETED_CHECK_FAILED'
-            if(!$originalOK -and $adaptOK){throw 'SOURCE_LAYOUT_NATIVE_FAILED_ADAPT_PROVEN'}
-            Need $originalOK 'SOURCE_LAYOUT_NATIVE_FAILED'
-          }
-          Stage 'D' {
-            $root=NewFixture 'D';$dir=Join-Path $root 'synthetic-cluster';$log=Join-Path $root 'synthetic-postgres.log';$dump=Join-Path $root 'synthetic-only.dump'
-            $pgbin=$env:PGBIN;Need (![string]::IsNullOrWhiteSpace($pgbin) -and (Test-Path -LiteralPath $pgbin -PathType Container)) 'PG17_TOOLS_UNAVAILABLE'
-            $pgEnv=@{PGPASSFILE=(Join-Path $root 'absent-pgpass');PGSERVICEFILE=(Join-Path $root 'absent-pgservice');PGSSLMODE='disable';PGCONNECT_TIMEOUT='5'}
-            function PG([string]$exe,[string[]]$argv,[int]$seconds,[string]$label){Run (Join-Path $pgbin ($exe+'.exe')) $argv $root $seconds $label $pgEnv}
-            foreach($exe in @('psql','pg_dump','pg_restore','initdb','pg_ctl')){
-              $v=Must (PG $exe @('--version') 15 'D_PG_VERSION') 'PG_TOOL_UNAVAILABLE';Need ($v -match '\b17\.\d+\b') 'PG17_REQUIRED';Write-Host "MAT01_D_TOOL $exe PG17"
-            }
-            $parts=[Security.Principal.WindowsIdentity]::GetCurrent().Name.Split('\')
-            Need ($parts.Count -eq 2 -and $parts[0] -match '^[A-Za-z0-9_.-]+$' -and $parts[1] -match '^[A-Za-z0-9_.-]+$') 'WINDOWS_SSPI_MAPPING_UNAVAILABLE'
-            $principal=$parts[1]+'@'+$parts[0]
-            $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0);$listener.Start();$port=([Net.IPEndPoint]$listener.LocalEndpoint).Port;$listener.Stop()
-            $common=@('-h','127.0.0.1','-p',[string]$port,'-U','mat01_stage2','-w')
-            function Sql([string]$db,[string]$q,[string]$label){Must (PG 'psql' (@('-X','-A','-t','-v','ON_ERROR_STOP=1')+$common+@('-d',$db,'-c',$q)) 45 $label) 'SYNTHETIC_SQL_FAILED'}
-            function Boundary([string]$db){
-              $j=(Sql $db "SELECT json_build_object('db',current_database(),'usr',current_user,'port',inet_server_port(),'address',host(inet_server_addr()),'dir',current_setting('data_directory'),'version',current_setting('server_version_num'))::text" 'D_IDENTITY')|ConvertFrom-Json
-              Need ($j.db -ceq $db -and $j.usr -ceq 'mat01_stage2' -and [int]$j.port -eq $port -and [int]$j.version -ge 170000 -and [int]$j.version -lt 180000 -and $j.address -ceq '127.0.0.1' -and (EqualPath $j.dir $dir)) 'SYNTHETIC_TARGET_MISMATCH'
-            }
-            $fixture=@'
-          CREATE SCHEMA mat01_fixture;
-          CREATE ROLE mat01_stage2_reader NOLOGIN;
-          CREATE TABLE mat01_fixture.parent(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, label text NOT NULL UNIQUE);
-          CREATE TABLE mat01_fixture.child(id integer PRIMARY KEY, parent_id bigint NOT NULL REFERENCES mat01_fixture.parent(id), qty integer NOT NULL CHECK(qty>0));
-          CREATE FUNCTION mat01_fixture.positive_guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.qty<1 THEN RAISE EXCEPTION 'fixture invalid'; END IF; RETURN NEW; END$$;
-          CREATE TRIGGER child_guard BEFORE INSERT OR UPDATE ON mat01_fixture.child FOR EACH ROW EXECUTE FUNCTION mat01_fixture.positive_guard();
-          CREATE INDEX child_parent_idx ON mat01_fixture.child(parent_id);
-          INSERT INTO mat01_fixture.parent(label) VALUES ('synthetic-only');
-          INSERT INTO mat01_fixture.child VALUES (1,1,3);
-          CREATE VIEW mat01_fixture.summary AS SELECT count(*) AS n FROM mat01_fixture.child;
-          GRANT USAGE ON SCHEMA mat01_fixture TO mat01_stage2_reader;
-          GRANT SELECT ON mat01_fixture.parent,mat01_fixture.child TO mat01_stage2_reader;
-          CREATE TABLE mat01_fixture.authority(id integer PRIMARY KEY, marker text NOT NULL);
-          INSERT INTO mat01_fixture.authority VALUES(1,'SYNTHETIC_CLEAN_MARKER');
-          '@
-            $obs=@'
-          SELECT jsonb_build_object(
-           'parent',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM mat01_fixture.parent x),
-           'child',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM mat01_fixture.child x),
-           'authority',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM mat01_fixture.authority x),
-           'sequence',(SELECT to_jsonb(x) FROM mat01_fixture.parent_id_seq x),
-           'constraints',(SELECT jsonb_agg(jsonb_build_array(c.relname,k.conname,pg_get_constraintdef(k.oid)) ORDER BY c.relname,k.conname) FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='mat01_fixture'),
-           'indexes',(SELECT jsonb_agg(indexdef ORDER BY indexname) FROM pg_indexes WHERE schemaname='mat01_fixture'),
-           'columns',(SELECT jsonb_agg(jsonb_build_array(table_name,column_name,ordinal_position,data_type,is_nullable,column_default,is_identity,identity_generation) ORDER BY table_name,ordinal_position) FROM information_schema.columns WHERE table_schema='mat01_fixture'),
-           'functions',(SELECT jsonb_agg(pg_get_functiondef(p.oid) ORDER BY p.proname) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='mat01_fixture'),
-           'triggers',(SELECT jsonb_agg(pg_get_triggerdef(t.oid) ORDER BY t.tgname) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='mat01_fixture' AND NOT t.tgisinternal),
-           'view',(SELECT pg_get_viewdef('mat01_fixture.summary'::regclass,true)),
-           'acl',(SELECT jsonb_agg(jsonb_build_array(c.relname,c.relacl::text,pg_get_userbyid(c.relowner)) ORDER BY c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='mat01_fixture'),
-           'schema_acl',(SELECT nspacl::text FROM pg_namespace WHERE nspname='mat01_fixture'),
-           'reader_can_select',has_table_privilege('mat01_stage2_reader','mat01_fixture.child','SELECT'),
-           'reader_can_insert',has_table_privilege('mat01_stage2_reader','mat01_fixture.child','INSERT'))::text;
-          '@
-            $attempt=$false;$stopped=$false;$restored=$false
-            try{
-              Need (!(Test-Path -LiteralPath $dir)) 'PG_DATA_DIR_EXISTS'
-              [void](Must (PG 'initdb' @('-D',$dir,'-U','mat01_stage2','--auth-host=sspi','--auth-local=reject','--no-locale','-E','UTF8') 90 'D_INITDB') 'SYNTHETIC_INITDB_FAILED')
-              SafeDir $dir
-              $hba=@('host all mat01_stage2 127.0.0.1/32 sspi include_realm=1 compat_realm=1 upn_username=0 map=mat01stage2','host all all 0.0.0.0/0 reject','host all all ::0/0 reject')
-              [IO.File]::WriteAllLines((Join-Path $dir 'pg_hba.conf'),[string[]]$hba)
-              [IO.File]::WriteAllLines((Join-Path $dir 'pg_ident.conf'),[string[]]@("mat01stage2 $principal mat01_stage2"))
-              $attempt=$true
-              [void](Must (PG 'pg_ctl' @('-D',$dir,'-l',$log,'-o',"-h 127.0.0.1 -p $port -c ssl=off -c shared_buffers=32MB -c max_connections=10",'-w','-t','30','start') 45 'D_START') 'SYNTHETIC_START_FAILED')
-              Boundary 'postgres';[void](Sql 'postgres' 'CREATE DATABASE mat01_stage2_source' 'D_CREATE_SOURCE')
-              Boundary 'mat01_stage2_source';[void](Sql 'mat01_stage2_source' $fixture 'D_FIXTURE')
-              $a=Sql 'mat01_stage2_source' $obs 'D_BASELINE';$j=$a|ConvertFrom-Json
-              Need ($j.reader_can_select -eq $true -and $j.reader_can_insert -eq $false -and @($j.parent).Count -eq 1 -and @($j.child).Count -eq 1) 'SYNTHETIC_BASELINE_INVALID'
-              Boundary 'mat01_stage2_source'
-              [void](Must (PG 'pg_dump' ($common+@('-d','mat01_stage2_source','-Fc','-f',$dump)) 60 'D_DUMP') 'SYNTHETIC_DUMP_FAILED')
-              Ordinary $dump 10485760;Need ((Get-Item -LiteralPath $dump).Length -ge 128) 'SYNTHETIC_DUMP_EMPTY'
-              Boundary 'postgres';[void](Sql 'postgres' 'CREATE DATABASE mat01_stage2_restore' 'D_CREATE_RESTORE')
-              Boundary 'mat01_stage2_restore'
-              [void](Must (PG 'pg_restore' ($common+@('-d','mat01_stage2_restore','--exit-on-error','--single-transaction',$dump)) 60 'D_RESTORE') 'SYNTHETIC_RESTORE_FAILED')
-              Boundary 'mat01_stage2_restore';$b=Sql 'mat01_stage2_restore' $obs 'D_RESTORED_PARITY'
-              Need ($a -ceq $b) 'SYNTHETIC_RESTORE_PARITY_FAILED';$restored=$true
-              Write-Host 'MAT01_D restore=PASS row_schema_fk_index_sequence_function_trigger_view_acl_authority_parity=PASS'
-            }finally{
-              if($attempt){
-                $s=PG 'pg_ctl' @('-D',$dir,'status') 10 'D_PRE_STOP_STATUS'
-                if($s.ok){$end=PG 'pg_ctl' @('-D',$dir,'-m','fast','-w','-t','25','stop') 40 'D_STOP';if(!$end.ok){Write-Host 'MAT01_D_STOP_COMMAND_FAILED'}}
-                $final=PG 'pg_ctl' @('-D',$dir,'status') 10 'D_POST_STOP_STATUS'
-                $stopped=($final.code -eq 3 -and !(Test-Path -LiteralPath (Join-Path $dir 'postmaster.pid')))
-                Write-Host "MAT01_D shutdownConfirmed=$stopped";Need $stopped 'STOP_UNCONFIRMED'
-              }else{Write-Host 'MAT01_D shutdown=NOT_RUN_NEVER_STARTED'}
-            }
-            Need ($restored -and $stopped) 'RESTORE_OR_SHUTDOWN_UNCONFIRMED'
-          }
-          $all.Stop();Write-Host ('MAT01_NATIVE_FINAL '+($stages|ConvertTo-Json -Compress)+' elapsedMs='+$all.ElapsedMilliseconds)
-          if($stages.Count -ne 4 -or @($stages.Values|Where-Object {$_ -ne 'PASS'}).Count -ne 0){exit 1}
+          $file=Join-Path $env:RUNNER_TEMP ('mat01-root-probes-'+$env:GITHUB_RUN_ID+'.cjs')
+          if(Test-Path -LiteralPath $file){throw 'DIAGNOSTIC_FILE_EXISTS'}
+          [IO.File]::WriteAllText($file,$diag,[Text.UTF8Encoding]::new($false))
+          & node.exe $file
+          $ec=$LASTEXITCODE
+          Write-Host "MAT01_ROOT_DIAGNOSTIC_COMPLETE nodeExit=$ec"
+          exit $ec
           
