@@ -219,3 +219,19 @@ test('only one dropdown stays open and bottom actions are revealed without movin
  controller.close();assert.equal(menu.open,false);
  assert.match(css,/html\[data-theme\] \.est-card-menu\[open\]>summary[^{}]*\{margin:0;padding:0/);
 });
+
+test('MAT01 fourth tab and accepted compact cards coexist',()=>{
+ const out=renderEstimator('materials',{materialEstimatorMarkup:()=>'<section data-material-catalog>Материалы</section>'});
+ for(const code of ['calculator','prices','cards','materials'])assert.ok(out.includes('data-estimator-subtab="'+code+'"'));
+ assert.match(out,/data-material-catalog/);assert.doesNotMatch(out,/data-estimator-use-card|estimatorBridgePanel/);
+ assert.match(app,/estimatorBridgePanel=null;estimatorSubtab=choice;render\(\);/);
+ assert.match(app,/if\(estimatorSubtab==='materials'&&materialCatalogUI.editor\)materialCaptureOwnerForm\(\)/);
+});
+test('material session reset detaches old catalog data and pending forms',()=>{
+ const source=extract('function materialCatalogInitial(){','function materialRenderIfOpen(){');
+ const reset=extract('function ms1ResetSession(){','let crmTransferOpenLeadId');
+ const ctx={ms3Panel:null,ms1Initial:()=>({}),crmMastersInitial:()=>({}),ms1:{},crmMasters:{},estimatorBridgePanel:{}};
+ const result=runInNewContext(source+reset+";const old=materialCatalogUI;old.items=[{private:true}];old.editor={pendingSignature:'x'};old.authority='CLEAN';ms1ResetSession();({cleared:materialCatalogUI.items.length===0&&materialCatalogUI.editor===null&&materialCatalogUI.authority===null&&materialCatalogUI!==old,bridge:estimatorBridgePanel===null})",ctx);
+ assert.equal(result.cleared,true);assert.equal(result.bridge,true);
+ assert.match(app,/if\(s!==materialCatalogUI\)return;/);
+});

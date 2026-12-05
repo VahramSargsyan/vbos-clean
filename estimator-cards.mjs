@@ -28,7 +28,10 @@ function normalizeMaterials(value,AppError){
   const quantity=String(item.quantity??'').replace(',','.');
   if(!/^\d{1,5}(?:\.\d{1,3})?$/.test(quantity)||Number(quantity)<=0||Number(quantity)>100000)
    fail(AppError,400,'Материал '+name+': количество должно быть больше нуля (до 3 знаков).');
-  return {name,unit,section,quantity:Number(quantity).toFixed(3)};
+  const materialId=item.materialId==null||item.materialId===''?null:trimmed(item.materialId,40,'ID материала',AppError);
+  if(materialId&&!/^MAT-[0-9]{4}-[0-9]{4,12}$/.test(materialId))fail(AppError,400,'Некорректный ID материала.');
+  const sourceLineId=item.sourceLineId==null||item.sourceLineId===''?null:trimmed(item.sourceLineId,500,'ID строки',AppError);
+  return {name,unit,section,quantity:Number(quantity).toFixed(3),...(materialId?{materialId}:{}),...(sourceLineId?{sourceLineId}:{})};
  });
 }
 export function normalizeEstimatorCardDefinition(raw,{AppError}){
@@ -71,6 +74,52 @@ function projected(row){
   waterPoints:row.water_points,sewerPoints:row.sewer_points,notes:row.notes,
   recipeMode:row.recipe_mode,materials:row.materials,revision:row.revision};
 }
+// Optional catalog metadata. Missing MAT-01 schema is a supported legacy state.
+async function materialSourceMetadata(db,items,AppError){
+ const exists=(await db.query("SELECT to_regclass('public.mvp_material_source_refs') AS ref")).rows[0]?.ref;
+ if(!exists)return items;
+ const refs=(await db.query("SELECT f.card_key,f.source_line_id,f.original_name,f.base_unit,f.section,f.quantity::text,f.material_id,coalesce(m.redirect_to,m.material_id) AS canonical_id FROM public.mvp_material_source_refs f JOIN public.mvp_material_identities m USING(material_id) ORDER BY f.ref_id")).rows;
+ const linkedIds=[...new Set(items.filter(c=>c.recipeMode==='OWNER_OVERRIDE').flatMap(c=>c.materials.map(m=>m.materialId).filter(Boolean)))];
+ const canonical=new Map(linkedIds.length?(await db.query("SELECT material_id,coalesce(redirect_to,material_id) AS canonical_id FROM public.mvp_material_identities WHERE material_id=ANY($1::text[])",[linkedIds])).rows.map(x=>[x.material_id,x.canonical_id]):[]);
+ for(const card of items){
+  if(card.recipeMode==='SOURCE'&&card.sourceType==='SYSTEM'){
+   const rows=refs.filter(f=>f.card_key===card.cardKey);
+   if(!rows.length)continue;
+   if(rows.length!==card.materials.length)fail(AppError,409,'Неполная связь исходного рецепта с каталогом.');
+   card.materials=card.materials.map(m=>{
+    const matches=rows.filter(f=>f.original_name===m.name&&f.base_unit===m.unit&&Number(f.quantity)===Number(m.quantity));
+    if(matches.length!==1)fail(AppError,409,'Исходная связь рецепта не совпадает.');
+    const f=matches[0];return {...m,section:f.section,materialId:f.material_id,canonicalMaterialId:f.canonical_id,sourceLineId:f.source_line_id};
+   });
+  }else if(card.recipeMode==='OWNER_OVERRIDE'){
+   card.materials=card.materials.map((m,i)=>{
+    if(m.materialId&&!canonical.has(m.materialId))fail(AppError,409,'Исторический ID связанного материала отсутствует.');
+    return {...m,...(m.materialId?{canonicalMaterialId:canonical.get(m.materialId)}:{}),sourceLineId:m.sourceLineId||'OWNER:'+card.cardKey+':'+card.revision+':'+i};
+   });
+  }
+ }
+ return items;
+}
+async function lockLinkedRecipeAuthority(db,materials,AppError){
+ if(materials.some(m=>m.materialId)){
+  const exists=(await db.query("SELECT to_regclass('public.mvp_material_authority') AS ref")).rows[0]?.ref;
+  if(!exists)fail(AppError,409,'Каталог материалов не установлен.');
+  const phase=(await db.query("SELECT phase FROM public.mvp_material_authority WHERE id=1 FOR SHARE")).rows[0]?.phase;
+  if(phase!=='CLEAN')fail(AppError,409,'Запись связанных рецептов пока закрыта.');
+  // Same order as catalog writer: authority -> material lock -> estimator lock.
+  await db.query('SELECT pg_advisory_xact_lock(20261202,4801)');
+ }
+}
+async function validateLinkedRecipe(db,materials,AppError){
+ const lines=new Set();
+ for(const m of materials){
+  if(m.sourceLineId){if(lines.has(m.sourceLineId))fail(AppError,400,'Повтор ID строки рецепта.');lines.add(m.sourceLineId);}
+  if(!m.materialId)continue;
+  if(!m.sourceLineId)fail(AppError,400,'Для связи нужен стабильный ID строки.');
+  const row=(await db.query("SELECT c.base_unit,c.status FROM public.mvp_material_identities h JOIN public.mvp_material_identities c ON c.material_id=coalesce(h.redirect_to,h.material_id) WHERE h.material_id=$1",[m.materialId])).rows[0];
+  if(!row||row.status!=='active'||row.base_unit!==m.unit)fail(AppError,409,'Связь материала и единицы требует проверки.');
+ }
+}
 export async function estimatorCardsRead({pool,AppError}){
  try{
   const rows=(await pool.query('SELECT * FROM public.mvp_estimator_cards ORDER BY source_type,display_name,card_key LIMIT 500')).rows;
@@ -85,14 +134,14 @@ export async function estimatorCardsRead({pool,AppError}){
   });
   const users=rows.filter(x=>x.source_type==='USER').map(x=>({...projected(x),
    materialStatus:x.materials.length?'READY':'NOT_CONFIGURED'}));
-  return {ready:true,version:'EST_CARDS_01',items:systems.concat(users)};
+  return {ready:true,version:'EST_CARDS_01',items:await materialSourceMetadata(pool,systems.concat(users),AppError)};
  }catch(e){
   if(e.code==='42P01'||e.code==='42703')fail(AppError,503,'Редактор карточек ещё не установлен в TEST PostgreSQL.');
   throw e;
  }
 }
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
-export async function estimatorCardAction({pool,type,p,key,AppError}){
+export async function estimatorCardAction({pool,type,p,key,AppError,transactionClient=null}){
  if(!['estimator_card_save','estimator_card_archive','estimator_card_reset'].includes(type))
   fail(AppError,404,'Неизвестная операция карточки.');
  const inputKey=String(p?.cardKey||'').trim();
@@ -110,16 +159,17 @@ export async function estimatorCardAction({pool,type,p,key,AppError}){
   // SOURCE means preserving the immutable, built-in source recipe.
   normalized.definition.materials=[];
  }
- const digest=hash(normalized),client=await pool.connect();
+ const digest=hash(normalized),client=transactionClient??await pool.connect();
  try{
-  await client.query('BEGIN');
+  if(!transactionClient)await client.query('BEGIN');
   const claim=await client.query('INSERT INTO public.mvp_estimator_card_requests(request_key,action,payload_sha256) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING request_key',
    [key,type,digest]);
   if(!claim.rowCount){
    const old=(await client.query('SELECT action,payload_sha256,response FROM public.mvp_estimator_card_requests WHERE request_key=$1',[key])).rows[0];
    if(!old||old.action!==type||old.payload_sha256!==digest)fail(AppError,409,'Ключ сохранения уже использован для другой карточки.');
-   await client.query('COMMIT');return {...old.response,deduplicated:true};
+   if(!transactionClient)await client.query('COMMIT');return {...old.response,deduplicated:true};
   }
+  if(definition)await lockLinkedRecipeAuthority(client,definition.materials,AppError);
   await client.query('SELECT pg_advisory_xact_lock(20261114,3501)');
   let current=null;
   if(cardKey){
@@ -134,6 +184,14 @@ export async function estimatorCardAction({pool,type,p,key,AppError}){
   }
   let stored;
   if(type==='estimator_card_save'){
+   await validateLinkedRecipe(client,definition.materials,AppError);
+   // Old unlinked recipes remain supported; linked metadata is never implicitly stripped.
+   if(current?.recipe_mode==='OWNER_OVERRIDE'&&definition.recipeMode==='OWNER_OVERRIDE'){
+    const next=new Map(definition.materials.filter(m=>m.sourceLineId).map(m=>[m.sourceLineId,m]));
+    for(const m of current.materials||[]){
+     if(m.materialId&&next.has(m.sourceLineId)&&!next.get(m.sourceLineId).materialId)fail(AppError,409,'Связь материала нельзя удалить неявно.');
+    }
+   }
    const existing=await client.query('SELECT card_key,category,display_name FROM public.mvp_estimator_cards WHERE status=$1 AND category=$2 AND lower(display_name)=lower($3) AND card_key<>$4 LIMIT 1',
     ['active',definition.category,definition.displayName,cardKey]);
    if(existing.rowCount)fail(AppError,409,'Уже есть карточка с таким названием и категорией.');
@@ -173,12 +231,12 @@ export async function estimatorCardAction({pool,type,p,key,AppError}){
   const result={saved:true,cardKey:stored.card_key,revision:stored.revision,status:stored.status,
    sourceType:stored.source_type};
   await client.query('UPDATE public.mvp_estimator_card_requests SET response=$2::jsonb WHERE request_key=$1',[key,JSON.stringify(result)]);
-  await client.query('COMMIT');
+  if(!transactionClient)await client.query('COMMIT');
   return result;
  }catch(error){
-  await client.query('ROLLBACK').catch(()=>{});
+  if(!transactionClient)await client.query('ROLLBACK').catch(()=>{});
   if(error.code==='23505'||error.code==='23514')fail(AppError,409,'Конфликт имени или свойств карточки. Проверь данные и обнови экран.');
   if(error.code==='42P01'||error.code==='42703')fail(AppError,503,'Редактор карточек ещё не установлен в TEST PostgreSQL.');
   throw error;
- }finally{client.release();}
+ }finally{if(!transactionClient)client.release();}
 }
