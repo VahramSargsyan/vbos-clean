@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   qualify:
-    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == 1 && github.event.head_commit.message == 'ci(mat01): final Windows qualification 1'"
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == 1 && github.event.head_commit.message == 'ci(mat01): final Windows qualification 2'"
     runs-on: windows-2025
     timeout-minutes: 25
     steps:

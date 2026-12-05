@@ -8,3 +8,7 @@ execution or rollback is qualified by this package. RELEASE_DISABLED remains.
 
 PowerShell 7 (pwsh.exe) must already be available on PATH. If missing or unverified,
 the launcher stops safely; no automatic installation or legacy PowerShell fallback.
+
+The synthetic PostgreSQL cluster uses a newly created, checked ASCII-only path
+under the existing user profile's AppData\Local. If this location cannot be
+verified, stop; no alternate directory, ACL change or private operation.
