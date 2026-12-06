@@ -24,6 +24,7 @@ import {estimatorCardsRead,estimatorCardAction} from './estimator-cards.mjs';
 import {estimatorPricebookRead,estimatorPricebookAction} from './estimator-pricebook.mjs';
 import {materialCatalogPage,materialCatalogDetail,materialCatalogLookup} from './material-catalog-read.mjs';
 import {commitMaterialPurchase} from './material-catalog-purchase.mjs';
+import {receiptImport} from './receipt-import.mjs';
 import {materialCatalogAction,materialCatalogBulkImport} from './material-catalog-actions.mjs';
 import {createLeadForExistingClient} from './crm-lead-intake.mjs';
 import {readFileSync} from 'node:fs';
@@ -785,7 +786,7 @@ async function handler(req,res){
    if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError}));
    // MAT-01: owner-only catalog reads and purchase registration; no automatic activation.
    if((req.method==='GET'&&['/api/estimator/materials','/api/estimator/materials/detail','/api/estimator/materials/lookup'].includes(pathname))||
-      (req.method==='POST'&&['/api/estimator/materials/purchase','/api/estimator/materials/action','/api/estimator/materials/import/preview','/api/estimator/materials/import/confirm'].includes(pathname))){
+      (req.method==='POST'&&['/api/estimator/materials/purchase','/api/estimator/materials/action','/api/estimator/materials/import/preview','/api/estimator/materials/import/confirm','/api/estimator/materials/receipts/import/preview','/api/estimator/materials/receipts/import/confirm'].includes(pathname))){
     try{
      const authorizeOwner=()=>sessionValid(req);
      if(req.method==='GET'){
@@ -798,6 +799,7 @@ async function handler(req,res){
      const bulk=pathname.includes('/import/');
      const body=await readBody(req,bulk?140000:500000);
      const actorId=await ownerLogin();
+     if(pathname.includes('/receipts/import/'))return json(res,200,await receiptImport({pool,authorizeOwner,actorId,mode:pathname.endsWith('/confirm')?'confirm':'preview',body}));
      if(bulk)return json(res,200,await materialCatalogBulkImport({pool,authorizeOwner,actorId,mode:pathname.endsWith('/confirm')?'confirm':'preview',body}));
      if(pathname.endsWith('/action'))return json(res,200,await materialCatalogAction({pool,authorizeOwner,actorId,requestKey:body.requestKey,type:body.type,payload:body.payload}));
      return json(res,200,await commitMaterialPurchase({pool,authorizeOwner,actorId,requestKey:body.requestKey,raw:body.payload}));

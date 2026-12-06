@@ -977,7 +977,8 @@ async function mountMaterialBulk(){
   const mod=await import('/services-bulk-import-view.mjs');
   if(s!==materialCatalogUI||slot!==$('#materialBulkMount'))return;
   if(!s.bulkRoot){s.bulkRoot=document.createElement('section');s.bulkRoot.className='card';s.bulkPanel=mod.mountBulkImport(s.bulkRoot,{domain:'materials',save:(path,body)=>api(path,body),isAllowed:()=>s===materialCatalogUI&&s.authority==='CLEAN'&&tab==='estimator'&&estimatorSubtab==='materials',onImported:()=>{if(s===materialCatalogUI)void loadMaterialCatalog(false);}});}
-  slot.append(s.bulkRoot);s.bulkPanel.setAllowed(s.authority==='CLEAN'&&!s.loading);
+  if(!s.receiptRoot){s.receiptRoot=document.createElement('section');s.receiptRoot.className='card';s.receiptPanel=mod.mountBulkImport(s.receiptRoot,{domain:'receipts',save:(path,body)=>api(path,body),isAllowed:()=>s===materialCatalogUI&&s.authority==='CLEAN'&&tab==='estimator'&&estimatorSubtab==='materials',onImported:()=>{if(s===materialCatalogUI)void loadMaterialCatalog(false);}});}
+  slot.append(s.bulkRoot,s.receiptRoot);s.bulkPanel.setAllowed(s.authority==='CLEAN'&&!s.loading);s.receiptPanel.setAllowed(s.authority==='CLEAN'&&!s.loading);
  }catch(e){if(slot===$('#materialBulkMount'))slot.textContent='Импорт недоступен: '+String(e.message||e);}
 }
 function materialEstimatorMarkup(){

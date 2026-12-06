@@ -53,11 +53,12 @@ export function normalizePurchase(raw){
  const content=hash([supplierId,date,number,currency,total.s,lines.map(l=>[l.position,l.originalName.normalize('NFC').trim(),l.purchaseUnit,l.quantity,l.unitPrice,l.discount,l.tax,l.taxTreatment,l.lineTotal])]);
  return {document,content,payload:hash(document)};
 }
-export async function commitMaterialPurchase({pool,authorizeOwner,actorId,requestKey,raw}){
+export async function commitMaterialPurchase({pool,authorizeOwner,actorId,requestKey,raw,receiptImport=null}){
  if(typeof authorizeOwner!=='function'||await authorizeOwner()!==true)fail(403,'OWNER_REQUIRED');
  const actor=key(actorId);
  if(!uuid(requestKey))fail(400,'INVALID_REQUEST_KEY');
- const {document:d,content,payload}=normalizePurchase(raw);
+ const {document:d,content,payload:rawPayload}=normalizePurchase(raw);
+ const payload=receiptImport?hash([rawPayload,receiptImport.context]):rawPayload;
  const c=await pool.connect();
  try{
   await c.query('BEGIN');
@@ -70,10 +71,12 @@ export async function commitMaterialPurchase({pool,authorizeOwner,actorId,reques
    if(prior.actor_id!==actor||prior.operation!=='purchase_commit'||prior.payload_sha256!==payload)fail(409,'REQUEST_KEY_CONFLICT');
    await c.query('COMMIT');return {...prior.response,deduplicated:true};
   }
+  if(receiptImport)await receiptImport.validate(c);
   const duplicates=(await c.query(
    'SELECT purchase_id,content_sha256,evidence_sha256,document_number,supplier_id,document_date::text AS document_date FROM public.mvp_material_purchases WHERE evidence_sha256=$1 OR (supplier_id=$2 AND document_date=$3 AND document_number=$4) OR content_sha256=$5',
    [d.evidenceSha256,d.supplierId,d.date,d.number,content])).rows;
   if(duplicates.length){
+   if(receiptImport)fail(409,'PURCHASE_ALREADY_REGISTERED_REVIEW');
    const authoritative=duplicates.filter(x=>x.evidence_sha256===d.evidenceSha256||(d.number!==null&&x.supplier_id===d.supplierId&&x.document_date===d.date&&x.document_number===d.number));
    if(authoritative.length!==1||duplicates.length!==1||authoritative[0].content_sha256!==content)fail(409,'DUPLICATE_REVIEW_REQUIRED');
    const existingLines=(await c.query('SELECT position,matched_material_id,offer_id,pack_revision FROM public.mvp_material_purchase_lines WHERE purchase_id=$1 ORDER BY position',[authoritative[0].purchase_id])).rows;
@@ -95,7 +98,7 @@ export async function commitMaterialPurchase({pool,authorizeOwner,actorId,reques
    }else if(l.purchaseUnit!==m.base_unit)fail(409,'PACK_MAPPING_REVIEW_REQUIRED');
    await c.query('INSERT INTO public.mvp_material_purchase_lines(purchase_id,supplier_id,position,original_name,matched_material_id,canonical_material_id,base_unit,purchase_unit,quantity,factor,unit_price,discount,tax,tax_treatment,line_total,offer_id,pack_revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)',[purchaseId,d.supplierId,l.position,l.originalName,m.material_id,m.canonical_id,m.base_unit,l.purchaseUnit,l.quantity,factor,l.unitPrice,l.discount,l.tax,l.taxTreatment,l.lineTotal,l.offerId,l.packRevision]);
   }
-  const response={saved:true,purchaseId,deduplicated:false};
+  const response={saved:true,purchaseId,deduplicated:false,...(receiptImport?{receiptImport:receiptImport.context}:{})};
   await c.query("INSERT INTO public.mvp_material_requests(request_key,actor_id,operation,payload_sha256,response) VALUES($1,$2,'purchase_commit',$3,$4)",[requestKey,actor,payload,JSON.stringify(response)]);
   await c.query('COMMIT');return response;
  }catch(e){try{await c.query('ROLLBACK');}catch{} throw e;}finally{c.release();}
