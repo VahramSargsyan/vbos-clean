@@ -1,12 +1,11 @@
 // Release-specific, transient, owner-supervised MAT-01 install only.
 import {randomBytes} from 'node:crypto';
-import {prepareMaterialSnapshot,executeNativeMaterialImport,snapshotManifest} from './material-catalog-import.mjs';
+import {prepareMaterialSnapshot,executeNativeMaterialImport,verifyNativeInstalled,snapshotManifest} from './material-catalog-import.mjs';
 import {privatePacketDigest} from './material-catalog-private-guard.mjs';
 import {nativeHash,nativePolicy,requireNativePolicy,nativeProtectedPreview,openNativePool,nativeBoundary} from './material-catalog-native-policy.mjs';
 const error=(status,code)=>Object.assign(Error('MAT01_NATIVE_'+code),{status});
 const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join('|')===keys.slice().sort().join('|');
 const need=(ok,status,code)=>{if(!ok)throw error(status,code);};
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function parseNativePacket(text,policy){
  need(typeof text==='string'&&Buffer.byteLength(text,'utf8')<=1024*1024&&text.isWellFormed(),400,'PACKET_SIZE');
  const match=/^\uFEFF?MAT01_PRIVATE_DRAFT_V1\r?\nSHA256=([a-f0-9]{64})\r?\n([\s\S]+)$/.exec(text);
@@ -22,25 +21,27 @@ export function parseNativePacket(text,policy){
  return {packet,packetDigest:privatePacketDigest(packet),sourceSystem:prepared.sourceSystem,asOf:prepared.asOf,sourceCommit:envelope.sourceCommit,bodySha256:match[1]};
 }
 export function createNativeInstaller({connectionString,verifyPassword,clock=Date.now}){
- let staged=null,busy=false,unknown=false,attempts=0,attemptWindow=0;
+ let staged=null,timer=null,busy=false,unknown=false,attempts=0,attemptWindow=0;
+ function clear(){staged=null;if(timer)clearTimeout(timer);timer=null;}
  function policy(){try{const p=nativePolicy(connectionString);need(p,503,'RELEASE_DISABLED');return p;}catch(e){if(e.status)throw e;throw error(503,'RELEASE_UNAVAILABLE');}}
- function expire(){if(staged&&staged.expiresAt<=clock())staged=null;}
+ function expire(){if(staged&&staged.expiresAt<=clock())clear();}
  function sameSession(s,session,owner){return s?.sessionHash===nativeHash(session)&&s.owner===owner;}
  async function status(){const p=policy();try{return await nativeProtectedPreview(connectionString,p);}catch{throw error(409,'PREFLIGHT_BLOCKED');}}
  async function preview({body,session,owner}){
   const p=policy();expire();
   need(!busy,409,'BUSY');need(exact(body,['text'])&&typeof session==='string'&&typeof owner==='string'&&owner,400,'REQUEST');
-  staged=null;busy=true;
+  clear();busy=true;
   try{
    const parsed=parseNativePacket(body.text,p);
    const state=await nativeProtectedPreview(connectionString,p);
-   if(state.installed){unknown=false;return {state:'installed',...state};}
+   if(state.installed){const verified=await verifyNativeInstalled({packet:parsed.packet,policy:p,connectionString});unknown=false;return verified;}
    unknown=false;
    const expiresAt=Math.min(Date.parse(p.m.expiresAt),clock()+300000);
    const challenge=randomBytes(32).toString('hex');
    const manifest={sourceCommit:p.sourceCommit,sourcePacketCommit:parsed.sourceCommit,packetSha256:parsed.packetDigest,envelopeSha256:parsed.bodySha256,target:p.m.target,importKey:p.m.importKey,protectedSha256:p.m.protectedSha256,recoveryReceiptSha256:p.m.recoveryReceiptSha256,fenceReceiptSha256:p.m.fenceReceiptSha256,expiresAt:new Date(expiresAt).toISOString(),action:'MAT01_INSTALL_BLOCKED'};
    const previewDigest=privatePacketDigest(manifest);
    staged={...parsed,policy:p,challenge,previewDigest,sessionHash:nativeHash(session),owner,expiresAt};
+   timer=setTimeout(clear,Math.max(0,expiresAt-clock()));timer.unref();
    return {state:'preview',challenge,previewDigest,manifest,sourceSystem:parsed.sourceSystem,asOf:parsed.asOf,counts:{historical:29,canonical:28,refs:84},authority:'BLOCKED'};
   }catch(e){if(e.status)throw e;throw error(409,'PREFLIGHT_BLOCKED');}finally{busy=false;}
  }
@@ -51,7 +52,7 @@ export function createNativeInstaller({connectionString,verifyPassword,clock=Dat
   const s=staged;
   need(s&&sameSession(s,session,owner)&&body.challenge===s.challenge&&body.previewDigest===s.previewDigest&&s.policy.manifestSha256===p.manifestSha256&&s.policy.sourceCommit===p.sourceCommit,409,'CONFIRMATION');
   // Consume before any await; even bad password requires a new preview.
-  staged=null;busy=true;
+  clear();busy=true;
   try{
    const now=clock();if(now-attemptWindow>=60000){attemptWindow=now;attempts=0;}
    need(attempts<6,429,'RATE_LIMIT');

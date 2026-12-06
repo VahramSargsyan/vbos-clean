@@ -60,7 +60,7 @@ export async function nativeProtectedPreview(connectionString,p){
    need(r.length===1&&r[0].import_key===p.m.importKey&&proof?.nativeManifestSha256===p.manifestSha256&&proof?.sourceCommit===p.sourceCommit,'TARGET_OCCUPIED');
    const authority=(await c.query('SELECT phase FROM public.mvp_material_authority WHERE id=1')).rows[0]?.phase;
    need(authority==='BLOCKED','AUTHORITY');
-   await c.query('COMMIT');return {installed:true,importKey:p.m.importKey,authority:'BLOCKED'};
+   await c.query('COMMIT');return {installed:true,needsReadback:true,importKey:p.m.importKey,authority:'BLOCKED'};
   }
   const before=await protectedState(c);need(before===p.m.protectedSha256,'PROTECTED_DRIFT');
   await c.query('COMMIT');return {installed:false};
