@@ -4,7 +4,8 @@ import {createHash} from 'node:crypto';
 import {Pool} from 'pg';
 import {TLSSocket,checkServerIdentity} from 'node:tls';
 import {exactPrivateSource,protectedState,materialLaneCount,requireCleanMarkers} from './material-catalog-private-guard.mjs';
-const REAL_RELEASE=Object.freeze({manifestSha256:"6e9af91b51a3d33dbb616251476d51adac60546f4dc1d25db8a0961a0d30d6ed",target:Object.freeze({"project":"proud-hat-90291191","branch":"br-crimson-hat-b9kwg7n6","endpoint":"ep-withered-star-b9k7o59n","host":"ep-withered-star-b9k7o59n.c-7.eu-central-1.aws.neon.tech","database":"vbos_mvp_clean","role":"vbos_mywork_test_owner"})});
+// Retired by owner scope reset. No real installer release can be admitted.
+const REAL_RELEASE=null;
 const err=code=>{throw Error('MAT01_NATIVE_'+code);};
 const need=(x,code)=>{if(!x)err(code);};
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);

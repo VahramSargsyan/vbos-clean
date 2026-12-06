@@ -2,7 +2,7 @@ name: RECEIPT IMPORT V1 bounded disposable qualification
 on:
   push:
     branches: [feature/receipt-import-v1-20261206]
-    paths: [.github/workflows/receipt-import-v1-20261206.yml, receipt-import.mjs, material-catalog-purchase.mjs, tests/receipt-import.test.mjs, tests/material-catalog-http.pg.e2e.mjs, server.mjs, public/services-bulk-import-view.mjs, public/app.js, material-catalog-native-policy.mjs, material-catalog-native-install.mjs, material-catalog-import.mjs, tests/material-catalog-native-install.pg.e2e.mjs, public/mat01-install.html, public/mat01-install-view.mjs]
+    paths: [material-reference-prices.mjs, migrations/material_reference_prices_v1_CANDIDATE.sql, .github/workflows/receipt-import-v1-20261206.yml, receipt-import.mjs, material-catalog-purchase.mjs, tests/receipt-import.test.mjs, tests/material-catalog-http.pg.e2e.mjs, server.mjs, public/services-bulk-import-view.mjs, public/app.js, material-catalog-native-policy.mjs, material-catalog-native-install.mjs, material-catalog-import.mjs, tests/material-catalog-native-install.pg.e2e.mjs, public/mat01-install.html, public/mat01-install-view.mjs]
 permissions:
   contents: read
 concurrency:
@@ -56,6 +56,7 @@ jobs:
           NODE
           npm run test:e2e
           MAT01_NATIVE_TEST_DATABASE_URL=postgresql://postgres:synthetic_receipt_only@127.0.0.1:5432/vbos_material_native_ci node tests/material-catalog-native-install.pg.e2e.mjs
+          # The former installer is retired; its HTTP slot now verifies reference-price import and route denial.
           # Existing signed transaction core changed: rerun only its exact PG test
           # in a fresh DB named as its original hard guard requires.
           node --input-type=module <<'NODE'

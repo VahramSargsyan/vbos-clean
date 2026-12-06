@@ -1,3 +1,13 @@
+# CURRENT SCOPE — MAT-01 SIMPLE / 2026-12-07
+
+Owner retired the special native installation mechanism. The historical full-catalog migration plan below remains history, not an active release authorization. Do not apply it for the simple reference price list.
+
+- New versioned additive migration: `material_reference_prices_v1_CANDIDATE.sql`. Two new tables only, no existing schema or business rows changed. Existing reference price list (name/unit/AMD) and atomic package receipts are independent of the uninstalled MAT purchase/identity catalog and estimator/Finance authorities.
+- Preflight: exact target, both new tables absent or exact compatible empty schema, current recovery evidence applicable to affected scope, no conflicting writers, owner exact migration/release approval. Run repository-owned migration transaction through authorized release path, not manual structural editing. No startup DDL. Verify table definitions/constraints, existing protected inventory/data unchanged, no MAT authority activation. Rehearse in disposable PostgreSQL 17. Code rollback to prior working source retains reference rows and receipts. Do not restore entire database or drop populated tables; destructive reversal separately authorized only after preservation. No real bulk write until owner explicitly confirms preview in VBOS.
+- Historical native installer routes/assets removed from serving, real manifest pin retired; former source and prior tests remain in Git history. Useful catalog/identity/purchase modules remain unchanged and their original authority gate is not activated. No password/ENV changes needed for candidate. Existing manifest binding is inert with retired source, cleanup separately only if authorized.
+
+---
+
 # MAT-01 / Material Catalog V1 — MIGRATION_PLAN (candidate, not authorized)
 
 Status: PARTIAL / DESIGN + PURE CONTRACT / NO EXECUTABLE DDL OR IMPORT YET. This is the migration companion to the existing README EST-CARDS-01 / EST-PRICES-01 continuation, not a separate delivery task.

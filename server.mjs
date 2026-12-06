@@ -25,7 +25,7 @@ import {estimatorPricebookRead,estimatorPricebookAction} from './estimator-price
 import {materialCatalogPage,materialCatalogDetail,materialCatalogLookup} from './material-catalog-read.mjs';
 import {commitMaterialPurchase} from './material-catalog-purchase.mjs';
 import {receiptImport} from './receipt-import.mjs';
-import {createNativeInstaller} from './material-catalog-native-install.mjs';
+import {materialPricesRead,materialPricesImport} from './material-reference-prices.mjs';
 import {materialCatalogAction,materialCatalogBulkImport} from './material-catalog-actions.mjs';
 import {createLeadForExistingClient} from './crm-lead-intake.mjs';
 import {readFileSync} from 'node:fs';
@@ -89,7 +89,6 @@ const CLAIM_TOKEN_SHA256 = process.env.CLAIM_TOKEN_SHA256 || '';
 if(!process.env.DATABASE_URL || COOKIE_KEY.length<40 || !/^[0-9a-f]{64}$/.test(CLAIM_TOKEN_SHA256)) throw Error('MVP_REQUIRED_SERVER_SECRETS_MISSING');
 const attempts = new Map();
 const originPolicy = process.env.ALLOWED_ORIGIN || '';
-const nativeInstaller=createNativeInstaller({connectionString:process.env.DATABASE_URL,verifyPassword});
 const files = {
  '/': ['text/html; charset=utf-8',readFileSync(new URL('./public/index.html',import.meta.url))],
  '/app.js': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/app.js',import.meta.url))],
@@ -100,8 +99,6 @@ const files = {
  '/material-catalog-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-view.mjs',import.meta.url))],
  '/material-catalog-owner-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-owner-view.mjs',import.meta.url))],
  '/services-bulk-import-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/services-bulk-import-view.mjs',import.meta.url))],
- '/mat01-install': ['text/html; charset=utf-8',readFileSync(new URL('./public/mat01-install.html',import.meta.url))],
- '/mat01-install-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/mat01-install-view.mjs',import.meta.url))],
  '/engineering-preview.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/engineering-preview.mjs',import.meta.url))],
  '/engineering-preview.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/engineering-preview.css',import.meta.url))],
  '/engineering-calculator.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/engineering-calculator.css',import.meta.url))],
@@ -788,20 +785,13 @@ async function handler(req,res){
    }
    if(pathname==='/api/estimates'&&req.method==='GET')return json(res,200,await estimateRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));
    if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError}));
-   // Temporary MAT-01 installation boundary; never auto-executes at startup.
-   if(pathname==='/api/mat01/install/status'&&req.method==='GET'){
-    try{const state=await nativeInstaller.status();return json(res,200,{...state,csrf:financeCsrfForValidatedSession(getCookies(req).vbos_sid,COOKIE_KEY)});}
-    catch(e){throw new AppError(e.status||503,e.status?e.message:'MAT01_NATIVE_RELEASE_UNAVAILABLE');}
-   }
-   if(req.method==='POST'&&['/api/mat01/install/preview','/api/mat01/install/confirm'].includes(pathname)){
-    if(!financeStrictSameOrigin(req)||!verifyFinanceCsrfForValidatedSession(req.headers['x-vbos-csrf'],getCookies(req).vbos_sid,COOKIE_KEY))throw new AppError(403,'MAT01_NATIVE_ORIGIN_CSRF');
-    req.setEncoding('utf8');const body=await readBody(req,2*1024*1024);
-    try{
-     const owner=await ownerLogin(),session=getCookies(req).vbos_sid;
-     if(!owner)throw new AppError(403,'OWNER_REQUIRED');
-     const run=pathname.endsWith('/confirm')?nativeInstaller.confirm:nativeInstaller.preview;
-     return json(res,200,await run({body,session,owner}));
-    }catch(e){throw new AppError(e.status||503,e.status?e.message:'MAT01_NATIVE_RELEASE_UNAVAILABLE');}
+   // Simple material reference prices; existing owner session and origin boundary.
+   if(pathname==='/api/estimator/material-prices'&&req.method==='GET')
+    return json(res,200,await materialPricesRead({pool,params:new URL(req.url,'http://localhost').searchParams,AppError}));
+   if(req.method==='POST'&&['/api/estimator/material-prices/import/preview','/api/estimator/material-prices/import/confirm'].includes(pathname)){
+    if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    req.setEncoding('utf8');const body=await readBody(req,140000);
+    return json(res,200,await materialPricesImport({pool,body,mode:pathname.endsWith('/confirm')?'confirm':'preview',authorizeOwner:()=>sessionValid(req),AppError}));
    }
    // MAT-01: owner-only catalog reads and purchase registration; no automatic activation.
    if((req.method==='GET'&&['/api/estimator/materials','/api/estimator/materials/detail','/api/estimator/materials/lookup'].includes(pathname))||

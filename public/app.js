@@ -99,7 +99,7 @@ const crmMastersInitial=()=>({items:[],loaded:false,loading:false,error:'',q:'',
 let crmMasters=crmMastersInitial();
 const ms1Initial=()=>({q:'',status:'available',category:'',serviceId:'',items:[],loaded:false,loading:false,error:'',nextCursor:null,hasMore:false,reference:null,openId:'',detail:null,linkedServices:[],newOpen:false,writeEnabled:false,seq:0});
 let ms1=ms1Initial();
-function ms1ResetSession(){if(ms3Panel){ms3Panel.unmount();ms3Panel=null;}ms1=ms1Initial();crmMasters=crmMastersInitial();estimatorBridgePanel=null;materialCatalogUI.bulkPanel?.unmount();materialCatalogUI=materialCatalogInitial();}
+function ms1ResetSession(){if(ms3Panel){ms3Panel.unmount();ms3Panel=null;}ms1=ms1Initial();crmMasters=crmMastersInitial();estimatorBridgePanel=null;materialCatalogUI.bulkPanel?.unmount();materialCatalogUI.receiptPanel?.unmount();materialCatalogUI.pricePanel?.unmount();materialCatalogUI=materialCatalogInitial();}
 let crmTransferOpenLeadId=null;
 let myWork={snapshot:null,loading:false,loaded:false,selectedOrderId:'',error:''};
 let dailyA1=null;
@@ -972,19 +972,24 @@ async function materialReviewProposal(type,id){
 }
 
 async function mountMaterialBulk(){
- const s=materialCatalogUI,slot=$('#materialBulkMount');if(!slot)return;
+ const s=materialCatalogUI,priceSlot=$('#materialPriceMount'),slot=$('#materialBulkMount');if(!priceSlot&&!slot)return;
  try{
   const mod=await import('/services-bulk-import-view.mjs');
-  if(s!==materialCatalogUI||slot!==$('#materialBulkMount'))return;
+  if(s!==materialCatalogUI)return;
+  if(priceSlot&&priceSlot===$('#materialPriceMount')){
+   if(!s.priceRoot){s.priceRoot=document.createElement('section');s.priceRoot.className='card';s.pricePanel=mod.mountMaterialPriceList(s.priceRoot,{load:path=>api(path),save:(path,body)=>api(path,body),isAllowed:()=>s===materialCatalogUI&&tab==='estimator'&&estimatorSubtab==='materials'});}
+   priceSlot.append(s.priceRoot);
+  }
+  if(!slot||slot!==$('#materialBulkMount'))return;
   if(!s.bulkRoot){s.bulkRoot=document.createElement('section');s.bulkRoot.className='card';s.bulkPanel=mod.mountBulkImport(s.bulkRoot,{domain:'materials',save:(path,body)=>api(path,body),isAllowed:()=>s===materialCatalogUI&&s.authority==='CLEAN'&&tab==='estimator'&&estimatorSubtab==='materials',onImported:()=>{if(s===materialCatalogUI)void loadMaterialCatalog(false);}});}
   if(!s.receiptRoot){s.receiptRoot=document.createElement('section');s.receiptRoot.className='card';s.receiptPanel=mod.mountBulkImport(s.receiptRoot,{domain:'receipts',save:(path,body)=>api(path,body),isAllowed:()=>s===materialCatalogUI&&s.authority==='CLEAN'&&tab==='estimator'&&estimatorSubtab==='materials',onImported:()=>{if(s===materialCatalogUI)void loadMaterialCatalog(false);}});}
   slot.append(s.bulkRoot,s.receiptRoot);s.bulkPanel.setAllowed(s.authority==='CLEAN'&&!s.loading);s.receiptPanel.setAllowed(s.authority==='CLEAN'&&!s.loading);
- }catch(e){if(slot===$('#materialBulkMount'))slot.textContent='Импорт недоступен: '+String(e.message||e);}
+ }catch(e){if(slot&&slot===$('#materialBulkMount'))slot.textContent='Импорт недоступен: '+String(e.message||e);if(priceSlot&&priceSlot===$('#materialPriceMount'))priceSlot.textContent='Прайс недоступен: '+String(e.message||e);}
 }
 function materialEstimatorMarkup(){
  const s=materialCatalogUI;
  if(s.editor&&s.forms)return s.forms.ownerFormsMarkup(s);
- return s.module?(s.authority==='CLEAN'&&!s.detail?'<div id="materialBulkMount"></div>':'')+s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>';
+ return (!s.detail?'<div id="materialPriceMount"></div>':'')+(s.module?(s.authority==='CLEAN'&&!s.detail?'<div id="materialBulkMount"></div>':'')+s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>');
 }
 var estimatorCardState={loaded:false,loading:false,error:'',items:[],editor:null,requestKey:null,saving:false};
 function estimatorCardCatalog(){return estimatorCardState.loaded?estimatorCardState.items:[];}

@@ -1,32 +1,33 @@
 // Native controls and textContent: imported values are never HTML.
 export function mountBulkImport(root,{save,onImported,isAllowed,domain='services'}){
  if(domain==='receipts')return mountReceipt(root,{save,onImported,isAllowed});
- const material=domain==='materials';const endpoint=material?'/api/estimator/materials/import':'/api/masters/services/import',kind=material?'materials_bulk_v1':'services_bulk_v1';
+ const material=domain==='materials',prices=domain==='prices';const endpoint=prices?'/api/estimator/material-prices/import':material?'/api/estimator/materials/import':'/api/masters/services/import',kind=prices?'material_prices_bulk_v1':material?'materials_bulk_v1':'services_bulk_v1';
  const el=(tag,text,parent=root)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;parent.append(x);return x;};
- const box=el('details');el('summary',material?'Массовый импорт материалов (JSON)':'Массовый импорт услуг (JSON)',box);
- const file=el('input',undefined,box);file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label',material?'Файл импорта материалов':'Файл импорта услуг');
+ const box=el('details');el('summary',prices?'Загрузить цены материалов (JSON)':material?'Массовый импорт материалов (JSON)':'Массовый импорт услуг (JSON)',box);
+ if(prices){el('p','До 100 строк за раз. Название + единица определяют запись; цена в AMD. Повтор файла не создаёт дублей.',box);el('pre',JSON.stringify({version:1,operation:'material_prices.upsert',rows:[{name:'Труба PEX 16',unit:'м',priceAMD:'500'}]},null,2),box);}
+ const file=el('input',undefined,box);file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label',prices?'Файл цен материалов':material?'Файл импорта материалов':'Файл импорта услуг');
  const check=el('button','Проверить файл / результат',box);check.type='button';
- const status=el('p',material?'Только новые материалы. Действующие записи не изменяются.':'Только новые услуги. Материалы пока заблокированы.',box);status.setAttribute('role','status');
+ const status=el('p',prices?'Проверь новые и изменённые цены. Запись только после подтверждения.':material?'Только новые материалы. Действующие записи не изменяются.':'Только новые услуги.',box);status.setAttribute('role','status');
  const output=el('div',undefined,box);
- const confirm=el('button',material?'Подтвердить выбранные новые материалы':'Подтвердить выбранные новые услуги',box);confirm.type='button';confirm.className='primary';
+ const confirm=el('button',prices?'Сохранить выбранные цены':material?'Подтвердить выбранные новые материалы':'Подтвердить выбранные новые услуги',box);confirm.type='button';confirm.className='primary';
  let packet=null,preview=null,busy=false,dead=false,allowed=false,uncertain=false,checks=[];
  function buttons(){file.disabled=busy||!allowed;check.disabled=busy||!allowed;confirm.disabled=busy||!allowed||uncertain||!preview||!checks.some(x=>x.checked);}
  function render(data){
   output.replaceChildren();checks=[];preview=null;
   if(data?.state==='imported'&&data.receipt?.kind===kind){
    uncertain=false;el('p','Сохранено: '+data.receipt.count,output);
-   for(const x of data.receipt.inserted)el('p',x.entityId+' — '+(material?x.data.name+' · алиасы: '+x.data.aliases+' · характеристики: '+x.data.attributes:x.data.serviceName),output);
+   for(const x of data.receipt.inserted)el('p',x.entityId+' — '+(prices?x.data.name+' · '+x.data.unit+' · '+(x.beforeAMD===null?'новая':x.beforeAMD+' →')+' '+x.data.priceAMD+' AMD':material?x.data.name+' · алиасы: '+x.data.aliases+' · характеристики: '+x.data.attributes:x.data.serviceName),output);
    el('small','Receipt: '+data.receipt.packageDigest,output);status.textContent='Запись подтверждена сервером.';return;
   }
   if(data?.state!=='preview'||!Array.isArray(data.rows)||!data.counts)throw Error('Ответ проверки не распознан.');
   preview=data;uncertain=false;const c=data.counts;
-  el('p','Всего '+c.total+' · Новые '+c.new+' · Существуют '+c.existing+' · Похожие '+c.possible_duplicate+' · Конфликты '+c.conflict+' · Ошибки '+c.invalid,output);
+  el('p','Всего '+c.total+' · Новые '+c.new+(prices?' · Изменены '+c.update:'')+' · Существуют '+c.existing+' · Похожие '+c.possible_duplicate+' · Конфликты '+c.conflict+' · Ошибки '+c.invalid,output);
   for(const row of data.rows){
    const card=el('div',undefined,output);card.className='ref-service-card';
    const label=el('label',undefined,card);
-   if(row.status==='new'){const x=el('input',undefined,label);x.type='checkbox';x.checked=true;x.value=String(row.index);x.addEventListener('change',buttons);checks.push(x);}
+   if(row.status==='new'||prices&&row.status==='update'){const x=el('input',undefined,label);x.type='checkbox';x.checked=row.status==='new';x.value=String(row.index);x.addEventListener('change',buttons);checks.push(x);}
    el('strong',(row.index+1)+'. '+(row.name||'Некорректная строка'),label);
-   el('p',[row.category,row.unit,row.actionCode,row.notes].filter(Boolean).join(' · '),card);
+   el('p',prices?[row.unit,row.priceAMD!==undefined?(row.beforeAMD==null?'':row.beforeAMD+' → ')+row.priceAMD+' AMD':''].filter(Boolean).join(' · '):[row.category,row.unit,row.actionCode,row.notes].filter(Boolean).join(' · '),card);
    if(material){
     for(const [k,v] of Object.entries(row.classification||{}))if(v)el('p',k+': '+v,card);
     for(const a of row.aliases||[])el('p','Алиас: '+a.name+(a.languageCode?' ('+a.languageCode+')':''),card);
@@ -35,7 +36,7 @@ export function mountBulkImport(root,{save,onImported,isAllowed,domain='services
    }
    el('p',row.message+(row.matches?.length?' — '+row.matches.join(', '):''),card);
   }
-  status.textContent=material?'Проверь материалы, характеристики и алиасы. Исключи ненужные строки.':'Проверь группу и исключи ненужные строки. Изменений существующих услуг нет.';
+  status.textContent=prices?'Новые цены выбраны. Изменения существующих цен отметь отдельно.':material?'Проверь материалы, характеристики и алиасы. Исключи ненужные строки.':'Проверь группу и исключи ненужные строки. Изменений существующих услуг нет.';
  }
  async function verify(){
   if(busy||dead||!allowed||!isAllowed())return;busy=true;buttons();
@@ -115,4 +116,35 @@ function mountReceipt(root,{save,onImported,isAllowed}){
   catch(e){if(!dead){preview=null;status.textContent=(e.message||'Результат неизвестен.')+' Проверь тот же файл перед повтором.';}}finally{busy=false;if(!dead)buttons();}
  });
  buttons();return {setAllowed(v){allowed=v===true;buttons();},unmount(){dead=true;}};
+}
+
+// Reference prices are independent of the old MAT catalog authority and calculator.
+export function mountMaterialPriceList(root,{load,save,isAllowed}){
+ const el=(tag,text,parent=root)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;parent.append(x);return x;};
+ el('h2','Прайс материалов');
+ el('p','Справочные цены AMD за единицу. Не меняют расчёт смет, закупки или финансы.');
+ const bulk=el('div'),status=el('p','Загрузка прайса…');status.setAttribute('role','status');
+ const search=el('input');search.type='search';search.placeholder='Название материала';search.setAttribute('aria-label','Поиск материала');
+ const refresh=el('button','Найти / обновить');refresh.type='button';
+ const list=el('div'),more=el('button','Ещё');more.type='button';more.hidden=true;
+ let next=null,query='',busy=false,dead=false,ready=false;
+ const panel=mountBulkImport(bulk,{domain:'prices',save,isAllowed:()=>!dead&&ready&&isAllowed(),onImported:()=>read(false)});
+ async function read(append){
+  if(dead||busy||!isAllowed())return;
+  busy=true;refresh.disabled=true;more.disabled=true;
+  if(!append){query=search.value.trim();next=null;list.replaceChildren();}
+  try{
+   const p=new URLSearchParams({q:query,offset:String(append?next:0)});
+   const result=await load('/api/estimator/material-prices?'+p);
+   if(dead)return;
+   if(result?.ready!==true||!Array.isArray(result.items))throw Error('Прайс не готов.');
+   ready=true;panel.setAllowed(true);next=result.nextOffset;
+   for(const row of result.items){const card=el('div',undefined,list);card.className='ref-service-card';el('strong',row.name,card);el('p',row.priceAMD+' AMD / '+row.unit,card);}
+   status.textContent=list.childElementCount?'Справочный прайс · показано '+list.childElementCount:'Прайс пока пуст.';
+  }catch(e){if(!dead){ready=false;panel.setAllowed(false);next=null;status.textContent=e.message||'Прайс недоступен.';}}
+  finally{busy=false;if(!dead){refresh.disabled=false;more.disabled=false;more.hidden=next===null;}}
+ }
+ refresh.addEventListener('click',()=>void read(false));more.addEventListener('click',()=>void read(true));
+ search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void read(false);}});
+ void read(false);return {unmount(){dead=true;panel.unmount();}};
 }
