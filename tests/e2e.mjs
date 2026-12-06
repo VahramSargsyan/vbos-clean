@@ -1588,24 +1588,25 @@ try{
  console.log('V9B_WORKORDER_AUTOPLAN_ATOMIC_CREATE_MOVE_STATUS_KEY_REPLAY_MANUAL_ISOLATION_POSTGRES_PASS');
 
  // Large calendar periods must paginate, never silently truncate.
+ // Keep this fixture week independent of the real current-day order fixture.
  for(let i=0;i<52;i++){
   const time='10:'+String(i).padStart(2,'0')+':00+04:00';
   const end='10:'+String(i+1).padStart(2,'0')+':00+04:00';
-  await database.query("INSERT INTO public.mvp_schedule_items(status,start_at,end_at,schedule_date,item_type,title) VALUES('planned',$1,$2,'2026-12-10','Работа',$3)",['2026-12-10T'+time,'2026-12-10T'+end,'Synthetic plan '+i]);
+  await database.query("INSERT INTO public.mvp_schedule_items(status,start_at,end_at,schedule_date,item_type,title) VALUES('planned',$1,$2,'2099-12-10','Работа',$3)",['2099-12-10T'+time,'2099-12-10T'+end,'Synthetic plan '+i]);
  }
- const scheduleFirst=await request('/api/schedule?viewMode=week&anchorDate=2026-12-10',undefined,cookie);
+ const scheduleFirst=await request('/api/schedule?viewMode=week&anchorDate=2099-12-10',undefined,cookie);
  assert.equal(scheduleFirst.status,200);
- assert.equal(scheduleFirst.body.periodStart,'2026-12-07');
- assert.equal(scheduleFirst.body.periodEnd,'2026-12-13');
+ assert.equal(scheduleFirst.body.periodStart,'2099-12-07');
+ assert.equal(scheduleFirst.body.periodEnd,'2099-12-13');
  assert.equal(scheduleFirst.body.total,52);
  assert.equal(scheduleFirst.body.items.length,50);
  assert.equal(scheduleFirst.body.hasMore,true);
- const scheduleSecond=await request('/api/schedule?viewMode=week&anchorDate=2026-12-10&cursor='+encodeURIComponent(scheduleFirst.body.nextCursor),undefined,cookie);
+ const scheduleSecond=await request('/api/schedule?viewMode=week&anchorDate=2099-12-10&cursor='+encodeURIComponent(scheduleFirst.body.nextCursor),undefined,cookie);
  assert.equal(scheduleSecond.status,200,scheduleSecond.body.error);
  assert.equal(scheduleSecond.body.items.length,2);
  assert.equal(scheduleSecond.body.hasMore,false);
  assert.equal(new Set([...scheduleFirst.body.items,...scheduleSecond.body.items].map(x=>x.id)).size,52);
- assert.equal((await request('/api/schedule?viewMode=week&anchorDate=2026-12-10&cursor=bad',undefined,cookie)).status,400);
+ assert.equal((await request('/api/schedule?viewMode=week&anchorDate=2099-12-10&cursor=bad',undefined,cookie)).status,400);
  const allPlans=await request('/api/export',undefined,cookie);
  assert.equal(allPlans.status,200,allPlans.body.error);
  assert.equal(allPlans.body.scheduleItems.length,54);
