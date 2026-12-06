@@ -1,12 +1,16 @@
 // Actual HTTP + PG17; only loopback disposable database and synthetic source.
 import assert from 'node:assert/strict';
 import {randomUUID,createHash,scryptSync,randomBytes} from 'node:crypto';
-import {readFileSync} from 'node:fs';
-import {spawn} from 'node:child_process';
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {spawn,execFileSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import net from 'node:net';
+import {TLSSocket,createSecureContext} from 'node:tls';
 import {Pool} from 'pg';
 import {sourceRecipeRows,materialSnapshotDigest,materialEnrichmentDigest,snapshotManifest,executePrivateMaterialImport} from '../material-catalog-import.mjs';
 import {protectedState,materialLaneCount,exactPrivateSource} from '../material-catalog-private-guard.mjs';
-import {nativeConnectionConfig,nativeHash,nativePolicy} from '../material-catalog-native-policy.mjs';
+import {nativeConnectionConfig,nativeHash,nativePolicy,nativeBoundary,nativePreflightFailureReason} from '../material-catalog-native-policy.mjs';
 import {parseNativePacket,createNativeInstaller,nativePolicyFailureReason} from '../material-catalog-native-install.mjs';
 const stamp='2099-01-01T00:00:00.000Z',common={createdAt:stamp,updatedAt:stamp,status:'active',clientRequestId:'SYNTHETIC'};
 const key=(n,u)=>[n,u].map(x=>x.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()).join('|');
@@ -63,7 +67,67 @@ async function boot(m){
 async function ready(){const x=await status();assert.equal(x.status,200,JSON.stringify(x.body));csrf=x.body.csrf;return x.body;}
 async function newManifest(){return {version:1,importKey,envelopeSha256,protectedSha256:await fingerprint(),recoveryReceiptSha256:'a'.repeat(64),fenceReceiptSha256:'b'.repeat(64),expiresAt:new Date(Date.now()+900000).toISOString(),target};}
 const check=async()=>{const p=await preview();assert.equal(p.status,200,JSON.stringify(p.body));assert.equal(p.body.state,'preview');assert.equal(p.body.authority,'BLOCKED');assert.equal(p.body.manifest.importKey,importKey);assert.equal(p.body.manifest.envelopeSha256,envelopeSha256);assert.equal(p.body.manifest.sourceCommit,exactPrivateSource());assert.equal(JSON.stringify(p.body).includes('rawGoogle'),false);return p.body;};
+// Model a real PostgreSQL wire-protocol TLS termination hop (as at Neon):
+// actual pg driver, actual certificate/hostname validation, actual PG17,
+// backend reports SSL=false. No real credentials, endpoint or resource.
+async function testProxyTls(){
+ const dir=mkdtempSync(join(tmpdir(),'mat01-tls-')),keyFile=join(dir,'key.pem'),certFile=join(dir,'cert.pem');
+ let relay;const sockets=new Set(),pools=[];
+ const track=s=>{sockets.add(s);s.once('close',()=>sockets.delete(s));s.on('error',()=>{});return s;};
+ try{
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost','-keyout',keyFile,'-out',certFile],{stdio:'ignore'});
+  const cert=readFileSync(certFile),secureContext=createSecureContext({key:readFileSync(keyFile),cert,minVersion:'TLSv1.2'});
+  relay=net.createServer(raw=>{
+   track(raw);
+   let buffered=Buffer.alloc(0);
+   const first=chunk=>{
+    buffered=Buffer.concat([buffered,chunk]);
+    if(buffered.length<8)return;
+    raw.off('data',first);
+    if(buffered.length!==8||buffered.readInt32BE(0)!==8||buffered.readInt32BE(4)!==80877103){raw.destroy();return;}
+    raw.write('S');
+    const tls=track(new TLSSocket(raw,{isServer:true,secureContext}));
+    tls.once('secure',()=>{
+     const upstream=track(net.connect({host:'127.0.0.1',port:Number(url.port||5432)}));
+     upstream.on('error',()=>tls.destroy());tls.on('error',()=>upstream.destroy());
+     tls.once('close',()=>upstream.destroy());upstream.once('close',()=>tls.destroy());
+     tls.pipe(upstream).pipe(tls);
+    });
+   };
+   raw.on('data',first);
+  });
+  await new Promise((resolve,reject)=>{relay.once('error',reject);relay.listen(0,'127.0.0.1',resolve);});
+  const base={host:'127.0.0.1',port:relay.address().port,database:target.database,user:target.role,password:decodeURIComponent(url.password),max:1,connectionTimeoutMillis:5000};
+  const make=ssl=>{const x=new Pool({...base,ssl});pools.push(x);return x;};
+  const verified=make({ca:cert,rejectUnauthorized:true,servername:'localhost'});
+  const p={synthetic:false,m:{target:{...target,host:'localhost'}}};
+  const c=await verified.connect();
+  try{
+   assert.equal((await c.query("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()")).rows[0].ssl,false);
+   await nativeBoundary(c,p);
+   await assert.rejects(nativeBoundary(c,{...p,m:{target:{...p.m.target,host:'wrong.invalid'}}}),/CLIENT_TLS/);
+   await assert.rejects(nativeBoundary(c,{...p,synthetic:true}),/SYNTHETIC_TLS/);
+   await assert.rejects(nativeBoundary(c,{...p,m:{target:{...p.m.target,role:'wrong-role'}}}),/DATABASE_BOUNDARY/);
+  }finally{c.release();}
+  const plain=await pool.connect();
+  try{await assert.rejects(nativeBoundary(plain,p),/CLIENT_TLS/);await nativeBoundary(plain,{synthetic:true,m:{target}});}
+  finally{plain.release();}
+  await assert.rejects(make({rejectUnauthorized:true,servername:'localhost'}).connect());
+  await assert.rejects(make({ca:cert,rejectUnauthorized:true,servername:'wrong.invalid'}).connect());
+  assert.equal(nativePreflightFailureReason(Error('MAT01_NATIVE_CLIENT_TLS')),'CLIENT_TLS');
+  assert.equal(nativePreflightFailureReason(Error('MAT01_PRIVATE_MS6_CLEAN_REQUIRED')),'MS6_CLEAN_REQUIRED');
+  assert.equal(nativePreflightFailureReason(Object.assign(Error('SYNTHETIC_SECRET'),{code:'28P01'})),'28P01');
+  assert.equal(nativePreflightFailureReason(Object.assign(Error('SYNTHETIC_SECRET'),{code:'SYNTHETIC_SECRET'})),'UNKNOWN');
+  console.log('MAT01_NATIVE_REAL_TLS_PROXY_PG17_BACKEND_SSL_OFF_STRICT_PEER_NEGATIVES_PASS');
+ }finally{
+  for(const s of sockets)s.destroy();
+  await Promise.all(pools.map(x=>x.end()));
+  if(relay)await new Promise(resolve=>relay.close(resolve));
+  rmSync(dir,{recursive:true,force:true});
+ }
+}
 try{
+ await testProxyTls();
  assert.equal((await pool.query("SELECT count(*)::int n FROM pg_tables WHERE schemaname='public'")).rows[0].n,0);
  await pool.query(readFileSync(new URL('../schema.sql',import.meta.url),'utf8'));
  const salt=randomBytes(16),hash=salt.toString('hex')+':'+scryptSync(password,salt,64).toString('hex');

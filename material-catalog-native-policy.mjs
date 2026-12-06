@@ -2,6 +2,7 @@
 // No environment-only switch, no independent signer change, no generic SQL API.
 import {createHash} from 'node:crypto';
 import {Pool} from 'pg';
+import {TLSSocket,checkServerIdentity} from 'node:tls';
 import {exactPrivateSource,protectedState,materialLaneCount,requireCleanMarkers} from './material-catalog-private-guard.mjs';
 const REAL_RELEASE=Object.freeze({manifestSha256:"6e9af91b51a3d33dbb616251476d51adac60546f4dc1d25db8a0961a0d30d6ed",target:Object.freeze({"project":"proud-hat-90291191","branch":"br-crimson-hat-b9kwg7n6","endpoint":"ep-withered-star-b9k7o59n","host":"ep-withered-star-b9k7o59n.c-7.eu-central-1.aws.neon.tech","database":"vbos_mvp_clean","role":"vbos_mywork_test_owner"})});
 const err=code=>{throw Error('MAT01_NATIVE_'+code);};
@@ -50,18 +51,39 @@ export function requireNativePolicy(connectionString,expected){
  need(p&&p.manifestSha256===expected.manifestSha256&&p.sourceCommit===expected.sourceCommit&&p.synthetic===expected.synthetic,'RELEASE_CHANGED');
  return p;
 }
+// Neon terminates client TLS at its proxy; pg_stat_ssl describes the
+// PostgreSQL backend hop, not the authenticated client socket.
+export function nativeClientTlsBoundary(c,p){
+ const s=c.connection?.stream;
+ if(p.synthetic){need(!(s instanceof TLSSocket),'SYNTHETIC_TLS');return;}
+ need(s instanceof TLSSocket&&s.encrypted===true&&s.authorized===true&&!s.authorizationError&&!s.destroyed&&s.servername===p.m.target.host&&['TLSv1.2','TLSv1.3'].includes(s.getProtocol()),'CLIENT_TLS');
+ const cert=s.getPeerCertificate();
+ need(cert&&Object.keys(cert).length>0&&!checkServerIdentity(p.m.target.host,cert),'CLIENT_TLS_PEER');
+}
+const previewReasons=new Set(['DATABASE_BOUNDARY','CLIENT_TLS','CLIENT_TLS_PEER','SYNTHETIC_TLS','TARGET_OCCUPIED','AUTHORITY','PROTECTED_DRIFT']);
+const privatePreviewReasons=new Set(['MS6_CLEAN_REQUIRED','PROTECTED_SCOPE']);
+const transportCodes=new Set(['ECONNREFUSED','ECONNRESET','ETIMEDOUT','EHOSTUNREACH','ENOTFOUND','EAI_AGAIN','CERT_HAS_EXPIRED','SELF_SIGNED_CERT_IN_CHAIN','DEPTH_ZERO_SELF_SIGNED_CERT','UNABLE_TO_VERIFY_LEAF_SIGNATURE','UNABLE_TO_GET_ISSUER_CERT_LOCALLY','ERR_TLS_CERT_ALTNAME_INVALID','ERR_SSL_WRONG_VERSION_NUMBER','28P01','28000','42501','57014','55P03']);
+export function nativePreflightFailureReason(e){
+ const msg=typeof e?.message==='string'?e.message:'';
+ const n='MAT01_NATIVE_',p='MAT01_PRIVATE_';
+ if(msg.startsWith(n)&&previewReasons.has(msg.slice(n.length)))return msg.slice(n.length);
+ if(msg.startsWith(p)&&privatePreviewReasons.has(msg.slice(p.length)))return msg.slice(p.length);
+ return transportCodes.has(e?.code)?e.code:'UNKNOWN';
+}
 export async function nativeBoundary(c,p){
+ nativeClientTlsBoundary(c,p);
  const q=(await c.query("SELECT current_database() AS db,current_user AS role,session_user AS session_role,current_setting('server_version_num')::int AS version,current_setting('server_encoding') AS encoding,has_schema_privilege(current_user,'public','CREATE') AS can_create,coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false) AS ssl")).rows[0];
- need(q?.db===p.m.target.database&&q.role===p.m.target.role&&q.session_role===q.role&&q.version>=170000&&q.version<180000&&q.encoding==='UTF8'&&q.can_create===true&&q.ssl===!p.synthetic,'DATABASE_BOUNDARY');
+ need(q?.db===p.m.target.database&&q.role===p.m.target.role&&q.session_role===q.role&&q.version>=170000&&q.version<180000&&q.encoding==='UTF8'&&q.can_create===true&&typeof q.ssl==='boolean'&&(!p.synthetic||q.ssl===false),'DATABASE_BOUNDARY');
+ if(!p.synthetic&&!q.ssl)console.info('MAT01_NATIVE_TLS_CLIENT_VERIFIED_BACKEND_SSL_OFF');
 }
 export function openNativePool(connectionString,p){return new Pool(nativeConnectionConfig(connectionString,p.m.target,p.synthetic));}
 export async function nativeProtectedPreview(connectionString,p){
- const pool=openNativePool(connectionString,p);let c;
+ const pool=openNativePool(connectionString,p);let c,phase='CONNECT';
  try{
-  c=await pool.connect();await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  c=await pool.connect();phase='TRANSACTION';await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   await c.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='60s'; SET LOCAL TimeZone='UTC'; SET LOCAL search_path=public,pg_catalog; SET LOCAL row_security=off");
-  await nativeBoundary(c,p);await requireCleanMarkers(c);
-  const lane=await materialLaneCount(c);
+  phase='BOUNDARY';await nativeBoundary(c,p);phase='CLEAN_MARKERS';await requireCleanMarkers(c);
+  phase='MATERIAL_LANE';const lane=await materialLaneCount(c);
   if(lane){
    const exists=(await c.query("SELECT to_regclass('public.mvp_material_imports') IS NOT NULL AS ok")).rows[0].ok;
    need(exists,'TARGET_OCCUPIED');
@@ -72,7 +94,7 @@ export async function nativeProtectedPreview(connectionString,p){
    need(authority==='BLOCKED','AUTHORITY');
    await c.query('COMMIT');return {installed:true,needsReadback:true,importKey:p.m.importKey,authority:'BLOCKED'};
   }
-  const before=await protectedState(c);need(before===p.m.protectedSha256,'PROTECTED_DRIFT');
+  phase='PROTECTED_STATE';const before=await protectedState(c);need(before===p.m.protectedSha256,'PROTECTED_DRIFT');
   await c.query('COMMIT');return {installed:false};
- }catch(e){if(c)await c.query('ROLLBACK').catch(()=>{});throw e;}finally{if(c)c.release();await pool.end();}
+ }catch(e){console.warn('MAT01_NATIVE_PREFLIGHT_DENIED',phase,nativePreflightFailureReason(e));if(c)await c.query('ROLLBACK').catch(()=>{});throw e;}finally{if(c)c.release();await pool.end();}
 }
