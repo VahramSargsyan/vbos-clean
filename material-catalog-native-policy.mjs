@@ -30,8 +30,14 @@ export function nativePolicy(connectionString){
  need(keys(m.target,['project','branch','endpoint','host','database','role'])&&typeof m.target.role==='string'&&m.target.role.length>0,'TARGET');
  const expires=Date.parse(m.expiresAt),now=Date.now();
  need(Number.isFinite(expires)&&new Date(expires).toISOString()===m.expiresAt&&expires>now&&expires<=now+30*24*60*60*1000,'EXPIRY');
- const sourceCommit=exactPrivateSource();
- if(!synthetic)need(REAL_RELEASE&&nativeManifestHash(m)===REAL_RELEASE.manifestSha256&&stable(m.target)===stable(REAL_RELEASE.target)&&process.env.RENDER_GIT_COMMIT===sourceCommit,'RELEASE_DISABLED');
+ let sourceCommit;
+ try{sourceCommit=exactPrivateSource();}catch(e){err(e?.message==='MAT01_PRIVATE_SOURCE_DIRTY'?'SOURCE_DIRTY':'SOURCE_GIT_UNAVAILABLE');}
+ if(!synthetic){
+  need(REAL_RELEASE,'RELEASE_DISABLED');
+  need(nativeManifestHash(m)===REAL_RELEASE.manifestSha256,'MANIFEST_PIN');
+  need(stable(m.target)===stable(REAL_RELEASE.target),'RELEASE_TARGET');
+  need(process.env.RENDER_GIT_COMMIT===sourceCommit,'RENDER_COMMIT');
+ }
  nativeConnectionConfig(connectionString,m.target,synthetic);
  return {m,synthetic,sourceCommit,manifestSha256:nativeManifestHash(m)};
 }

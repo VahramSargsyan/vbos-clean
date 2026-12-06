@@ -4,6 +4,14 @@ import {prepareMaterialSnapshot,executeNativeMaterialImport,verifyNativeInstalle
 import {privatePacketDigest} from './material-catalog-private-guard.mjs';
 import {nativeHash,nativePolicy,requireNativePolicy,nativeProtectedPreview,openNativePool,nativeBoundary} from './material-catalog-native-policy.mjs';
 const error=(status,code)=>Object.assign(Error('MAT01_NATIVE_'+code),{status});
+// Fixed server-side reason vocabulary only. Never log raw exceptions, URLs,
+// manifest contents, digests, filenames, environment values or owner secrets.
+const policyReasons=new Set(['MANIFEST','TARGET','EXPIRY','SOURCE_DIRTY','SOURCE_GIT_UNAVAILABLE','RELEASE_DISABLED','MANIFEST_PIN','RELEASE_TARGET','RENDER_COMMIT','CONNECTION','CONNECTION_OPTIONS','SYNTHETIC_TARGET','PROVIDER_TARGET']);
+export function nativePolicyFailureReason(e){
+ const message=typeof e?.message==='string'?e.message:'';
+ const prefix='MAT01_NATIVE_',code=message.startsWith(prefix)?message.slice(prefix.length):'';
+ return policyReasons.has(code)?code:'UNKNOWN';
+}
 const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join('|')===keys.slice().sort().join('|');
 const need=(ok,status,code)=>{if(!ok)throw error(status,code);};
 export function parseNativePacket(text,policy){
@@ -23,7 +31,10 @@ export function parseNativePacket(text,policy){
 export function createNativeInstaller({connectionString,verifyPassword,clock=Date.now}){
  let staged=null,timer=null,busy=false,unknown=false,attempts=0,attemptWindow=0;
  function clear(){staged=null;if(timer)clearTimeout(timer);timer=null;}
- function policy(){try{const p=nativePolicy(connectionString);need(p,503,'RELEASE_DISABLED');return p;}catch(e){if(e.status)throw e;throw error(503,'RELEASE_UNAVAILABLE');}}
+ function policy(){
+  try{const p=nativePolicy(connectionString);need(p,503,'RELEASE_DISABLED');return p;}
+  catch(e){console.warn('MAT01_NATIVE_POLICY_BLOCKED',nativePolicyFailureReason(e));if(e.status)throw e;throw error(503,'RELEASE_UNAVAILABLE');}
+ }
  function expire(){if(staged&&staged.expiresAt<=clock())clear();}
  function sameSession(s,session,owner){return s?.sessionHash===nativeHash(session)&&s.owner===owner;}
  async function status(){const p=policy();try{return await nativeProtectedPreview(connectionString,p);}catch{throw error(409,'PREFLIGHT_BLOCKED');}}

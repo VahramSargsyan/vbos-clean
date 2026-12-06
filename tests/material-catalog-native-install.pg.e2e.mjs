@@ -7,7 +7,7 @@ import {Pool} from 'pg';
 import {sourceRecipeRows,materialSnapshotDigest,materialEnrichmentDigest,snapshotManifest,executePrivateMaterialImport} from '../material-catalog-import.mjs';
 import {protectedState,materialLaneCount,exactPrivateSource} from '../material-catalog-private-guard.mjs';
 import {nativeConnectionConfig,nativeHash,nativePolicy} from '../material-catalog-native-policy.mjs';
-import {parseNativePacket,createNativeInstaller} from '../material-catalog-native-install.mjs';
+import {parseNativePacket,createNativeInstaller,nativePolicyFailureReason} from '../material-catalog-native-install.mjs';
 const stamp='2099-01-01T00:00:00.000Z',common={createdAt:stamp,updatedAt:stamp,status:'active',clientRequestId:'SYNTHETIC'};
 const key=(n,u)=>[n,u].map(x=>x.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()).join('|');
 const recipes=sourceRecipeRows(),t={EstimatorMaterials:[],EstimatorMaterialAliases:[],EstimatorMaterialSpecs:[],EstimatorCardMaterialRefs:[],EstimatorSuppliers:[],EstimatorMaterialVariants:[],EstimatorMaterialPriceFacts:[],EstimatorCardMaterials:[],EstimatorBrands:[],EstimatorMaterialPriceHistory:null};
@@ -94,6 +94,34 @@ try{
   for(const [k,v] of Object.entries(savedEnv)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
  }
  console.log('MAT01_NATIVE_30D_TTL_BOUNDARY_PASS');
+ // Safe diagnostics preserve all policy denials and the generic client response.
+ const captured=[],originalWarn=console.warn;
+ try{
+  process.env.NODE_ENV='test';process.env.MVP_DATABASE_SSL='disable';
+  console.warn=(...args)=>captured.push(args);
+  const diagnostic=createNativeInstaller({connectionString:url.toString(),verifyPassword:()=>false});
+  const blocked=async(raw,reason,response='RELEASE_UNAVAILABLE')=>{
+   if(raw===null)delete process.env.MAT01_NATIVE_TEST_MANIFEST;
+   else process.env.MAT01_NATIVE_TEST_MANIFEST=raw;
+   await assert.rejects(diagnostic.status(),e=>e.status===503&&e.message==='MAT01_NATIVE_'+response);
+   assert.deepEqual(captured.pop(),['MAT01_NATIVE_POLICY_BLOCKED',reason]);
+  };
+  await blocked('{SYNTHETIC_SECRET_NOT_FOR_LOGS','MANIFEST');
+  await blocked(JSON.stringify({...boundaryManifest,expiresAt:new Date(Date.now()-1000).toISOString()}),'EXPIRY');
+  await blocked(JSON.stringify({...boundaryManifest,target:{...target,role:'wrong-role'}}),'TARGET');
+  await blocked(null,'RELEASE_DISABLED','RELEASE_DISABLED');
+  assert.equal(nativePolicyFailureReason(Error('postgresql://secret@example.test')),'UNKNOWN');
+  assert.equal(nativePolicyFailureReason(Error('MAT01_NATIVE_TARGET private-data')),'UNKNOWN');
+  assert.equal(nativePolicyFailureReason(Error('MAT01_NATIVE_SOURCE_GIT_UNAVAILABLE')),'SOURCE_GIT_UNAVAILABLE');
+  assert.equal(nativePolicyFailureReason(Error('MAT01_NATIVE_MANIFEST_PIN')),'MANIFEST_PIN');
+  assert.equal(nativePolicyFailureReason(Error('MAT01_NATIVE_RENDER_COMMIT')),'RENDER_COMMIT');
+  assert.equal(captured.length,0);
+ }finally{
+  console.warn=originalWarn;
+  for(const [k,v] of Object.entries(savedEnv)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+ }
+ assert.equal(await count(),0);
+ console.log('MAT01_NATIVE_POLICY_SAFE_DIAGNOSTICS_FAIL_CLOSED_PASS');
  await boot(null);
  assert.equal((await status()).status,503);
  assert.equal((await request('/api/estimator/materials')).status,503);
