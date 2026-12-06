@@ -55,5 +55,54 @@ try{
  assert.equal((await action('proposal_apply',{proposalId:item.proposal_id,proposalDigest:item.proposal_digest,confirmed:true})).body.proposalStatus,'APPLIED');
  assert.equal((await fetch(base+'/material-catalog-owner-view.mjs')).status,200);
  assert.equal((await db.query('SELECT count(*)::int AS n FROM public.mvp_material_purchases')).rows[0].n,1);
+ // BULK P0: same HTTP owner/origin guards, canonical writer, exact receipt and atomic PG rollback.
+ const pp='/api/estimator/materials/import/preview',cp='/api/estimator/materials/import/confirm';
+ const row=(name,extra={})=>({name,baseUnit:'шт',evidenceRef:'synthetic label',categoryCode:'TEST',...extra});
+ const pack=rows=>({version:1,operation:'materials.create',rows});
+ const attr={key:'DIAMETER',type:'number',unit:'mm',confidence:'confirmed',value:'20',evidenceRef:'synthetic measured label'};
+ const p=pack([row('Synthetic brass coupling',{aliases:[{name:'Brass socket',languageCode:'en'}],attributes:[attr]}),row('Synthetic steel valve',{attributes:[{...attr,value:'25'}]}),row('Excluded test item'),row('Bad fixture',{baseUnit:''})]);
+ const before=(await db.query("SELECT count(*)::int AS n FROM public.mvp_material_identities")).rows[0].n;
+ assert.equal((await req(pp,{packet:p},false)).status,401);
+ assert.equal((await req(cp,{packet:p,selected:[0],previewDigest:'a'.repeat(64)},false)).status,401);
+ assert.equal((await req(pp,{packet:p},true,'https://example.invalid')).status,403);
+ const view=await req(pp,{packet:p});assert.equal(view.status,200,view.body.error);
+ assert.deepEqual(view.body.rows.map(x=>x.status),['new','new','new','invalid']);
+ const confirm={packet:p,previewDigest:view.body.previewDigest,selected:[0,1]};
+ const [one,two]=await Promise.all([req(cp,confirm),req(cp,confirm)]);
+ assert.equal(one.status,200,one.body.error);assert.equal(two.status,200,two.body.error);assert.deepEqual(one.body,two.body);
+ assert.equal(one.body.receipt.count,2);
+ assert.deepEqual((await req(pp,{packet:p})).body,one.body);
+ assert.equal((await req(cp,{...confirm,selected:[2]})).status,409);
+ const a=one.body.receipt.inserted[0],b=one.body.receipt.inserted[1];
+ assert.equal(a.revision,3);assert.equal(b.revision,2);
+ assert.equal((await db.query("SELECT count(*)::int AS n FROM public.mvp_material_identities")).rows[0].n,before+2);
+ assert.equal((await db.query("SELECT count(*)::int AS n FROM public.mvp_material_aliases WHERE material_id=$1",[a.materialId])).rows[0].n,2);
+ assert.equal((await db.query("SELECT number_value::text AS v FROM public.mvp_material_attributes a JOIN public.mvp_material_specs s USING(spec_id) WHERE s.material_id=$1",[a.materialId])).rows[0].v,'20');
+ assert.equal((await db.query("SELECT count(*)::int AS n FROM public.mvp_material_catalog_events WHERE material_id=$1",[a.materialId])).rows[0].n,3);
+ const existing=await req(pp,{packet:pack([p.rows[0]])});assert.equal(existing.status,200);assert.equal(existing.body.rows[0].status,'existing');
+ const conflict=await req(pp,{packet:pack([{...p.rows[0],baseUnit:'м'}])});assert.equal(conflict.body.rows[0].status,'conflict');
+ const typeConflict=await req(pp,{packet:pack([row('Different unique pump',{attributes:[{...attr,type:'text',value:'twenty'}]})])});assert.equal(typeConflict.body.rows[0].status,'conflict');
+ const aliasConflict=await req(pp,{packet:pack([row('Brass socket')])});assert.equal(aliasConflict.body.rows[0].status,'existing');
+ const duplicate=await req(pp,{packet:pack([row('Duplicate label'),row('Duplicate label')])});assert.ok(duplicate.body.rows.every(x=>x.status==='possible_duplicate'));
+ const drift=pack([row('Drift target rod')]),dp=await req(pp,{packet:drift});assert.equal(dp.status,200);
+ assert.equal((await action('material_create',row('Unrelated native change'))).status,200);
+ assert.equal((await req(cp,{packet:drift,previewDigest:dp.body.previewDigest,selected:[0]})).status,409);
+ const f=pack([row('Rollback copper pipe',{aliases:[{name:'Rollback copper alternate'}],attributes:[attr]}),row('Rollback nylon joint',{attributes:[attr]})]);
+ const fp=await req(pp,{packet:f});assert.equal(fp.status,200,fp.body.error);assert.equal(fp.body.counts.new,2);
+ const snapshot=async()=> (await db.query("SELECT (SELECT count(*) FROM public.mvp_material_identities)::int AS materials,(SELECT count(*) FROM public.mvp_material_aliases)::int AS aliases,(SELECT count(*) FROM public.mvp_material_specs)::int AS specs,(SELECT count(*) FROM public.mvp_material_attributes)::int AS attributes,(SELECT count(*) FROM public.mvp_material_catalog_events)::int AS events,(SELECT count(*) FROM public.mvp_material_requests)::int AS requests,(SELECT coalesce(sum(last_value),0)::text FROM public.mvp_material_sequences) AS sequence")).rows[0];
+ const pre=await snapshot();
+ await db.query("ALTER TABLE public.mvp_material_identities ADD CONSTRAINT synthetic_bulk_fail CHECK(name<>'Rollback nylon joint') NOT VALID");
+ try{
+  assert.equal((await req(cp,{packet:f,previewDigest:fp.body.previewDigest,selected:[0,1]})).status,409);
+  assert.deepEqual(await snapshot(),pre);
+  assert.equal((await req(pp,{packet:f})).body.state,'preview');
+ }finally{await db.query("ALTER TABLE public.mvp_material_identities DROP CONSTRAINT synthetic_bulk_fail");}
+ const recovered=await req(cp,{packet:f,previewDigest:fp.body.previewDigest,selected:[0,1]});assert.equal(recovered.status,200,recovered.body.error);assert.equal(recovered.body.receipt.count,2);
+ const module=await fetch(base+'/services-bulk-import-view.mjs');assert.equal(module.status,200);assert.match(await module.text(),/mountBulkImport/);
+ // Synthetic fixture only: authority must block even replay and preview.
+ await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
+ assert.equal((await req(pp,{packet:p})).status,409);assert.equal((await req(cp,confirm)).status,409);
+ console.log('BULK_MATERIALS_REAL_HTTP_PG17_ATOMIC_ALIAS_SPEC_REPLAY_DRIFT_ROLLBACK_AUTHORITY_PASS');
+
  console.log('MAT01_REAL_LOCAL_HTTP_AUTH_ORIGIN_CATALOG_PURCHASE_PROPOSAL_PASS');
 }finally{if(server)server.kill();await db.end();}

@@ -1,0 +1,56 @@
+# One bounded source qualification; no hosted credentials or database.
+name: BULK P0 exact disposable PG17 qualification
+on:
+  push:
+    branches: [feature/bulk-import-materials-v1-20261206]
+    paths: [.github/workflows/bulk-materials-v1-20261206.yml]
+permissions:
+  contents: read
+concurrency:
+  group: bulk-materials-v1-20261206
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: synthetic_mat01_only
+          POSTGRES_DB: vbos_material_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_material_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      MAT01_TEST_DATABASE_URL: postgresql://postgres:synthetic_mat01_only@127.0.0.1:5432/vbos_material_ci
+      TEST_DATABASE_URL: postgresql://postgres:synthetic_mat01_only@127.0.0.1:5432/vbos_mvp_ci
+      MAT01_IMPORT_TEST_DATABASE_URL: postgresql://postgres:synthetic_mat01_only@127.0.0.1:5432/vbos_material_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing dependencies
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund
+      - name: Source and catalog integration checks
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run verify:source
+          node --check server.mjs
+          node --check public/app.js
+          node --check material-catalog-actions.mjs
+          node --check material-bulk-import.mjs
+          node --check public/services-bulk-import-view.mjs
+          node --test tests/material-catalog-contract.test.mjs tests/material-catalog-view.test.mjs tests/material-catalog-owner-view.test.mjs
+          npm test
+          node tests/material-catalog-actions.pg.e2e.mjs
+          PGPASSWORD=synthetic_mat01_only dropdb -h 127.0.0.1 -U postgres vbos_material_ci
+          PGPASSWORD=synthetic_mat01_only createdb -h 127.0.0.1 -U postgres vbos_material_ci
+          node tests/material-catalog-http.pg.e2e.mjs
+          echo "BULK_P0_EXACT_SHA=$GITHUB_SHA"
