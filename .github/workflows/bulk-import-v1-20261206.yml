@@ -1,4 +1,4 @@
-# Public standard runner only, no external credentials or deployment.
+# Final repair: serve the browser module and test actual HTTP asset. Public standard runner only.
 name: Bulk import V1 exact synthetic PG17
 on:
   push:

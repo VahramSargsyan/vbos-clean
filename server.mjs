@@ -152,6 +152,7 @@ const files = {
  '/history-orders-view.css': ['text/css; charset=utf-8',readFileSync(new URL('./domains/finance/history-orders-view.css',import.meta.url))],
  '/master-prices-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/master-prices-view.mjs',import.meta.url))],
  '/services-catalog-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/services-catalog-view.mjs',import.meta.url))],
+ '/services-bulk-import-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/services-bulk-import-view.mjs',import.meta.url))],
  '/service-reference-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/service-reference-view.mjs',import.meta.url))],
  '/crm-legacy-transfers-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/crm-legacy-transfers-view.mjs',import.meta.url))],
  '/crm-history-archive-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/crm-history-archive-view.mjs',import.meta.url))],

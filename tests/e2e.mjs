@@ -3117,6 +3117,12 @@ try{
    const row=(serviceName,extra={})=>({category:'MS TEST',serviceName,defaultUnit:'item',actionCode:'INSTALL',...extra});
    const packet={version:1,operation:'services.create',rows:[row('Synthetic bulk alpha'),row('Synthetic bulk bravo'),row('Synthetic bulk excluded'),row('Invalid',{defaultUnit:'fake'})]};
    const pp='/api/masters/services/import/preview',cp='/api/masters/services/import/confirm';
+   const browserModule=await fetch(base+'/services-bulk-import-view.mjs',{headers:{Cookie:cookie}});
+   assert.equal(browserModule.status,200);
+   assert.match(browserModule.headers.get('content-type'),/javascript/);
+   assert.match(await browserModule.text(),/export function mountBulkImport/);
+   assert.equal((await request(cp,{packet,previewDigest:'a'.repeat(64),selected:[0]})).status,401);
+   console.log('BULK_SERVICES_BROWSER_MODULE_HTTP_PASS');
    assert.equal((await request(pp,{packet})).status,401);
    const count=async()=>(await database.query("SELECT count(*)::int AS n FROM public.mvp_services_catalog")).rows[0].n;
    const before=await count(),p=await request(pp,{packet},cookie);assert.equal(p.status,200,p.body.error);
