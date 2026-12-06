@@ -14,12 +14,16 @@ const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeo
 export const nativeManifestHash=v=>nativeHash(stable(v));
 export function nativeConnectionConfig(connectionString,target,synthetic){
  let u;try{u=new URL(connectionString);}catch{err('CONNECTION');}
- need(u.protocol==='postgresql:'&&u.hostname===target.host&&u.pathname==='/'+target.database&&(!u.port||u.port==='5432')&&!u.hash&&u.username&&u.password&&decodeURIComponent(u.username)===target.role,'TARGET');
+ // The working application may use Neon pooler credentials. Accept only
+ // the exact paired alias of the pinned direct endpoint, never a generic
+ // pooler hostname. The installer always connects directly with strict TLS.
+ const pairedPooler=!synthetic&&target.host.startsWith(target.endpoint+'.')?target.endpoint+'-pooler'+target.host.slice(target.endpoint.length):null;
+ need(u.protocol==='postgresql:'&&(u.hostname===target.host||u.hostname===pairedPooler)&&u.pathname==='/'+target.database&&(!u.port||u.port==='5432')&&!u.hash&&u.username&&u.password&&decodeURIComponent(u.username)===target.role,'TARGET');
  const entries=[...u.searchParams.entries()];
  need(new Set(entries.map(x=>x[0])).size===entries.length&&entries.every(([k,v])=>k==='sslmode'&&['require','verify-full'].includes(v)||k==='channel_binding'&&['prefer','require'].includes(v)),'CONNECTION_OPTIONS');
  if(synthetic)need(target.project==='SYNTHETIC'&&target.branch==='SYNTHETIC'&&target.endpoint==='SYNTHETIC'&&target.host==='127.0.0.1'&&target.database==='vbos_material_native_ci','SYNTHETIC_TARGET');
  else need(target.project==='proud-hat-90291191'&&/^br-[a-z0-9-]+$/.test(target.branch)&&/^ep-[a-z0-9-]+$/.test(target.endpoint)&&target.database==='vbos_mvp_clean'&&/^[a-z0-9.-]+\.neon\.tech$/.test(target.host)&&!target.host.includes('-pooler.'),'PROVIDER_TARGET');
- return {host:u.hostname,port:5432,database:target.database,user:decodeURIComponent(u.username),password:decodeURIComponent(u.password),ssl:synthetic?false:{rejectUnauthorized:true,servername:target.host},enableChannelBinding:!synthetic&&u.searchParams.get('channel_binding')==='require',max:1,connectionTimeoutMillis:10000};
+ return {host:target.host,port:5432,database:target.database,user:decodeURIComponent(u.username),password:decodeURIComponent(u.password),ssl:synthetic?false:{rejectUnauthorized:true,servername:target.host},enableChannelBinding:!synthetic&&u.searchParams.get('channel_binding')==='require',max:1,connectionTimeoutMillis:10000};
 }
 export function nativePolicy(connectionString){
  const synthetic=process.env.NODE_ENV==='test'&&process.env.MVP_DATABASE_SSL==='disable'&&(()=>{try{const u=new URL(connectionString);return u.hostname==='127.0.0.1'&&u.pathname==='/vbos_material_native_ci';}catch{return false;}})();

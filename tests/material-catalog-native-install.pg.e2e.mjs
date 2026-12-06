@@ -72,6 +72,27 @@ try{
  await assert.rejects(executePrivateMaterialImport(),/RELEASE_DISABLED/);
  const real={...target,project:'proud-hat-90291191',branch:'br-example',endpoint:'ep-example',host:'ep-example.neon.tech',database:'vbos_mvp_clean'};
  assert.equal(nativeConnectionConfig('postgresql://'+target.role+':synthetic@ep-example.neon.tech/vbos_mvp_clean?sslmode=require',real,false).ssl.rejectUnauthorized,true);
+ const pooled='postgresql://'+target.role+':synthetic@ep-example-pooler.neon.tech/vbos_mvp_clean?channel_binding=require&sslmode=require';
+ const direct=nativeConnectionConfig(pooled,real,false);
+ assert.equal(direct.host,real.host);assert.equal(direct.database,real.database);assert.equal(direct.user,real.role);
+ assert.deepEqual(direct.ssl,{rejectUnauthorized:true,servername:real.host});
+ assert.equal(direct.enableChannelBinding,true);assert.equal(direct.max,1);
+ for(const invalid of [
+  pooled.replace('ep-example-pooler','ep-other-pooler'),
+  pooled.replace('ep-example-pooler','ep-example-pooler-extra'),
+  pooled.replace('.neon.tech/','.neon.tech.evil.test/'),
+  pooled.replace('/vbos_mvp_clean?','/another_database?'),
+  pooled.replace(target.role+':','other:'),
+  pooled.replace('sslmode=require','sslmode=disable'),
+  pooled+'&sslmode=require',
+  pooled.replace('channel_binding=require','channel_binding=disable'),
+  pooled.replace('.neon.tech/','.neon.tech:6432/'),
+  pooled+'#fragment'
+ ])assert.throws(()=>nativeConnectionConfig(invalid,real,false),/TARGET|CONNECTION_OPTIONS/);
+ assert.throws(()=>nativeConnectionConfig(pooled,{...real,endpoint:'ep-other'},false),/TARGET/);
+ assert.throws(()=>nativeConnectionConfig(pooled,{...real,host:'ep-example-pooler.neon.tech'},false),/PROVIDER_TARGET/);
+ assert.throws(()=>nativeConnectionConfig(url.toString().replace('127.0.0.1','127.0.0.1-pooler'),target,true),/TARGET/);
+ console.log('MAT01_NATIVE_EXACT_POOLED_ALIAS_TO_DIRECT_STRICT_TLS_PASS');
  assert.throws(()=>nativeConnectionConfig('postgresql://'+target.role+':synthetic@ep-example.neon.tech/vbos_mvp_clean?sslmode=disable',real,false),/CONNECTION_OPTIONS/);
  assert.throws(()=>nativeConnectionConfig('postgresql://other:synthetic@ep-example.neon.tech/vbos_mvp_clean',real,false),/TARGET/);
  assert.throws(()=>nativeConnectionConfig(url.toString(),{...target,database:'vbos_mvp_clean'},true),/TARGET/);
