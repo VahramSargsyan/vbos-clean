@@ -1,9 +1,9 @@
-// MAT-01 temporary native installer. Real release deliberately disabled.
+// MAT-01 temporary native installer: exact one-shot manifest pin; no live authorization by source alone.
 // No environment-only switch, no independent signer change, no generic SQL API.
 import {createHash} from 'node:crypto';
 import {Pool} from 'pg';
 import {exactPrivateSource,protectedState,materialLaneCount,requireCleanMarkers} from './material-catalog-private-guard.mjs';
-const REAL_RELEASE=null;
+const REAL_RELEASE=Object.freeze({manifestSha256:"461b0ffc6adec9ef60d3a0d8453a9181c1683ab660d85abab16f35b5a1db38a5",target:Object.freeze({"project":"proud-hat-90291191","branch":"br-crimson-hat-b9kwg7n6","endpoint":"ep-withered-star-b9k7o59n","host":"ep-withered-star-b9k7o59n.c-7.eu-central-1.aws.neon.tech","database":"vbos_mvp_clean","role":"vbos_mywork_test_owner"})});
 const err=code=>{throw Error('MAT01_NATIVE_'+code);};
 const need=(x,code)=>{if(!x)err(code);};
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
