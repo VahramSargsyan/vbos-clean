@@ -76,6 +76,24 @@ try{
  assert.throws(()=>nativeConnectionConfig('postgresql://other:synthetic@ep-example.neon.tech/vbos_mvp_clean',real,false),/TARGET/);
  assert.throws(()=>nativeConnectionConfig(url.toString(),{...target,database:'vbos_mvp_clean'},true),/TARGET/);
  assert.equal(nativePolicy(url.toString()),null);
+ // Native manifest validity is bounded independently of the five-minute owner challenge.
+ const savedEnv=Object.fromEntries(['NODE_ENV','MVP_DATABASE_SSL','MAT01_NATIVE_TEST_MANIFEST'].map(k=>[k,process.env[k]]));
+ const originalNow=Date.now, fixedNow=originalNow(), maxTtl=30*24*60*60*1000;
+ const boundaryManifest=await newManifest();
+ try{
+  process.env.NODE_ENV='test';process.env.MVP_DATABASE_SSL='disable';
+  Date.now=()=>fixedNow;
+  const at=delta=>{process.env.MAT01_NATIVE_TEST_MANIFEST=JSON.stringify({...boundaryManifest,expiresAt:new Date(fixedNow+delta).toISOString()});return nativePolicy(url.toString());};
+  assert.throws(()=>at(-1),/EXPIRY/);
+  assert.throws(()=>at(0),/EXPIRY/);
+  assert.equal(at(1).synthetic,true);
+  assert.equal(at(maxTtl).synthetic,true);
+  assert.throws(()=>at(maxTtl+1),/EXPIRY/);
+ }finally{
+  Date.now=originalNow;
+  for(const [k,v] of Object.entries(savedEnv)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+ }
+ console.log('MAT01_NATIVE_30D_TTL_BOUNDARY_PASS');
  await boot(null);
  assert.equal((await status()).status,503);
  assert.equal((await request('/api/estimator/materials')).status,503);
@@ -105,8 +123,18 @@ try{
  // no mutation; test process allowed only on exact disposable loopback target.
  process.env.NODE_ENV='test';process.env.MVP_DATABASE_SSL='disable';process.env.MAT01_NATIVE_TEST_MANIFEST=JSON.stringify(manifest);
  let clock=Date.now();const local=createNativeInstaller({connectionString:url.toString(),verifyPassword:()=>false,clock:()=>clock});
- const lp=await local.preview({body:{text:file},session:'synthetic-expiry',owner});clock+=301000;
+ const lp=await local.preview({body:{text:file},session:'synthetic-expiry',owner});
+ assert.equal(lp.manifest.expiresAt,new Date(clock+300000).toISOString());clock+=301000;
  await assert.rejects(local.confirm({body:{challenge:lp.challenge,previewDigest:lp.previewDigest,password},session:'synthetic-expiry',owner}),/CONFIRMATION/);
+ // A shorter manifest deadline must cap the owner challenge, too.
+ clock=Date.now();
+ const shortExpiry=new Date(clock+60000).toISOString();
+ process.env.MAT01_NATIVE_TEST_MANIFEST=JSON.stringify({...manifest,expiresAt:shortExpiry});
+ const short=await local.preview({body:{text:file},session:'synthetic-expiry',owner});
+ assert.equal(short.manifest.expiresAt,shortExpiry);
+ clock+=60001;
+ await assert.rejects(local.confirm({body:{challenge:short.challenge,previewDigest:short.previewDigest,password},session:'synthetic-expiry',owner}),/CONFIRMATION/);
+ console.log('MAT01_NATIVE_CONFIRMATION_5MIN_AND_MANIFEST_CAP_PASS');
  delete process.env.MAT01_NATIVE_TEST_MANIFEST;
  p=await check();await pool.query('UPDATE public.mat01_protected_finance SET amount=101 WHERE id=1');
  assert.equal((await confirm(p)).status,409);assert.equal(await count(),0);

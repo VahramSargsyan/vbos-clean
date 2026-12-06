@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {Pool} from 'pg';
 import {exactPrivateSource,protectedState,materialLaneCount,requireCleanMarkers} from './material-catalog-private-guard.mjs';
-const REAL_RELEASE=Object.freeze({manifestSha256:"461b0ffc6adec9ef60d3a0d8453a9181c1683ab660d85abab16f35b5a1db38a5",target:Object.freeze({"project":"proud-hat-90291191","branch":"br-crimson-hat-b9kwg7n6","endpoint":"ep-withered-star-b9k7o59n","host":"ep-withered-star-b9k7o59n.c-7.eu-central-1.aws.neon.tech","database":"vbos_mvp_clean","role":"vbos_mywork_test_owner"})});
+const REAL_RELEASE=Object.freeze({manifestSha256:"6e9af91b51a3d33dbb616251476d51adac60546f4dc1d25db8a0961a0d30d6ed",target:Object.freeze({"project":"proud-hat-90291191","branch":"br-crimson-hat-b9kwg7n6","endpoint":"ep-withered-star-b9k7o59n","host":"ep-withered-star-b9k7o59n.c-7.eu-central-1.aws.neon.tech","database":"vbos_mvp_clean","role":"vbos_mywork_test_owner"})});
 const err=code=>{throw Error('MAT01_NATIVE_'+code);};
 const need=(x,code)=>{if(!x)err(code);};
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -29,7 +29,7 @@ export function nativePolicy(connectionString){
  need(keys(m,['version','importKey','envelopeSha256','protectedSha256','recoveryReceiptSha256','fenceReceiptSha256','expiresAt','target'])&&m.version===1&&uuid(m.importKey)&&['envelopeSha256','protectedSha256','recoveryReceiptSha256','fenceReceiptSha256'].every(k=>sha(m[k])),'MANIFEST');
  need(keys(m.target,['project','branch','endpoint','host','database','role'])&&typeof m.target.role==='string'&&m.target.role.length>0,'TARGET');
  const expires=Date.parse(m.expiresAt),now=Date.now();
- need(Number.isFinite(expires)&&new Date(expires).toISOString()===m.expiresAt&&expires>now&&expires<=now+3600000,'EXPIRY');
+ need(Number.isFinite(expires)&&new Date(expires).toISOString()===m.expiresAt&&expires>now&&expires<=now+30*24*60*60*1000,'EXPIRY');
  const sourceCommit=exactPrivateSource();
  if(!synthetic)need(REAL_RELEASE&&nativeManifestHash(m)===REAL_RELEASE.manifestSha256&&stable(m.target)===stable(REAL_RELEASE.target)&&process.env.RENDER_GIT_COMMIT===sourceCommit,'RELEASE_DISABLED');
  nativeConnectionConfig(connectionString,m.target,synthetic);
