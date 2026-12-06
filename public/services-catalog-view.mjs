@@ -1,4 +1,5 @@
 // MS2 owner catalog. The historic reference panel is independent and unchanged.
+import {mountBulkImport} from './services-bulk-import-view.mjs';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const UNITS={job:'Работа',item:'Штука',point:'Точка',meter:'Пог. метр',square_meter:'м²',hour:'Час',day:'День',visit:'Выезд',other:'Другое'};
 const ACTIONS={MOUNT:'Монтаж',INSTALL:'Установка',DISMANTLE:'Демонтаж',CONNECT:'Подключение',REPAIR:'Ремонт',DIAGNOSE:'Диагностика',PREPARE:'Подготовка',CLEANUP:'Уборка',LOGISTICS:'Перенос / подъём',OTHER:'Другое'};
@@ -35,7 +36,10 @@ export function mountServiceCatalog(root,{fetchPage,save,makeKey=()=>crypto.rand
  const init=()=>({q:'',status:'active',category:'',action:''});
  const state={filters:init(),page:null,selected:null,draft:null,busy:false,error:'',notice:''};
  let dead=false,seq=0,key=null;
- const draw=()=>{if(!dead)root.innerHTML=renderServiceCatalog(state);};
+ const shell=document.createElement('div'),bulk=document.createElement('section');
+ bulk.className='card';root.replaceChildren(bulk,shell);
+ const importer=mountBulkImport(bulk,{save,onImported:()=>load(),isAllowed:()=>state.page?.writeEnabled===true});
+ const draw=()=>{if(!dead){shell.innerHTML=renderServiceCatalog(state);importer.setAllowed(state.page?.writeEnabled===true);}};
  async function load(append=false){
   const turn=++seq;state.busy=true;state.error='';draw();
   try{const p=new URLSearchParams({...state.filters,limit:'50'});if(append&&state.page?.nextCursor)p.set('cursor',state.page.nextCursor);
@@ -71,6 +75,6 @@ export function mountServiceCatalog(root,{fetchPage,save,makeKey=()=>crypto.rand
   else if(button.matches('[data-ms2-reset]')){state.filters=init();void load();}
   else if(button.matches('[data-ms2-more]')&&state.page?.hasMore)void load(true);
  };
- root.addEventListener('submit',onSubmit);root.addEventListener('click',onClick);void load();
- return {unmount(){dead=true;seq++;root.removeEventListener('submit',onSubmit);root.removeEventListener('click',onClick);}};
+ shell.addEventListener('submit',onSubmit);shell.addEventListener('click',onClick);void load();
+ return {unmount(){dead=true;seq++;importer.unmount();shell.removeEventListener('submit',onSubmit);shell.removeEventListener('click',onClick);}};
 }

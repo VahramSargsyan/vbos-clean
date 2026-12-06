@@ -3111,6 +3111,33 @@ try{
    reason:'other',confirm:'TRANSFER_LEAD',requestKey:randomUUID()}},cookie)).status,409);
   assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_crm_lead_transfers WHERE lead_id=$1',
    [archiveLead.id])).rows[0].n,0);
+
+  // BULK_IMPORT_V1: real HTTP and existing MS2 writer, disposable PG only.
+  {
+   const row=(serviceName,extra={})=>({category:'MS TEST',serviceName,defaultUnit:'item',actionCode:'INSTALL',...extra});
+   const packet={version:1,operation:'services.create',rows:[row('Synthetic bulk alpha'),row('Synthetic bulk bravo'),row('Synthetic bulk excluded'),row('Invalid',{defaultUnit:'fake'})]};
+   const pp='/api/masters/services/import/preview',cp='/api/masters/services/import/confirm';
+   assert.equal((await request(pp,{packet})).status,401);
+   const count=async()=>(await database.query("SELECT count(*)::int AS n FROM public.mvp_services_catalog")).rows[0].n;
+   const before=await count(),p=await request(pp,{packet},cookie);assert.equal(p.status,200,p.body.error);
+   assert.deepEqual(p.body.rows.map(x=>x.status),['new','new','new','invalid']);
+   const saved=await request(cp,{packet,previewDigest:p.body.previewDigest,selected:[0,1]},cookie);assert.equal(saved.status,200,saved.body.error);assert.equal(saved.body.receipt.count,2);
+   assert.deepEqual((await request(pp,{packet},cookie)).body,saved.body);
+   assert.deepEqual((await request(cp,{packet,previewDigest:p.body.previewDigest,selected:[0,1]},cookie)).body,saved.body);
+   assert.equal((await request(cp,{packet,previewDigest:p.body.previewDigest,selected:[2]},cookie)).status,409);assert.equal(await count(),before+2);
+   for(const x of saved.body.receipt.inserted)assert.equal((await database.query('SELECT service_name FROM public.mvp_services_catalog WHERE service_id=$1',[x.entityId])).rows[0].service_name,x.data.serviceName);
+   const drift={version:1,operation:'services.create',rows:[row('Synthetic drift needle')]};
+   const dp=await request(pp,{packet:drift},cookie);assert.equal(dp.status,200);
+   assert.equal((await saveService(row('Synthetic external change'))).status,200);
+   assert.equal((await request(cp,{packet:drift,previewDigest:dp.body.previewDigest,selected:[0]},cookie)).status,409);
+   const f={version:1,operation:'services.create',rows:[row('Rollback first'),row('Rollback second')]};
+   const fp=await request(pp,{packet:f},cookie);assert.equal(fp.status,200);const n=await count();
+   await database.query("ALTER TABLE public.mvp_services_catalog ADD CONSTRAINT synthetic_bulk_failure CHECK(service_name<>'Rollback second') NOT VALID");
+   try{assert.ok((await request(cp,{packet:f,previewDigest:fp.body.previewDigest,selected:[0,1]},cookie)).status>=400);assert.equal(await count(),n);assert.equal((await request(pp,{packet:f},cookie)).body.state,'preview');}
+   finally{await database.query("ALTER TABLE public.mvp_services_catalog DROP CONSTRAINT synthetic_bulk_failure");}
+   const recovered=await request(cp,{packet:f,previewDigest:fp.body.previewDigest,selected:[0,1]},cookie);assert.equal(recovered.status,200,recovered.body.error);assert.equal(recovered.body.receipt.count,2);
+   console.log('BULK_SERVICES_REAL_HTTP_PG_CREATE_REPLAY_EXCLUDE_DRIFT_ROLLBACK_RECEIPT_PASS');
+  }
   console.log('MS1_MS2_MS3_REAL_PG_MIGRATION_LEGACY_DENIAL_CLEAN_CATALOG_HISTORY_CRM_TRANSFER_ARCHIVE_PASS');
  }
 

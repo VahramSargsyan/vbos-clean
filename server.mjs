@@ -74,7 +74,7 @@ import {validateFinanceB15ServerDraft,FinanceB15DraftError} from './domains/fina
 import {financeCsrfForValidatedSession,verifyFinanceCsrfForValidatedSession} from './domains/finance/finance-session-csrf.mjs';
 import {financeB12CutoverReadiness,FinanceB12ReadinessError} from './domains/finance/finance-cutover-readiness.mjs';
 import {referenceCatalogPage,ReferenceCatalogError} from './service-reference.mjs';
-import {servicesCatalogRead,servicesCatalogSave} from './services-catalog.mjs';
+import {servicesCatalogRead,servicesCatalogSave,servicesBulkImport} from './services-catalog.mjs';
 import {masterPricesRead,masterPriceSave} from './master-prices.mjs';
 
 const isolatedCiDatabase = process.env.NODE_ENV==='test' && process.env.MVP_DATABASE_SSL==='disable';
@@ -797,6 +797,11 @@ async function handler(req,res){
     if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
     req.setEncoding('utf8');const body=await readBody(req,30000);
     return json(res,200,await masterPriceSave({pool,p:body.payload,key:body.requestKey,AppError}));
+   }
+   if(req.method==='POST'&&['/api/masters/services/import/preview','/api/masters/services/import/confirm'].includes(pathname)){
+    if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    req.setEncoding('utf8');const body=await readBody(req,140000);
+    return json(res,200,await servicesBulkImport({pool,body,mode:pathname.endsWith('/confirm')?'confirm':'preview',authorizeOwner:()=>sessionValid(req),AppError}));
    }
    // MS2: owner catalog; legacy reference remains unchanged.
    if(pathname==='/api/masters/services'&&req.method==='GET')return json(res,200,await servicesCatalogRead({pool,url:new URL(req.url,'http://localhost'),AppError}));
