@@ -69,7 +69,7 @@ export async function commitMaterialPurchase({pool,authorizeOwner,actorId,reques
   const prior=(await c.query('SELECT actor_id,operation,payload_sha256,response FROM public.mvp_material_requests WHERE request_key=$1',[requestKey])).rows[0];
   if(prior){
    if(prior.actor_id!==actor||prior.operation!=='purchase_commit'||prior.payload_sha256!==payload)fail(409,'REQUEST_KEY_CONFLICT');
-   await c.query('COMMIT');return {...prior.response,deduplicated:true};
+   await c.query('COMMIT');return receiptImport?prior.response:{...prior.response,deduplicated:true};
   }
   if(receiptImport)await receiptImport.validate(c);
   const duplicates=(await c.query(

@@ -99,9 +99,62 @@ try{
  }finally{await db.query("ALTER TABLE public.mvp_material_identities DROP CONSTRAINT synthetic_bulk_fail");}
  const recovered=await req(cp,{packet:f,previewDigest:fp.body.previewDigest,selected:[0,1]});assert.equal(recovered.status,200,recovered.body.error);assert.equal(recovered.body.receipt.count,2);
  const module=await fetch(base+'/services-bulk-import-view.mjs');assert.equal(module.status,200);assert.match(await module.text(),/mountBulkImport/);
+
+ // RECEIPT V1 — same disposable PG17, HTTP, canonical writer and ledger.
+ const rp='/api/estimator/materials/receipts/import/preview',rc='/api/estimator/materials/receipts/import/confirm';
+ const sourceLine=(position,name,extra={})=>({position,originalName:name,purchaseUnit:'шт',quantity:'1.5',unitPrice:'10',discount:'1',tax:'0',taxTreatment:'NONE',lineTotal:'14',...extra});
+ const receiptPacket=(number='RECEIPT-1',evidence='1',extra={},lines=[sourceLine(1,'Synthetic alias'),sourceLine(2,'Синтетический образец')])=>({version:1,operation:'receipts.import',rows:[{date:'2099-01-01',supplierName:'Synthetic supplier',number,currency:'AMD',total:'28',discountTotal:'2',taxTotal:'0',paymentMethod:'synthetic cash',evidenceRef:'synthetic document fixture',evidenceSha256:evidence.repeat(64),lines,...extra}]});
+ const packet=receiptPacket();
+ const receiptCount=async()=> (await db.query("SELECT (SELECT count(*) FROM public.mvp_material_purchases)::int purchases,(SELECT count(*) FROM public.mvp_material_purchase_lines)::int lines,(SELECT count(*) FROM public.mvp_material_price_history)::int prices,(SELECT count(*) FROM public.mvp_material_requests)::int requests")).rows[0];
+ const receiptBefore=await receiptCount();
+ assert.equal((await req(rp,{packet},false)).status,401);
+ assert.equal((await req(rc,{packet,previewDigest:'a'.repeat(64)},false)).status,401);
+ assert.equal((await req(rp,{packet},true,'https://example.invalid')).status,403);
+ const pv=await req(rp,{packet});assert.equal(pv.status,200,pv.body.error);assert.equal(pv.body.ready,true,JSON.stringify(pv.body.issues));assert.deepEqual(pv.body.rows.map(x=>x.mapping.materialId),[mid,mid]);assert.deepEqual(await receiptCount(),receiptBefore);
+ const savedReceipt=await req(rc,{packet,previewDigest:pv.body.previewDigest});assert.equal(savedReceipt.status,200,savedReceipt.body.error);
+ const pid=savedReceipt.body.receipt.purchaseId;
+ assert.equal(savedReceipt.body.receipt.receiptImport.kind,'receipt_import_v1');assert.deepEqual(savedReceipt.body.receipt.receiptImport.packet,packet);assert.equal(savedReceipt.body.receipt.receiptImport.financeWrite,'DISABLED');
+ assert.deepEqual(await receiptCount(),{purchases:receiptBefore.purchases+1,lines:receiptBefore.lines+2,prices:receiptBefore.prices+2,requests:receiptBefore.requests+1});
+ assert.deepEqual((await req(rp,{packet})).body,savedReceipt.body);assert.deepEqual((await req(rc,{packet,previewDigest:pv.body.previewDigest})).body,savedReceipt.body);
+ const rows=(await db.query('SELECT original_name,quantity::text AS quantity,unit_price::text AS unit_price,line_total::text AS line_total FROM public.mvp_material_purchase_lines WHERE purchase_id=$1 ORDER BY position',[pid])).rows;
+ assert.deepEqual(rows,[{original_name:'Synthetic alias',quantity:'1.5',unit_price:'10',line_total:'14'},{original_name:'Синтетический образец',quantity:'1.5',unit_price:'10',line_total:'14'}]);
+ assert.equal((await db.query('SELECT count(*)::int n FROM public.mvp_material_price_history WHERE purchase_id=$1',[pid])).rows[0].n,2);
+ const dup=receiptPacket('RECEIPT-1','2');const dupv=await req(rp,{packet:dup});assert.equal(dupv.status,200);assert.equal(dupv.body.ready,false);assert.ok(dupv.body.issues.includes('PURCHASE_ALREADY_REGISTERED_REVIEW'));
+ const mismatch=receiptPacket('RECEIPT-2','3',{total:'29'});const bad=await req(rp,{packet:mismatch});assert.equal(bad.status,200);assert.equal(bad.body.ready,false);
+ const missing=receiptPacket('RECEIPT-2','3',{evidenceSha256:null});assert.equal((await req(rp,{packet:missing})).body.ready,false);
+ const conflictReceipt=receiptPacket('RECEIPT-2','3',{},[sourceLine(1,'Brass socket',{attributes:[{key:'DIAMETER',type:'number',unit:'mm',ordinal:1,value:'25',evidenceRef:'synthetic'}]}),sourceLine(2,'Synthetic alias')]);assert.equal((await req(rp,{packet:conflictReceipt})).body.rows[0].status,'conflict');
+ // Existing Finance schema and expense fixture ONLY inside disposable localhost CI.
+ for(const name of ['0004_schedule_manual.sql','0006_worker_assignments.sql','0030_finance_native_cutover_CANDIDATE.sql'])await db.query(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ const fixtureFund=randomUUID(),expenseId=randomUUID(),fixtureHash='a'.repeat(64),fixtureSnapshot='SYN_RECEIPT_EXISTING_FINANCE';
+ await db.query("INSERT INTO mvp_finance_native.opening_snapshot(source_snapshot_id,manifest_sha256,as_of_date,opening_cash_base,opening_profit_base,opening_worker_payable_base) VALUES($1,$2,'2098-12-31',100,0,0)",[fixtureSnapshot,fixtureHash]);
+ await db.query("INSERT INTO mvp_finance_native.funds(fund_id,legacy_source_id,code,group_type,status,target_amount_base,allocation_share_pct) VALUES($1,'SYN-FUND','OPERATING_RESERVE','PROTECTIVE','active',100,0)",[fixtureFund]);
+ await db.query("INSERT INTO mvp_finance_native.fund_openings(fund_id,legacy_balance_source_id,source_snapshot_id,opening_balance_base) VALUES($1,'SYN-OPEN',$2,100)",[fixtureFund,fixtureSnapshot]);
+ await db.query("UPDATE mvp_finance_native.cutover_control SET phase='ACTIVE',financial_write_authority='POSTGRES',cutover_date_key='2099-01-01',snapshot_id=$1,manifest_sha256=$2,crm_bridge_sha256=$2,owner_identity_approved=true,google_frozen_confirmed=true,expected_fund_count=1 WHERE id=1",[fixtureSnapshot,fixtureHash]);
+ await db.query("INSERT INTO mvp_finance_native.transactions(finance_transaction_id,request_key,transaction_date_key,operation_type,amount_base,cash_effect_base,profit_effect_base,worker_payable_effect_base,normalized) VALUES($1,$2,'2099-01-01','EXPENSE',28,-28,-28,0,$3)",[expenseId,randomUUID(),JSON.stringify({category:'materials',currencyOriginal:'AMD',amountOriginal:'28'})]);
+ const finBefore=(await db.query("SELECT count(*)::int n,md5(string_agg(to_jsonb(t)::text,'' ORDER BY finance_transaction_id)) digest FROM mvp_finance_native.transactions t")).rows[0];
+ const finPacket=receiptPacket('RECEIPT-FIN','4',{financeState:'already_recorded',financeTransactionId:expenseId});
+ const finView=await req(rp,{packet:finPacket});assert.equal(finView.status,200,finView.body.error);assert.equal(finView.body.ready,true,JSON.stringify(finView.body.issues));assert.equal(finView.body.summary.financeReview,'REFERENCE_MATCHED_NOT_LINKED');
+ const finSave=await req(rc,{packet:finPacket,previewDigest:finView.body.previewDigest});assert.equal(finSave.status,200,finSave.body.error);
+ assert.deepEqual((await db.query("SELECT count(*)::int n,md5(string_agg(to_jsonb(t)::text,'' ORDER BY finance_transaction_id)) digest FROM mvp_finance_native.transactions t")).rows[0],finBefore);
+ assert.equal((await db.query('SELECT count(*)::int n FROM mvp_finance_native.request_receipts')).rows[0].n,0);
+ const failPacket=receiptPacket('RECEIPT-FAIL','5');const failView=await req(rp,{packet:failPacket});assert.equal(failView.status,200,failView.body.error);assert.equal(failView.body.ready,true);
+ const beforeFail=await receiptCount();
+ await db.query("ALTER TABLE public.mvp_material_purchase_lines ADD CONSTRAINT synthetic_receipt_failure CHECK(position<>2) NOT VALID");
+ try{
+  const denied=await req(rc,{packet:failPacket,previewDigest:failView.body.previewDigest});assert.ok(denied.status>=400);
+  assert.deepEqual(await receiptCount(),beforeFail);assert.equal((await req(rp,{packet:failPacket})).body.state,'preview');
+ }finally{await db.query("ALTER TABLE public.mvp_material_purchase_lines DROP CONSTRAINT synthetic_receipt_failure");}
+ const recoveredReceipt=await req(rc,{packet:failPacket,previewDigest:failView.body.previewDigest});assert.equal(recoveredReceipt.status,200,recoveredReceipt.body.error);assert.equal((await receiptCount()).purchases,beforeFail.purchases+1);
+ const driftReceipt=receiptPacket('RECEIPT-DRIFT','6'),driftView=await req(rp,{packet:driftReceipt});assert.equal(driftView.status,200,driftView.body.error);
+ assert.equal((await action('material_create',row('Receipt drift unrelated synthetic material'))).status,200);
+ assert.equal((await req(rc,{packet:driftReceipt,previewDigest:driftView.body.previewDigest})).status,409);
+ assert.deepEqual((await db.query("SELECT count(*)::int n,md5(string_agg(to_jsonb(t)::text,'' ORDER BY finance_transaction_id)) digest FROM mvp_finance_native.transactions t")).rows[0],finBefore);
+ console.log('RECEIPT_V1_REAL_HTTP_PG17_AUTH_PREVIEW_PURCHASE_PRICE_REPLAY_FINANCE_NO_WRITE_ROLLBACK_RETRY_DRIFT_PASS');
  // Synthetic fixture only: authority must block even replay and preview.
  await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
  assert.equal((await req(pp,{packet:p})).status,409);assert.equal((await req(cp,confirm)).status,409);
+ assert.equal((await req(rp,{packet})).status,409);
+ assert.equal((await req(rc,{packet,previewDigest:pv.body.previewDigest})).status,409);
  console.log('BULK_MATERIALS_REAL_HTTP_PG17_ATOMIC_ALIAS_SPEC_REPLAY_DRIFT_ROLLBACK_AUTHORITY_PASS');
 
  console.log('MAT01_REAL_LOCAL_HTTP_AUTH_ORIGIN_CATALOG_PURCHASE_PROPOSAL_PASS');

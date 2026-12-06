@@ -1,0 +1,48 @@
+name: RECEIPT IMPORT V1 bounded disposable qualification
+on:
+  push:
+    branches: [feature/receipt-import-v1-20261206]
+    paths: [.github/workflows/receipt-import-v1-20261206.yml, receipt-import.mjs, material-catalog-purchase.mjs, tests/receipt-import.test.mjs, tests/material-catalog-http.pg.e2e.mjs, server.mjs, public/services-bulk-import-view.mjs, public/app.js]
+permissions:
+  contents: read
+concurrency:
+  group: receipt-import-v1
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: synthetic_receipt_only
+          POSTGRES_DB: vbos_material_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_material_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      MAT01_TEST_DATABASE_URL: postgresql://postgres:synthetic_receipt_only@127.0.0.1:5432/vbos_material_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing dependencies
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund
+      - name: Exact source and affected regression
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run verify:source
+          node --check receipt-import.mjs
+          node --check material-catalog-purchase.mjs
+          node --check public/services-bulk-import-view.mjs
+          node --test tests/receipt-import.test.mjs tests/material-catalog-contract.test.mjs tests/material-catalog-owner-view.test.mjs tests/material-catalog-view.test.mjs
+          npm test
+          node tests/material-catalog-http.pg.e2e.mjs
+          echo "RECEIPT_IMPORT_EXACT_SHA=$GITHUB_SHA"

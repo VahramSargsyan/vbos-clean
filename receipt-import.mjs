@@ -111,7 +111,8 @@ export function classifyReceipt(packet,s,rawChoices={},context={}){
   const out=(status,message,options=[],mapping=null)=>({...display,status,message,options,mapping});
   if(!l.originalName||!l.purchaseUnit||l.quantity===null||l.lineTotal===null)return out('insufficient','Недостающие данные позиции');
   const offers=s.offers.filter(o=>o.supplier_id===supplierId);
-  const sku=offers.filter(o=>l.supplierSku&&o.supplier_sku===l.supplierSku||l.barcode&&o.barcode===l.barcode);
+  const sku=offers.filter(o=>(l.supplierSku||l.barcode)&&(!l.supplierSku||o.supplier_sku===l.supplierSku)&&(!l.barcode||o.barcode===l.barcode));
+  if((l.supplierSku||l.barcode)&&!sku.length)return out('insufficient','Артикул или штрихкод не подтверждён каталогом поставщика');
   const exact=[...new Set([...exactAliasCandidates(index,aliases,l.originalName,null),...offers.filter(o=>eq(o.original_name,l.originalName)).map(o=>o.material_id),...sku.map(o=>o.material_id)])].sort();
   const old=exactAliasCandidates(index,historical,l.originalName,null);
   let hinted=null;if(l.materialId){try{hinted=resolveMaterialId(index,l.materialId);}catch{return out('conflict','Неизвестный ID материала');}}
@@ -158,7 +159,7 @@ async function review(c,packet,rawChoices){
  if(d.objectId)objectFound=(await c.query('SELECT 1 FROM public.mvp_objects WHERE id=$1',[d.objectId])).rowCount===1;
  const financeExists=(await c.query("SELECT to_regclass('mvp_finance_native.transactions') IS NOT NULL AS present")).rows[0].present;
  if(financeExists&&d.date&&d.currency&&d.total!==null){
-  const matches=(await c.query("SELECT finance_transaction_id::text AS id,object_id::text AS object_id,normalized->>'amountOriginal' AS amount,normalized->>'currencyOriginal' AS currency,normalized->>'category' AS category FROM mvp_finance_native.transactions WHERE transaction_date_key=$1 AND operation_type='EXPENSE' AND normalized->>'currencyOriginal'=$2 AND normalized->>'category' IN ('materials','client_material_purchase') ORDER BY finance_transaction_id LIMIT 501",[d.date,d.currency])).rows;
+  const matches=(await c.query("SELECT finance_transaction_id::text AS id,object_id::text AS object_id,normalized->>'amountOriginal' AS amount,normalized->>'currencyOriginal' AS currency,normalized->>'category' AS category FROM mvp_finance_native.transactions WHERE transaction_date_key=$1 AND status='active' AND operation_type='EXPENSE' AND normalized->>'currencyOriginal'=$2 AND normalized->>'category' IN ('materials','client_material_purchase') ORDER BY finance_transaction_id LIMIT 501",[d.date,d.currency])).rows;
   const exact=matches.filter(x=>typeof x.amount==='string'&&/^\d{1,18}(?:\.\d{1,12})?$/.test(x.amount)&&same(x.amount,d.total)&&(!d.objectId||x.object_id===d.objectId));
   financeVerified=!!d.financeTransactionId&&matches.length<=500&&exact.some(x=>x.id===d.financeTransactionId);
   financeReview=financeVerified?'REFERENCE_MATCHED_NOT_LINKED':exact.length||matches.length>500?'POSSIBLE_EXISTING_EXPENSE':'NO_MATCH_NOT_PROOF';
@@ -181,6 +182,7 @@ export async function receiptImport({pool,authorizeOwner,actorId,mode,body}){
  const c=await pool.connect();let v;
  try{
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  if((await c.query('SELECT phase FROM public.mvp_material_authority WHERE id=1')).rows[0]?.phase!=='CLEAN')fail(409,'MATERIAL_WRITER_BLOCKED');
   const old=(await c.query('SELECT actor_id,operation,response FROM public.mvp_material_requests WHERE request_key=$1',[key])).rows[0];
   if(old){
    const x=old.response?.receiptImport;
