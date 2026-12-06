@@ -119,6 +119,11 @@ try{
  const rows=(await db.query('SELECT original_name,quantity::text AS quantity,unit_price::text AS unit_price,line_total::text AS line_total FROM public.mvp_material_purchase_lines WHERE purchase_id=$1 ORDER BY position',[pid])).rows;
  assert.deepEqual(rows,[{original_name:'Synthetic alias',quantity:'1.5',unit_price:'10',line_total:'14'},{original_name:'Синтетический образец',quantity:'1.5',unit_price:'10',line_total:'14'}]);
  assert.equal((await db.query('SELECT count(*)::int n FROM public.mvp_material_price_history WHERE purchase_id=$1',[pid])).rows[0].n,2);
+ const priceEvidence=(await db.query('SELECT canonical_material_id,price_numerator::text AS numerator,price_denominator::text AS denominator,currency,document_date::text AS date FROM public.mvp_material_price_history WHERE purchase_id=$1 ORDER BY position',[pid])).rows;
+ assert.equal(priceEvidence.length,2);
+ for(const v of priceEvidence){assert.equal(v.canonical_material_id,mid);assert.equal(v.numerator,'14');assert.equal(v.denominator,'1.5');assert.equal(v.currency,'AMD');assert.equal(v.date,'2099-01-01');}
+ assert.equal(savedReceipt.body.receipt.receiptImport.packet.rows[0].objectId,undefined);
+
  const dup=receiptPacket('RECEIPT-1','2');const dupv=await req(rp,{packet:dup});assert.equal(dupv.status,200);assert.equal(dupv.body.ready,false);assert.ok(dupv.body.issues.includes('PURCHASE_ALREADY_REGISTERED_REVIEW'));
  const mismatch=receiptPacket('RECEIPT-2','3',{total:'29'});const bad=await req(rp,{packet:mismatch});assert.equal(bad.status,200);assert.equal(bad.body.ready,false);
  const missing=receiptPacket('RECEIPT-2','3',{evidenceSha256:null});assert.equal((await req(rp,{packet:missing})).body.ready,false);

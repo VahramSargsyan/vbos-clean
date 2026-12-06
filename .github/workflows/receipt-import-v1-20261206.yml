@@ -24,6 +24,7 @@ jobs:
           --health-cmd "pg_isready -U postgres -d vbos_material_ci"
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
+      TEST_DATABASE_URL: postgresql://postgres:synthetic_receipt_only@127.0.0.1:5432/vbos_mvp_ci
       MAT01_TEST_DATABASE_URL: postgresql://postgres:synthetic_receipt_only@127.0.0.1:5432/vbos_material_ci
     steps:
       - uses: actions/checkout@v4
@@ -45,4 +46,13 @@ jobs:
           node --test tests/receipt-import.test.mjs tests/material-catalog-contract.test.mjs tests/material-catalog-owner-view.test.mjs tests/material-catalog-view.test.mjs
           npm test
           node tests/material-catalog-http.pg.e2e.mjs
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          const u=new URL(process.env.MAT01_TEST_DATABASE_URL);
+          if(u.hostname!=='127.0.0.1'||u.pathname!=='/vbos_material_ci'||u.protocol!=='postgresql:')throw Error('DISPOSABLE_ONLY');
+          const c=new pg.Client({connectionString:u.toString(),ssl:false});
+          await c.connect();
+          try{await c.query('CREATE DATABASE vbos_mvp_ci');}finally{await c.end();}
+          NODE
+          npm run test:e2e
           echo "RECEIPT_IMPORT_EXACT_SHA=$GITHUB_SHA"

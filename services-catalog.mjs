@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {mastersServicesAuthority,requireMastersServicesAuthority} from './masters-authority.mjs';
+import {classifyPackage,packageDigest,packageKey,selection} from './bulk-import-contract.mjs';
 import {REFERENCE_BATCH,REFERENCE_SOURCE_MANIFEST,REFERENCE_SOURCE_MODIFIED,ACTION_LABELS} from './service-reference.mjs';
 export const SERVICE_UNITS=['job','item','point','meter','square_meter','hour','day','visit','other'];
 const statuses=['active','archived'],sid=/^SRV-[0-9]{4}-[0-9]{4,}$/;
@@ -44,15 +45,25 @@ export async function servicesCatalogRead({pool,url,AppError:E}){
  const items=rows.slice(0,limit).map(item),hasMore=rows.length>limit;
  return {items,categories,hasMore,nextCursor:hasMore?Buffer.from(JSON.stringify([...scope,items.at(-1).serviceId])).toString('base64url'):null,authority:state.phase,writeEnabled:live,source:live?'CLEAN_SERVICES_CATALOG':'VERIFIED_LEGACY_SNAPSHOT',sourceModifiedAt:live?null:REFERENCE_SOURCE_MODIFIED};
 }
-export async function servicesCatalogSave({pool,p,key,AppError:E}){
- if(typeof key!=='string'||!uuid.test(key))bad(E,'Неверный ключ сохранения.');
- const v=servicePayload(p,E),hash=createHash('sha256').update(JSON.stringify(v)).digest('hex'),db=await pool.connect();
+async function transaction(pool,E,work){
+ const db=await pool.connect();
  try{
   await db.query('BEGIN');await db.query("SET LOCAL lock_timeout='5s'");
   await requireMastersServicesAuthority(db,E);
   await db.query('LOCK TABLE public.mvp_services_catalog IN SHARE ROW EXCLUSIVE MODE');
+  const result=await work(db);await db.query('COMMIT');return result;
+ }catch(e){await db.query('ROLLBACK').catch(()=>{});if(e?.code==='23505')throw new E(409,'Услуга или её ID уже существует.');throw e;}finally{db.release();}
+}
+export async function servicesCatalogSave({pool,p,key,AppError:E}){
+ if(typeof key!=='string'||!uuid.test(key))bad(E,'Неверный ключ сохранения.');
+ const v=servicePayload(p,E);
+ return transaction(pool,E,db=>saveInTransaction(db,v,key,E));
+}
+// Sole service row/ID writer; caller owns the existing serialized transaction.
+async function saveInTransaction(db,v,key,E){
+ const hash=createHash('sha256').update(JSON.stringify(v)).digest('hex');
   const prior=(await db.query('SELECT payload_sha256,response FROM public.mvp_services_catalog_requests WHERE request_key=$1 FOR UPDATE',[key])).rows[0];
-  if(prior){if(prior.payload_sha256!==hash||!prior.response)throw new E(409,'Ключ уже использован. Проверь карточку.');await db.query('COMMIT');return prior.response;}
+  if(prior){if(prior.payload_sha256!==hash||!prior.response)throw new E(409,'Ключ уже использован. Проверь карточку.');return prior.response;}
   const old=v.serviceId?(await db.query('SELECT revision FROM public.mvp_services_catalog WHERE service_id=$1 FOR UPDATE',[v.serviceId])).rows[0]:null;
   if(v.serviceId&&!old)throw new E(404,'Услуга не найдена.');
   if(old&&Number(old.revision)!==v.revision)throw new E(409,'Услуга изменилась. Обнови карточку.');
@@ -67,6 +78,37 @@ export async function servicesCatalogSave({pool,p,key,AppError:E}){
   if(!saved)throw new E(409,'Услуга изменилась.');
   const result={entityId:id,data:item(saved)};
   await db.query('INSERT INTO public.mvp_services_catalog_requests(request_key,payload_sha256,response) VALUES($1,$2,$3::jsonb)',[key,hash,JSON.stringify(result)]);
-  await db.query('COMMIT');return result;
- }catch(e){await db.query('ROLLBACK').catch(()=>{});if(e?.code==='23505')throw new E(409,'Услуга или её ID уже существует.');throw e;}finally{db.release();}
+ return result;
+}
+export async function servicesBulkImport({pool,body,mode,authorizeOwner,AppError:E}){
+ if(typeof authorizeOwner!=='function'||await authorizeOwner()!==true)throw new E(403,'OWNER_REQUIRED');
+ if(!body||Object.keys(body).some(k=>!['packet','previewDigest','selected'].includes(k)))bad(E,'INVALID_IMPORT_REQUEST');
+ const packet=body.packet,digest=packageDigest(packet,E),key=packageKey('packet:'+digest);
+ if(!['preview','confirm'].includes(mode))bad(E,'INVALID_IMPORT_MODE');
+ const selected=mode==='confirm'?selection(body.selected,packet.rows.length,E):null;
+ if(mode==='confirm'&&(typeof body.previewDigest!=='string'||!/^[0-9a-f]{64}$/.test(body.previewDigest)))bad(E,'PREVIEW_REQUIRED');
+ return transaction(pool,E,async db=>{
+  const old=(await db.query('SELECT payload_sha256,response FROM public.mvp_services_catalog_requests WHERE request_key=$1 FOR UPDATE',[key])).rows[0];
+  if(old){
+   if(old.payload_sha256!==digest||old.response?.kind!=='services_bulk_v1'||old.response.packageDigest!==digest)throw new E(409,'REQUEST_KEY_CONFLICT');
+   if(selected&&JSON.stringify(selected)!==JSON.stringify(old.response.selected))throw new E(409,'PACKAGE_ALREADY_IMPORTED');
+   return {state:'imported',receipt:old.response};
+  }
+  const rows=(await db.query('SELECT service_id,status,category,service_name,default_unit,notes,action_code,revision FROM public.mvp_services_catalog ORDER BY service_id LIMIT 5001')).rows;
+  if(rows.length>5000)throw new E(409,'CATALOG_LIMIT_REQUIRES_REVIEW');
+  const preview=classifyPackage(packet,rows,servicePayload,E);
+  if(mode==='preview')return {state:'preview',...preview};
+  if(preview.previewDigest!==body.previewDigest)throw new E(409,'PREVIEW_CHANGED');
+  if(selected.some(i=>preview.rows[i]?.status!=='new'))throw new E(409,'SELECTION_NOT_ALLOWED');
+  const inserted=[];
+  for(const i of selected){
+   const v=servicePayload(packet.rows[i],E),rowKey=packageKey('row:'+digest+':'+i);
+   // A row key must not have a prior receipt without its atomic package receipt.
+   if((await db.query('SELECT 1 FROM public.mvp_services_catalog_requests WHERE request_key=$1',[rowKey])).rows.length)throw new E(409,'ORPHAN_ROW_RECEIPT');
+   inserted.push({index:i,...await saveInTransaction(db,v,rowKey,E)});
+  }
+  const receipt={kind:'services_bulk_v1',packageDigest:digest,previewDigest:preview.previewDigest,selected,inserted,count:inserted.length};
+  await db.query('INSERT INTO public.mvp_services_catalog_requests(request_key,payload_sha256,response) VALUES($1,$2,$3::jsonb)',[key,digest,JSON.stringify(receipt)]);
+  return {state:'imported',receipt};
+ });
 }
