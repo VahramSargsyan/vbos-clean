@@ -21,3 +21,23 @@ test('digest, limits and selection',()=>{
  assert.match(packageKey('x'),/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/);
 });
 test('owner denial before database',async()=>{await assert.rejects(servicesBulkImport({pool:null,mode:'preview',authorizeOwner:()=>false,AppError:E}),e=>e.status===403);});
+
+
+test('price importer separates the action and keeps format help collapsed behind its own native summary',async()=>{
+ const {mountBulkImport}=await import('../public/services-bulk-import-view.mjs');
+ const previous=globalThis.document;
+ class Node {constructor(tag){this.tagName=tag;this.children=[];this.open=false;this.listeners={};}append(x){this.children.push(x);}setAttribute(k,v){this[k]=v;}addEventListener(k,fn){this.listeners[k]=fn;}}
+ globalThis.document={createElement:tag=>new Node(tag)};
+ try{
+  const root=new Node('div');let writes=0;
+  const panel=mountBulkImport(root,{domain:'prices',save:async()=>{writes++;},onImported:()=>{},isAllowed:()=>true});
+  panel.setAllowed(true);
+  const box=root.children[0];assert.equal(box.className,'material-price-import');assert.equal(box.open,false);
+  assert.equal(box.children[0].textContent,'Загрузить цены материалов (JSON)');
+  assert.equal(box.children[1].type,'file');assert.equal(box.children[1].disabled,false);
+  assert.equal(box.children[2].textContent,'Проверить файл / результат');
+  const help=box.children.find(x=>x.className==='material-price-format');assert.ok(help);assert.equal(help.open,false);
+  assert.equal(help.children[0].textContent,'Формат файла JSON');assert.equal(JSON.parse(help.children.find(x=>x.tagName==='pre').textContent).operation,'material_prices.upsert');
+  assert.ok(!box.children.some(x=>x.tagName==='pre'));assert.equal(box.children.at(-1).disabled,true);assert.equal(writes,0);
+ }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});

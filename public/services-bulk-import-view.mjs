@@ -3,11 +3,11 @@ export function mountBulkImport(root,{save,onImported,isAllowed,domain='services
  if(domain==='receipts')return mountReceipt(root,{save,onImported,isAllowed});
  const material=domain==='materials',prices=domain==='prices';const endpoint=prices?'/api/estimator/material-prices/import':material?'/api/estimator/materials/import':'/api/masters/services/import',kind=prices?'material_prices_bulk_v1':material?'materials_bulk_v1':'services_bulk_v1';
  const el=(tag,text,parent=root)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;parent.append(x);return x;};
- const box=el('details');el('summary',prices?'Загрузить цены материалов (JSON)':material?'Массовый импорт материалов (JSON)':'Массовый импорт услуг (JSON)',box);
- if(prices){el('p','До 100 строк за раз. Название + единица определяют запись; цена в AMD. Повтор файла не создаёт дублей.',box);el('pre',JSON.stringify({version:1,operation:'material_prices.upsert',rows:[{name:'Труба PEX 16',unit:'м',priceAMD:'500'}]},null,2),box);}
+ const box=el('details');if(prices)box.className='material-price-import';el('summary',prices?'Загрузить цены материалов (JSON)':material?'Массовый импорт материалов (JSON)':'Массовый импорт услуг (JSON)',box);
  const file=el('input',undefined,box);file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label',prices?'Файл цен материалов':material?'Файл импорта материалов':'Файл импорта услуг');
  const check=el('button','Проверить файл / результат',box);check.type='button';
  const status=el('p',prices?'Проверь новые и изменённые цены. Запись только после подтверждения.':material?'Только новые материалы. Действующие записи не изменяются.':'Только новые услуги.',box);status.setAttribute('role','status');
+ if(prices){const help=el('details',undefined,box);help.className='material-price-format';el('summary','Формат файла JSON',help);el('p','До 100 строк за раз. Название + единица определяют запись; цена в AMD. Повтор файла не создаёт дублей.',help);el('pre',JSON.stringify({version:1,operation:'material_prices.upsert',rows:[{name:'Труба PEX 16',unit:'м',priceAMD:'500'}]},null,2),help);}
  const output=el('div',undefined,box);
  const confirm=el('button',prices?'Сохранить выбранные цены':material?'Подтвердить выбранные новые материалы':'Подтвердить выбранные новые услуги',box);confirm.type='button';confirm.className='primary';
  let packet=null,preview=null,busy=false,dead=false,allowed=false,uncertain=false,checks=[];
