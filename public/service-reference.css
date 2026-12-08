@@ -35,3 +35,9 @@ button.material-catalog-item,html[data-theme] button.material-catalog-item{displ
 .material-price-format{margin:8px 0 12px;padding:0;min-width:0}
 .material-price-format>summary{cursor:pointer;color:var(--muted,#657184);font-size:13px;min-height:32px;line-height:32px}
 .material-price-format pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;box-sizing:border-box}
+
+.material-universal-upload{width:100%;min-height:48px;font-weight:650}
+.material-universal-body:not([hidden]){display:grid;gap:10px;margin-top:12px;min-width:0}
+.material-universal-body>input[type=file]{max-width:100%;min-width:0;box-sizing:border-box}
+.material-universal-body h3{margin:8px 0}
+.material-universal-body .material-price-import{margin:0}

@@ -83,3 +83,16 @@ export async function materialPricesImport({pool,body,mode,authorizeOwner,AppErr
   await c.query('COMMIT');return {state:'imported',receipt};
  }catch(e){await c.query('ROLLBACK').catch(()=>{});dbError(e,E);}finally{c.release();}
 }
+
+// Read-only quote projection: canonical identity + exact normalized name/unit, never fuzzy or purchase prices.
+export async function materialReferenceQuotePrices({pool,AppError:E}){
+ const tables=(await pool.query("SELECT to_regclass('public.mvp_material_identities') AS identities,to_regclass('public.mvp_estimator_material_reference_prices') AS prices")).rows[0];
+ if(!tables?.identities||!tables?.prices)return {};
+ const identities=(await pool.query("SELECT material_id,name,base_unit FROM public.mvp_material_identities WHERE is_canonical AND status='active' ORDER BY material_id LIMIT 10001")).rows;
+ if(identities.length>10000)bad(E,'Слишком большой каталог для расчёта.',503);
+ const keys=identities.map(x=>({id:x.material_id,unit:x.base_unit,nameKey:normalizeMaterialLookup(x.name),unitKey:normalizeMaterialLookup(x.base_unit)}));
+ const hits=new Map();for(const x of keys)hits.set(key(x),(hits.get(key(x))||0)+1);
+ const rows=(await pool.query('SELECT '+cols+' FROM public.mvp_estimator_material_reference_prices WHERE (name_key,unit_key) IN (SELECT * FROM unnest($1::text[],$2::text[]))',[keys.map(x=>x.nameKey),keys.map(x=>x.unitKey)])).rows;
+ const byKey=new Map(rows.map(x=>[key({nameKey:x.name_key,unitKey:x.unit_key}),x]));
+ const out={};for(const x of keys){const p=byKey.get(key(x));if(hits.get(key(x))!==1||!p)continue;const m=/^(\\d+)\\.00$/.exec(p.price_amd);if(!m)continue;out[x.id]={unit:x.unit,priceAMD:String(BigInt(m[1])),revision:p.revision};}return out;
+}

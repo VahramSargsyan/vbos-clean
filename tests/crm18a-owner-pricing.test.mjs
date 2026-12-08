@@ -158,3 +158,19 @@ test('price capture applies only owner quote inputs; result transfer uses verifi
  assert.match(ui,/estimate_save/);
  assert.doesNotMatch(ui.slice(start,end),/fetch\(|sendAction\(|pool\.query\(/);
 });
+
+
+test('new linked material reference prices populate estimates, manual override wins, missing remains blank',()=>{
+ const input={tariff:'ECONOM',cards:[{cardKey:'WC',quantity:2,install:true}],includeMaterials:true};
+ const unpriced=calculatePlumbingEstimateBatch(input),m=unpriced.lines.find(x=>x.kind==='MATERIAL');
+ const name=m.description.split(' · ').slice(1).join(' · '),id='MAT-2099-0001';
+ const catalog=[{cardKey:'WC',status:'active',sourceType:'SYSTEM',recipeMode:'SOURCE',supportsInstall:true,materials:[{name,unit:m.unit,quantity:String(Number(m.quantity)/2),canonicalMaterialId:id}]}];
+ const result=calculatePlumbingEstimateBatch({...input,cardCatalog:catalog,materialQuotePrices:{[id]:{unit:m.unit,priceAMD:'600',revision:1}}});
+ const row=result.lines.find(x=>x.materialId===id);assert.equal(row.unitPriceAMD,'600');assert.equal(row.priceMode,'MATERIAL_REFERENCE_PRICE');
+ assert.ok(result.lines.some(x=>x.kind==='MATERIAL'&&x.unitPriceAMD===''));
+ const summary=summarizePlumbingEstimateBatch(result);assert.equal(Number(summary.materialsKnownAMD),Number(row.quantity)*600);
+ const key=plumbingQuoteRows(result).materials.find(x=>x.key.includes(id)).key;
+ const overridden=plumbingApplyQuotePrices(result,{[key]:'700'});assert.equal(overridden.lines.find(x=>x.materialId===id).unitPriceAMD,'700');assert.equal(row.unitPriceAMD,'600');
+ const newer=calculatePlumbingEstimateBatch({...input,cardCatalog:catalog,materialQuotePrices:{[id]:{unit:m.unit,priceAMD:'800',revision:2}}});assert.equal(newer.lines.find(x=>x.materialId===id).unitPriceAMD,'800');assert.equal(row.unitPriceAMD,'600');
+ const wrong=calculatePlumbingEstimateBatch({...input,cardCatalog:catalog,materialQuotePrices:{[id]:{unit:'wrong',priceAMD:'800'}}});assert.equal(wrong.lines.find(x=>x.materialId===id).unitPriceAMD,'');
+});

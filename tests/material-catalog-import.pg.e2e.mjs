@@ -317,6 +317,21 @@ try{
   const a=calc(initial.items,key),b=calc([],key);
   assert.deepEqual(a.groups[0].lines,b.groups[0].lines);
  }
+ // Real PG17 reference price projection with canonical ID, exact unit and current revision.
+ await pool.query(readFileSync(new URL('../migrations/material_reference_prices_v1_CANDIDATE.sql',import.meta.url),'utf8'));
+ const identity=(await pool.query('SELECT material_id,name,base_unit FROM public.mvp_material_identities WHERE material_id=$1',[line.canonicalMaterialId])).rows[0];
+ const norm=s=>s.trim().normalize('NFC').toLowerCase().replace(/\\s+/gu,' ');
+ await pool.query('INSERT INTO public.mvp_estimator_material_reference_prices(name,unit,name_key,unit_key,price_amd) VALUES($1,$2,$3,$4,600)',[identity.name,identity.base_unit,norm(identity.name),norm(identity.base_unit)]);
+ const pricedCards=await estimatorCardsRead({pool,AppError:ApiError,referencePricing:true});
+ assert.equal(pricedCards.materialQuotePrices[identity.material_id].priceAMD,'600');
+ const calculate=book=>calculatePlumbingEstimateBatch({tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,install:true}],cardCatalog:book.items,materialQuotePrices:book.materialQuotePrices});
+ const pricedOld=calculate(pricedCards);assert.ok(pricedOld.lines.some(x=>x.materialId===identity.material_id&&x.unitPriceAMD==='600'));
+ await pool.query('UPDATE public.mvp_estimator_material_reference_prices SET price_amd=700,revision=2');
+ assert.ok(calculate(await estimatorCardsRead({pool,AppError:ApiError,referencePricing:true})).lines.some(x=>x.materialId===identity.material_id&&x.unitPriceAMD==='700'));
+ assert.ok(pricedOld.lines.some(x=>x.materialId===identity.material_id&&x.unitPriceAMD==='600'));
+ await pool.query('UPDATE public.mvp_estimator_material_reference_prices SET price_amd=700.50,revision=3');
+ assert.equal((await estimatorCardsRead({pool,AppError:ApiError,referencePricing:true})).materialQuotePrices[identity.material_id],undefined);
+ console.log('MAT01_REFERENCE_PRICE_CANONICAL_ID_FRESH_SNAPSHOT_INTEGER_PG17_PASS');
  const historical=JSON.stringify(calc(initial.items,'WC'));
  // Seed an isolated saved-snapshot sentinel: catalog and recipe operations must not touch it.
  await pool.query("CREATE TABLE public.mat01_test_saved_estimate(id int PRIMARY KEY,snapshot jsonb); INSERT INTO public.mat01_test_saved_estimate VALUES(1,'{}')");

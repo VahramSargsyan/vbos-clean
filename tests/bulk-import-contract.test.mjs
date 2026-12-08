@@ -41,3 +41,10 @@ test('price importer separates the action and keeps format help collapsed behind
   assert.ok(!box.children.some(x=>x.tagName==='pre'));assert.equal(box.children.at(-1).disabled,true);assert.equal(writes,0);
  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
+
+
+test('universal import dispatches only three exact operations and rejects unrecognized drafts',async()=>{
+ const {materialImportDomain}=await import('../public/services-bulk-import-view.mjs');
+ for(const [operation,domain] of [['materials.create','materials'],['material_prices.upsert','prices'],['receipts.import','receipts']])assert.equal(materialImportDomain({version:1,operation,rows:[{}]}),domain);
+ for(const p of [{rows:[{}]}, {version:1,operation:'services.create',rows:[{}]}, {version:2,operation:'materials.create',rows:[{}]}, {version:1,operation:'material_prices.upsert',rows:[]}])assert.throws(()=>materialImportDomain(p));
+});

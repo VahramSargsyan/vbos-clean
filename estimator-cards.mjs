@@ -1,4 +1,5 @@
 // EST-CARDS-01: owner-only Estimator card catalogue. No finance writer and no legacy mutation.
+import {materialReferenceQuotePrices} from './material-reference-prices.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {listPlumbingItems,plumbingStandardForCard,calculatePlumbingEstimate} from './public/estimate-plumbing.mjs';
 
@@ -120,7 +121,7 @@ async function validateLinkedRecipe(db,materials,AppError){
   if(!row||row.status!=='active'||row.base_unit!==m.unit)fail(AppError,409,'Связь материала и единицы требует проверки.');
  }
 }
-export async function estimatorCardsRead({pool,AppError}){
+export async function estimatorCardsRead({pool,AppError,referencePricing=false}){
  try{
   const rows=(await pool.query('SELECT * FROM public.mvp_estimator_cards ORDER BY source_type,display_name,card_key LIMIT 500')).rows;
   const allSystemRows=new Map(rows.filter(x=>x.source_type==='SYSTEM').map(x=>[x.card_key,x]));
@@ -134,7 +135,7 @@ export async function estimatorCardsRead({pool,AppError}){
   });
   const users=rows.filter(x=>x.source_type==='USER').map(x=>({...projected(x),
    materialStatus:x.materials.length?'READY':'NOT_CONFIGURED'}));
-  return {ready:true,version:'EST_CARDS_01',items:await materialSourceMetadata(pool,systems.concat(users),AppError)};
+  return {ready:true,version:'EST_CARDS_01',items:await materialSourceMetadata(pool,systems.concat(users),AppError),...(referencePricing?{materialQuotePrices:await materialReferenceQuotePrices({pool,AppError})}:{})};
  }catch(e){
   if(e.code==='42P01'||e.code==='42703')fail(AppError,503,'Редактор карточек ещё не установлен в TEST PostgreSQL.');
   throw e;

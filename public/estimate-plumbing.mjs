@@ -328,6 +328,7 @@ export function calculatePlumbingEstimateBatch(input={}){
  const tariff=String(input.tariff||'').trim().toUpperCase();
  if(!Object.hasOwn(MUL,tariff))fail('TARIFF_INVALID');
  const pricebook=input.pricebook??null;
+ const materialPricing=input.materialQuotePrices&&typeof input.materialQuotePrices==='object';
  for(const row of selected){
   const cardKey=String(row?.cardKey||'').trim().toUpperCase();
   if(!cardItems.has(cardKey))fail('CARD_NOT_READY');
@@ -408,6 +409,13 @@ export function calculatePlumbingEstimateBatch(input={}){
       resolved.price??'':'';
     }
    }
+   if(materialPricing&&x.kind==='MATERIAL'&&x.sourceAction==='NODE_CARD_MATERIAL'){
+    const candidates=(owner?.materials||[]).filter(m=>m.name===line.description&&m.unit===line.unit&&Math.round(Number(m.quantity)*qty*1000)===Math.round(Number(line.quantity)*1000));
+    if(candidates.length===1&&candidates[0].canonicalMaterialId){
+     x.materialId=candidates[0].canonicalMaterialId;const p=Object.hasOwn(input.materialQuotePrices,x.materialId)?input.materialQuotePrices[x.materialId]:null;
+     if(p&&p.unit===x.unit&&quoteMoney(p.priceAMD)!==null){x.unitPriceAMD=quoteMoney(p.priceAMD);x.suggestedUnitPriceAMD=x.unitPriceAMD;x.priceMode='MATERIAL_REFERENCE_PRICE';x.note='Справочная цена материала для этого расчёта.';}
+    }
+   }
    const localPrice=line.sourceAction==='WATER'?row.waterPrice:
     line.sourceAction==='SEWER'?row.sewerPrice:
     line.sourceAction==='FIXTURE_INSTALL'?row.installPrice:null;
@@ -468,8 +476,8 @@ export function calculatePlumbingEstimateBatch(input={}){
  // Never hide an otherwise valid calculation because its draft transfer is too large.
  const previewLineLimitExceeded=flat.length>50;
  return {source:SOURCE,tariff,cards:selected.length,groups,lines:flat,
-  previewLineLimitExceeded,estimateMaxLines:50,
-  warnings:[...new Set([...warnings,'Объёмы трасс между приборами и текущие цены материалов не определяются автоматически.',
+  previewLineLimitExceeded,estimateMaxLines:50,...(materialPricing?{materialReferencePricing:true}:{}),
+  warnings:[...new Set([...warnings,materialPricing?'Объёмы трасс между приборами не рассчитаны; отсутствующие или дробные справочные цены нужно проверить вручную.':'Объёмы трасс между приборами и текущие цены материалов не определяются автоматически.',
    ...(previewLineLimitExceeded?['Предпросмотр рассчитан, но для переноса в черновик нужно сократить количество строк до 50.']:[]),
    ...(pricebook?.rules?.length?['Общие цены из PostgreSQL показаны как ориентир; для переноса в смету нужно подтверждение.']:[])])],
   pricingComplete:false,committed:false,sourcePackageSha256:LEGACY_PLUMBING_REFERENCE.packageSha256};
@@ -505,9 +513,9 @@ export function summarizePlumbingEstimateBatch(result){
   fail('SUMMARY_RESULT_INVALID');
  const byMaterial=new Map();
  const groups=[];
- let laborReferenceAMD=0,extraMaterialsAMD=0,workWithoutReference=0,fromWorkCount=0;
+ let laborReferenceAMD=0,extraMaterialsAMD=0,workWithoutReference=0,fromWorkCount=0,materialKnown=0n,materialMissing=0;
  for(const group of result.groups){
-  let cardReferenceAMD=0,cardMaterialsAMD=0,cardMissing=0,cardFrom=0,cardWork=0;
+  let cardReferenceAMD=0,cardMaterialsAMD=0,cardMissing=0,cardFrom=0,cardWork=0,cardMaterialKnown=0n;
   for(const line of group.lines||[]){
    const quantity=Number(line.quantity);
    if(!Number.isFinite(quantity)||quantity<=0)fail('SUMMARY_QUANTITY_INVALID');
@@ -527,6 +535,7 @@ export function summarizePlumbingEstimateBatch(result){
      if(line.priceMode==='FROM'){fromWorkCount++;cardFrom++;}
     }
    }else if(line.kind==='MATERIAL'){
+    const current=quoteMoney(line.unitPriceAMD);if(current===null)materialMissing++;else{const subtotal=quoteQuantityMilli(line.quantity)*BigInt(current);materialKnown+=subtotal;cardMaterialKnown+=subtotal;}
     if(line.sourceAction==='EXTRA_MATERIALS'){
      const amount=quoteMoney(line.unitPriceAMD);
      if(amount===null)fail('EXTRA_MATERIAL_PRICE_REQUIRED');
@@ -534,23 +543,23 @@ export function summarizePlumbingEstimateBatch(result){
      extraMaterialsAMD+=Number(amount)*quantity;
     }else{
      const plainName=String(line.description||'').replace(/^.*? · /,'');
-     const key=plainName+'|'+line.unit;
+     const key=quoteMaterialKey(line);
      const existing=byMaterial.get(key);
      if(existing)existing.quantity=Math.round((existing.quantity+quantity)*1000)/1000;
-     else byMaterial.set(key,{name:plainName,unit:line.unit,quantity:Math.round(quantity*1000)/1000});
+     else byMaterial.set(key,{name:plainName,unit:line.unit,quantity:Math.round(quantity*1000)/1000,...(result.materialReferencePricing?{unitPriceAMD:line.unitPriceAMD||null}:{})});
     }
    }
   }
   groups.push({cardKey:group.cardKey,name:group.displayName,quantity:group.quantity,
    workLines:cardWork,referenceWorkAMD:cardReferenceAMD,referenceMaterialsAMD:cardMaterialsAMD,
-   unpricedWorkLines:cardMissing,fromWorkLines:cardFrom,
+   unpricedWorkLines:cardMissing,fromWorkLines:cardFrom,referenceCombinedAMD:quoteScaled(BigInt(cardReferenceAMD)*1000n+cardMaterialKnown),
    materialsStatus:group.materialsStatus});
  }
  return {
   currency:'AMD',
   laborReferenceAMD,
   extraMaterialsAMD,
-  referenceTotalAMD:laborReferenceAMD+extraMaterialsAMD,
+  referenceTotalAMD:laborReferenceAMD+extraMaterialsAMD,materialsKnownAMD:quoteScaled(materialKnown),materialMissing,referenceTotalWithMaterialsAMD:quoteScaled(BigInt(laborReferenceAMD)*1000n+materialKnown),
   unpricedWorkLines:workWithoutReference,
   fromWorkLines:fromWorkCount,
   hasCurrentVerifiedPricing:false,
@@ -572,6 +581,7 @@ function quoteMaterialName(line){
  const marker=raw.indexOf(' · ');
  return marker<0?raw:raw.slice(marker+3);
 }
+function quoteMaterialKey(line){return 'M:'+(line.materialId?'ID:'+line.materialId:quoteMaterialName(line))+'|'+line.unit;}
 const quoteQuantityMilli=value=>{
  const s=String(value??'').trim();
  if(!/^\d{1,6}(?:\.\d{1,3})?$/.test(s))fail('QUOTE_QUANTITY_INVALID');
@@ -604,7 +614,7 @@ export function plumbingQuoteRows(result){
     currentUnitPriceAMD:line.unitPriceAMD??'',priceMode:line.priceMode});
   }else if(line.kind==='MATERIAL'){
    const name=quoteMaterialName(line),unit=String(line.unit||'');
-   const key='M:'+name+'|'+unit;
+   const key=quoteMaterialKey(line);
    const prev=materials.get(key);
    if(prev)prev.quantityMilli+=qty;
    else materials.set(key,{key,name,unit,quantityMilli:qty,
@@ -630,10 +640,10 @@ export function plumbingApplyQuotePrices(result,rawPrices={}){
  let index=0;
  const pricedGroups=(result.groups||[]).map((group,g)=>{
   const lines=(group.lines||[]).map(line=>{
-   const key=line.kind==='WORK'?'W:'+index:'M:'+quoteMaterialName(line)+'|'+line.unit;
+   const key=line.kind==='WORK'?'W:'+index:quoteMaterialKey(line);
    const given=Object.hasOwn(rawPrices,key)?quoteMoney(rawPrices[key]):
     quoteMoney(line.unitPriceAMD);
-   const priced={...line,unitPriceAMD:given===null?'':given};
+   const priced={...line,unitPriceAMD:given===null?'':given,...(line.priceMode==='MATERIAL_REFERENCE_PRICE'&&given!==line.unitPriceAMD?{priceMode:'OWNER_ENTERED'}:{})};
    const milli=quoteQuantityMilli(line.quantity);
    if(given===null){missing++;groupMissing[g]++;}
    else{

@@ -784,7 +784,7 @@ async function handler(req,res){
     return json(res,200,{...signals,history});
    }
    if(pathname==='/api/estimates'&&req.method==='GET')return json(res,200,await estimateRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));
-   if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError}));
+   if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError,referencePricing:new URL(req.url,'http://localhost').searchParams.get('materialPrices')==='1'}));
    // Simple material reference prices; existing owner session and origin boundary.
    if(pathname==='/api/estimator/material-prices'&&req.method==='GET')
     return json(res,200,await materialPricesRead({pool,params:new URL(req.url,'http://localhost').searchParams,AppError}));
