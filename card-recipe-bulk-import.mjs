@@ -48,7 +48,7 @@ export function planCardRecipes(packet,{cards,materials,aliases},E){
     if(seen.has(id))fail(E,409,'Материал повторяется в карточке: '+name);
     seen.add(id);
     const quantity=Number(q).toFixed(3);
-    const old=existing.filter(v=>v.materialId?resolveMaterialId(index,v.materialId)===id:normalizeMaterialLookup(v.name)===normalizeMaterialLookup(name)&&v.unit===unit);
+    const old=existing.filter(v=>v.materialId?resolveMaterialId(index,v.materialId)===id:v.unit===unit&&(normalizeMaterialLookup(v.name)===normalizeMaterialLookup(name)||exactAliasCandidates(index,names,v.name,v.unit).includes(id)));
     if(old.length){
      if(old.length!==1||Number(old[0].quantity)!==Number(quantity)||(old[0].section??'')!==section||!old[0].materialId)fail(E,409,'Материал уже есть с другой нормой, разделом или без связи: '+name);
      out.materials.push({name,unit,quantity,section,materialId:id,status:'existing'});continue;

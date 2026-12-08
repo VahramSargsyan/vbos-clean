@@ -181,6 +181,17 @@ try{
  for(const x of afterRecipes){assert.equal(x.revision,2);assert.equal(x.materials[0].materialId,mid);assert.equal(x.materials[0].quantity,x.card_key===firstCard?'2.000':'3.125');}
  assert.deepEqual((await req(recipePreview,{packet:recipes})).body,rsaved.body);assert.deepEqual((await req(recipeConfirm,request)).body,rsaved.body);assert.deepEqual(await recipeState(),afterRecipes);
  assert.equal((await req(recipeConfirm,{...request,selected:[0]})).status,409);
+ const nextMat=await action('material_create',{name:'Synthetic heat recipe fitting second',baseUnit:'шт'});
+ assert.equal(nextMat.status,200,nextMat.body.error);
+ const append=mkRecipe([{cardKey:firstCard,materials:[{name:'Synthetic heat recipe fitting second',unit:'шт',quantity:'1.250'}]}]);
+ const appendView=await req(recipePreview,{packet:append});assert.equal(appendView.status,200,appendView.body.error);assert.equal(appendView.body.counts.new,1);
+ const appendSave=await req(recipeConfirm,{packet:append,selected:[0],previewDigest:appendView.body.previewDigest});assert.equal(appendSave.status,200,appendSave.body.error);
+ const firstBefore=afterRecipes.find(x=>x.card_key===firstCard),firstAfter=(await recipeState()).find(x=>x.card_key===firstCard);
+ assert.equal(firstAfter.revision,3);assert.equal(firstAfter.materials.length,2);assert.deepEqual(firstAfter.materials[0],firstBefore.materials[0]);assert.equal(firstAfter.materials[1].materialId,nextMat.body.materialId);assert.equal(firstAfter.materials[1].quantity,'1.250');
+ const equal=mkRecipe([{cardKey:firstCard,materials:[mat]}]);assert.equal((await req(recipePreview,{packet:equal})).body.rows[0].status,'existing');
+ const unlinked=await req('/api/action',{type:'estimator_card_save',payload:{requestKey:randomUUID(),displayName:'Synthetic heat alias unlinked',category:'HEATING',unit:'шт',supportsInstall:true,recipeMode:'OWNER_OVERRIDE',materials:[{name:'Synthetic alias',quantity:'2',unit:'шт'}]}});
+ assert.equal(unlinked.status,200,unlinked.body.error);
+ const aliasDup=mkRecipe([{cardKey:unlinked.body.cardKey,materials:[mat]}]);assert.equal((await req(recipePreview,{packet:aliasDup})).body.rows[0].status,'conflict');
  const changed=mkRecipe([{cardKey:firstCard,materials:[{...mat,quantity:'4'}]}]);
  assert.equal((await req(recipePreview,{packet:changed})).body.rows[0].status,'conflict');
  const noVariant=mkRecipe([{cardKey:'BAXI',materials:[mat]}]);assert.equal((await req(recipePreview,{packet:noVariant})).body.rows[0].status,'conflict');
