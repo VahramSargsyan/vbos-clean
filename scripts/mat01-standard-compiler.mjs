@@ -746,7 +746,7 @@ const need=(v,code)=>{if(!v)fail(code);};
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
 const hash=v=>createHash('sha256').update(v).digest('hex');
-export const privatePacketDigest=packet=>hash(stable(packet));
+const privatePacketDigest=packet=>hash(stable(packet));
 const exactKeys=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join('|')===keys.slice().sort().join('|');
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
 const iso=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
