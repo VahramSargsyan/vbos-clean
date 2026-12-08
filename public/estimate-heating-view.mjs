@@ -1,5 +1,6 @@
 // Heating V1: independent read-only preview; no network requests or estimate writer.
 import {calculateHeatingDraft} from './estimate-heating-draft.mjs';
+import {pricebookProfile,resolveEstimatorUnitPrice} from './estimate-pricebook.mjs';
 const cards=[['BAXI','BAXI'],['SEC','Радиатор промежуточный'],['SECL','Радиатор последний'],['PS','Полотенцесушитель']];
 const option=(v,t)=>'<option value="'+v+'">'+t+'</option>';
 const select=(name,label,opts)=>'<label>'+label+'<select name="'+name+'">'+opts.map(x=>option(...x)).join('')+'</select></label>';
@@ -121,21 +122,33 @@ export function readCombinedHeatingConfig(form,s){
  return {devices,routes,collectors};
 }
 function strictHeatCount(v){if(!/^\d{1,5}$/.test(String(v)))throw Error('Неверное количество отопления.');return Number(v);}
-export function calculateCombinedHeating(s,c,tariff,includeMaterials=true){
+export function calculateCombinedHeating(s,c,tariff,includeMaterials=true,pricebook=null){
  if(!hasCombinedHeating(s))return null;
  if(!Object.hasOwn(heatTariffs,tariff))throw Error('Неверный общий тариф.');
  const devices=deviceKeys(s).map(({code,key})=>({cardKey:code,quantity:1,...c.devices[key]}));
  const routes=heatRoutes.map(({key,diameter,mount})=>{const r=c.routes[key];return {diameter,mount,meters:r.meters,corners90:strictHeatCount(r.corners90),corners45:strictHeatCount(r.corners45),beams:strictHeatCount(r.beams)};});
  const collectors=c.collectors.map(outlets=>({outlets:strictHeatCount(outlets)}));
- const result=calculateHeatingDraft({tariff:heatTariffs[tariff],devices,routes,collectors,floorMeters:s.floorMeters,risers:s.risers});
+ // Calculate approved Economy norms once, then reuse the canonical common tariff profile.
+ const result=calculateHeatingDraft({tariff:'ECONOM',devices,routes,collectors,floorMeters:s.floorMeters,risers:s.risers});
  if(!result.groups.length)throw Error('Укажи объём отопления или длину магистралей.');
- return {...result,materialsRequested:includeMaterials!==false,materials:includeMaterials===false?[]:result.materials};
+ const profile=pricebookProfile(pricebook,tariff);
+ const groups=result.groups.map(g=>({...g,works:g.works.map(w=>{
+  const base=w.rateAMD;
+  const resolved=w.key==='BAXI'?resolveEstimatorUnitPrice(pricebook,{actionType:'FIXTURE_INSTALL',cardKey:'BAXI',tariff,legacyEconomy:base,legacyPriceMode:'FIXED'}):null;
+  const rate=resolved?Number(resolved.price):profile.tariffCode==='ECONOM'?base:Math.round(base*profile.multiplier/profile.roundingStep)*profile.roundingStep;
+  const totalAMD=Math.round(w.quantity*rate);
+  if(!Number.isSafeInteger(rate)||rate<0||rate>1000000000||!Number.isSafeInteger(totalAMD))throw Error('HEATING_PRICE_INVALID');
+  return {...w,rateAMD:rate,totalAMD,economyBaseAMD:base,priceOrigin:resolved?.origin??'HEATING_APPROVED_DRAFT_BASE',profileRevision:profile.revision};
+ })}));
+ const laborAMD=groups.flatMap(g=>g.works).reduce((sum,w)=>sum+w.totalAMD,0);
+ if(!Number.isSafeInteger(laborAMD))throw Error('HEATING_TOTAL_INVALID');
+ return {...result,tariff:heatTariffs[tariff],sharedTariff:profile.tariffCode,tariffProfile:profile,groups,laborAMD,materialsRequested:includeMaterials!==false,materials:includeMaterials===false?[]:result.materials};
 }
 export function combinedHeatingResultMarkup(heat,p=null,priced=null,rawLines=[],snapshot=null){
  if(heat?.status!=='DRAFT_ONLY'||heat.transferAllowed!==false)throw Error('HEATING_RESULT_INVALID');
  const pw=Number(priced?.totals?.laborKnownAMD??p?.laborReferenceAMD??0);
  const pm=Number(priced?.totals?.materialsKnownAMD??p?.materialsKnownAMD??p?.extraMaterialsAMD??0);
- return '<section class="plumbing-special-fields" aria-label="Общий предварительный итог"><h3>Единый расчёт · предварительно</h3><p>Работы сантехники: '+num(pw)+' AMD</p><p>Работы отопления: '+num(heat.laborAMD)+' AMD</p><p><strong>Всего известная стоимость работ: '+num(pw+heat.laborAMD)+' AMD</strong></p><p>Известная стоимость материалов сантехники: '+num(pm)+' AMD</p><p class="muted small">Это неполный итог, не окончательная смета. Общий тариф выбран; отопление пока использует согласованные черновые ставки.</p>'+heatingResultMarkup(heat)+(snapshot?consolidatedMaterialMarkup(heat,priced?.lines??rawLines,snapshot):'<p class="muted small">Единая ведомость пока не подтверждена.</p>')+(heat.materialsRequested===false?'<p>Материалы исключены по выбору.</p>':'')+'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p></section>';
+ return '<section class="plumbing-special-fields" aria-label="Общий предварительный итог"><h3>Единый расчёт · предварительно</h3><p>Работы сантехники: '+num(pw)+' AMD</p><p>Работы отопления: '+num(heat.laborAMD)+' AMD</p><p><strong>Всего известная стоимость работ: '+num(pw+heat.laborAMD)+' AMD</strong></p><p>Известная стоимость материалов сантехники: '+num(pm)+' AMD</p><p class="muted small">Это неполный итог, не окончательная смета. Общий профиль тарифа применён; BAXI использует существующую цену карточки, остальные работы — согласованные базовые нормы. Постоянное редактирование этих норм ещё не подключено.</p>'+heatingResultMarkup(heat)+(snapshot?consolidatedMaterialMarkup(heat,priced?.lines??rawLines,snapshot):'<p class="muted small">Единая ведомость пока не подтверждена.</p>')+(heat.materialsRequested===false?'<p>Материалы исключены по выбору.</p>':'')+'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p></section>';
 }
 
 /* Read-only combined material projection. Reconciled spelling candidates are pinned

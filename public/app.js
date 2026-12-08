@@ -4389,9 +4389,10 @@ $('#content').addEventListener('click',async e=>{
    if(!plumbingUI.module)throw Error('Источник расчёта не загружен.');
    const w=plumbingWizard,form=$('#pwConfig'),button=e.target.closest('button[data-pw-calculate]');
    if(button.disabled)return;
+   if(!estimatorPriceState.loaded)throw Error('Общий прайс ещё не загружен. Открой «Цены» и проверь подключение.');
    if(!Object.keys(w.cards).length&&!w.chasing&&!w.extraMaterials){
     plumbingCaptureConfig();
-    const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials);
+    const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot());
     if(!heat)throw Error('Выбери работы.');
     button.disabled=true;let snapshot=null;
     try{if(heat.materials.length){const fresh=await api('/api/estimator/cards?materialPrices=1');if(!fresh?.ready)throw Error('Справочник материалов не подтверждён.');snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}}finally{button.disabled=false;}
@@ -4399,7 +4400,6 @@ $('#content').addEventListener('click',async e=>{
     w.heatMaterialSnapshot=snapshot;
     estimateCaptureForm();w.preview=null;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();plumbingScrollToActiveStep();return;
    }
-   if(!estimatorPriceState.loaded)throw Error('Общий прайс ещё не загружен. Открой «Цены» и проверь подключение.');
    if(button.disabled)return;button.disabled=true;let fresh;
    let snapshot=null;
    try{fresh=await api('/api/estimator/cards?materialPrices=1');if(fresh?.ready&&plumbingUI.module.hasCombinedHeating?.(w.heatSelection)&&form?.querySelector('[name=pwMaterials]')?.checked)snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}finally{button.disabled=false;}
@@ -4417,7 +4417,7 @@ $('#content').addEventListener('click',async e=>{
     extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote,
     includeMaterials:w.includeMaterials,applyFixedReferencePrices:w.useFixedPrices
    });
-   const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials)??null;
+   const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot())??null;
    w.heatMaterialSnapshot=heat?snapshot:null;
    estimateCaptureForm();w.preview=result;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();
    message('');plumbingScrollToActiveStep();

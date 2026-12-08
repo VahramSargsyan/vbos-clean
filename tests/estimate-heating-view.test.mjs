@@ -147,3 +147,21 @@ test('read-only catalog pagination, stale and repeated cursor fail closed',async
  assert.equal(snapshot.items.length,2);assert.match(calls[1],/cursor=MAT-2026-0005/);
  await assert.rejects(()=>loadCombinedMaterialSnapshot(async()=>({ready:true,authority:'CLEAN',items:[x],nextCursor:x.material_id}),{}));
 });
+
+test('heating shares canonical profile rounding and existing BAXI owner price rule',()=>{
+ const s=readCombinedHeatingSelection(selectionForm({heatQty_BAXI:'1',heatQty_SEC:'1',heatQty_SECL:'0',heatQty_PS:'0',heatFloorMeters:'10',heatCollectors:'1'}));
+ const c=readCombinedHeatingConfig(cfgForm(s),s);
+ const book={profiles:[{tariffCode:'STANDARD_PLUS',multiplier:1.3,roundingStep:100,revision:7}],rules:[{scopeType:'CARD_ACTION',actionType:'FIXTURE_INSTALL',cardKey:'BAXI',economyBaseAMD:'32000',standardFloorAMD:'45000',vipFloorAMD:null}]};
+ const result=calculateCombinedHeating(s,c,'STANDARD_PLUS',true,book);
+ const works=result.groups.flatMap(g=>g.works);
+ assert.equal(result.sharedTariff,'STANDARD_PLUS');
+ assert.equal(result.tariffProfile.revision,7);
+ assert.equal(works.find(w=>w.key==='BAXI').rateAMD,45000);
+ assert.equal(works.find(w=>w.key==='BAXI').priceOrigin,'OWNER_PRICEBOOK');
+ assert.equal(works.find(w=>w.key==='SEC').rateAMD,13000);
+ assert.equal(works.find(w=>w.key==='UNDERFLOOR').rateAMD,800);
+ assert.equal(works.find(w=>w.key==='COLLECTOR').rateAMD,32500);
+ assert.equal(result.laborAMD,98500);
+ assert.equal(result.transferAllowed,false);
+ assert.throws(()=>calculateCombinedHeating(s,c,'VIP',true,{profiles:[{tariffCode:'VIP',multiplier:0,roundingStep:1}]}),/EST_PRICE_PROFILE_INVALID/);
+});
