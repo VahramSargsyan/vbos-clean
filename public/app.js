@@ -827,7 +827,7 @@ function plumbingWizardMarkup(){
   transferWarning+(!heat&&requiresDraft?'<p class="muted" role="status">Расчёт готов. Чтобы сохранить его, выбери лид и создай черновик сметы. Позиции пока не записаны в PostgreSQL.</p>':'')+
   '<p class="error" role="alert" data-pw-error hidden></p>'+
   '<div class="actions"><button type="button" data-pw-edit>← Изменить действия</button>'+
-   '<button type="button" class="primary" data-pw-add'+(heat||transferBlocked?' disabled aria-disabled="true"':requiresDraft?' disabled aria-disabled="true"':'')+
+   '<button type="button" class="primary" data-pw-add'+(transferBlocked?' disabled aria-disabled="true"':heat?' disabled aria-disabled="true"':requiresDraft?' disabled aria-disabled="true"':'')+
    '>Добавить все позиции в черновик</button><button type="button" data-pw-new>Новый расчёт</button></div></section>';
 }
 // Keep selection controls local to the existing form; no render, network or pricing changes.

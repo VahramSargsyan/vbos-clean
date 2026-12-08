@@ -87,3 +87,29 @@ test('actual shared wizard markup keeps both domains, moves BAXI to heating and 
  assert.equal(state.heatSelection.counts.SECL,1);
  assert.equal(state.heatSelection.counts.PS,1);
 });
+
+test('actual result markup permits ordinary draft transfer but blocks combined, cap-exceeded and unbound previews',()=>{
+ const src=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+ const a=src.indexOf('function plumbingWizardMarkup(){'),b=src.indexOf('function plumbingCaptureSelection(){',a);
+ const q=src.indexOf('function plumbingDisplayQuantity('),qe=src.indexOf('function plumbingCalculatorView(){',q);
+ assert.ok(a>=0&&b>a&&q>=0&&qe>q);
+ const p=calculatePlumbingEstimateBatch({tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,water:false,sewer:false,install:true,installPrice:'10000'}],includeMaterials:false});
+ const selection=readCombinedHeatingSelection(selectionForm());
+ const heat=calculateCombinedHeating(selection,readCombinedHeatingConfig(cfgForm(selection),selection),'ECONOM');
+ const state={step:3,preview:p,heatPreview:null,pricedResult:null,quotePrices:{}};
+ const est={editor:{lines:[]},result:{estimate:{status:'draft'}}};
+ const ctx={plumbingUI:{module:combinedModule},plumbingWizard:state,estimateUI:est,esc:String,estimateAMD:String,plumbingPriceEditorMarkup:()=>''};
+ const render=runInNewContext(src.slice(q,qe)+src.slice(a,b)+';plumbingWizardMarkup',ctx);
+ assert.match(render(),/data-pw-add>/);
+ state.heatPreview=heat;
+ assert.match(render(),/data-pw-add disabled aria-disabled="true"/);
+ assert.match(render(),/Перенос и сохранение комбинированного расчёта ещё недоступны/);
+ state.heatPreview=null;est.editor.lines=Array.from({length:50},()=>({}));
+ assert.match(render(),/data-pw-add disabled aria-disabled="true"/);
+ assert.match(render(),/лимит 50/);
+ est.editor=null;est.result=null;
+ assert.match(render(),/data-pw-add disabled aria-disabled="true"/);
+ state.preview=null;state.heatPreview=heat;
+ assert.doesNotMatch(render(),/data-pw-add/);
+ assert.match(render(),/Перенос и сохранение комбинированного расчёта ещё недоступны/);
+});
