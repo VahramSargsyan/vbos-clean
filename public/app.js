@@ -553,6 +553,13 @@ function plumbingDraftInputs(){
   install:v.plumbingInstall==='on',includeMaterials:v.plumbingMaterials==='on',
   applyFixedReferencePrices:v.plumbingPrices==='on'};
 }
+// Presentation only: keep original quantities in calculations and editable fields.
+function plumbingDisplayQuantity(value){
+ const n=Number(value);
+ if(!Number.isFinite(n))return String(value??'');
+ const rounded=Math.round((n+Number.EPSILON)*10)/10;
+ return (Math.abs(n-rounded)>1e-9?'≈':'')+rounded.toLocaleString('ru-RU',{maximumFractionDigits:1,useGrouping:false});
+}
 function plumbingCalculatorView(){
  const unit=plumbingUI.module;
  if(!unit)return '<section class="card" aria-label="Калькулятор сантехнических работ"><h3>Калькулятор сантехнических работ</h3>'+
@@ -567,7 +574,7 @@ function plumbingCalculatorView(){
  let detail='';
  if(preview){
   const rows=preview.lines.map(x=>'<p class="muted small">'+esc(x.kind==='WORK'?'Работа':'Материал')+': '+
-   esc(x.description)+' · '+esc(x.quantity)+' '+esc(x.unit)+
+   esc(x.description)+' · '+esc(plumbingDisplayQuantity(x.quantity))+' '+esc(x.unit)+
    ' · '+(x.suggestedUnitPriceAMD===null?'без подтверждённой цены':
     'справочно '+estimateAMD(x.suggestedUnitPriceAMD))+
    (x.priceMode==='FROM'?' · цена «от»':(x.unitPriceAMD!==''?' · цена применена по подтверждению':''))+
@@ -636,12 +643,12 @@ function plumbingPriceEditorMarkup(result){
   'placeholder="Цена AMD/ед." maxlength="10" value="'+esc(value)+'"></label>';
  const works=rows.works.map((r,i)=>
   '<div class="plumbing-price-line"><div><strong>'+esc(r.name)+'</strong>'+
-  '<small>'+esc(r.quantity)+' '+esc(r.unit)+(r.referenceUnitPriceAMD===null?' · нет справочной цены':
+  '<small>'+esc(plumbingDisplayQuantity(r.quantity))+' '+esc(r.unit)+(r.referenceUnitPriceAMD===null?' · нет справочной цены':
    ' · справочно '+estimateAMD(r.referenceUnitPriceAMD)+(r.priceMode==='FROM'?' (от)':''))+
   '</small></div>'+input('pwWorkPrice_'+i,sourceValue(r.key,r.currentUnitPriceAMD),'Цена работы, AMD/ед.')+'</div>').join('');
  const mats=rows.materials.map((r,i)=>
   '<div class="plumbing-price-line"><div><strong>'+esc(r.name)+'</strong>'+
-  '<small>'+esc(r.quantity)+' '+esc(r.unit)+'</small></div>'+
+  '<small>'+esc(plumbingDisplayQuantity(r.quantity))+' '+esc(r.unit)+'</small></div>'+
   input('pwMaterialPrice_'+i,sourceValue(r.key,r.currentUnitPriceAMD??''),'Цена материала, AMD/ед.')+'</div>').join('');
  const priced=w.pricedResult;
  const priceStatus=priced?
@@ -765,7 +772,7 @@ function plumbingWizardMarkup(){
   '<div class="plumbing-summary-box"><span>Итого</span><strong>'+amount(priced?priced.totals.knownTotalAMD:result.materialReferencePricing?compact.referenceTotalWithMaterialsAMD:compact.referenceTotalAMD)+'</strong></div></div>';
  const materialRows=compact.materials.map(m=>
   '<div class="plumbing-material-row"><span>'+esc(m.name)+'</span><strong>'+
-  esc(Number(m.quantity).toFixed(3))+' '+esc(m.unit)+(result.materialReferencePricing?' · '+(m.unitPriceAMD==null?'без цены':amount(m.unitPriceAMD)+'/ед.'):'')+'</strong></div>').join('');
+  esc(plumbingDisplayQuantity(m.quantity))+' '+esc(m.unit)+(result.materialReferencePricing?' · '+(m.unitPriceAMD==null?'без цены':amount(m.unitPriceAMD)+'/ед.'):'')+'</strong></div>').join('');
  const materialList='<details class="plumbing-materials-summary"><summary><span>Материалы из карточек</span>'+
   '<strong>'+compact.materialPositions+' поз.</strong></summary>'+
   '<div class="plumbing-materials-body">'+(materialRows||'<p class="muted small">Нет готового рецепта материалов.</p>')+
@@ -773,11 +780,11 @@ function plumbingWizardMarkup(){
  const groupCards=result.groups.map((group,i)=>{
   const snapshot=compact.groups[i],rows=(group.lines||[]).map(line=>
    '<div class="plumbing-result-detail-row"><span>'+esc(line.description)+'</span>'+
-   '<span>'+esc(line.quantity)+' '+esc(line.unit)+'</span>'+
+   '<span>'+esc(plumbingDisplayQuantity(line.quantity))+' '+esc(line.unit)+'</span>'+
    '<span>'+(line.suggestedUnitPriceAMD===null?'Цена не указана':
     amount(line.suggestedUnitPriceAMD)+(line.priceMode==='FROM'?' · от':''))+'</span></div>').join('');
   return '<details class="plumbing-compact-result-card"><summary>'+
-   '<span class="plumbing-result-title"><strong>'+esc(group.displayName)+' × '+esc(group.quantity)+'</strong>'+
+   '<span class="plumbing-result-title"><strong>'+esc(group.displayName)+' × '+esc(plumbingDisplayQuantity(group.quantity))+'</strong>'+
    '<small>Нажми, чтобы посмотреть подробно</small></span>'+
    '<strong class="plumbing-result-price">'+
    (group.cardKey==='SPECIAL:EXTRA_MATERIALS'?

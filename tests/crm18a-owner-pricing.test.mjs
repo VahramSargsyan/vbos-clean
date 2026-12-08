@@ -8,6 +8,7 @@ import {
 } from '../public/estimate-plumbing.mjs';
 
 const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+const quantityHelper=ui.slice(ui.indexOf('function plumbingDisplayQuantity('),ui.indexOf('function plumbingCalculatorView(){'));
 const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
 const escape=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const demo=()=>calculatePlumbingEstimateBatch({
@@ -99,7 +100,7 @@ test('actual price editor markup stays inside collapsed summary, no automatic so
  const end=ui.indexOf('function plumbingCaptureQuotePrices(){',start);
  assert.ok(start>=0&&end>start);
  const result=demo(),mod={plumbingQuoteRows,plumbingApplyQuotePrices};
- const html=runInNewContext(ui.slice(start,end)+'\nplumbingPriceEditorMarkup(result);',{
+ const html=runInNewContext(quantityHelper+ui.slice(start,end)+'\nplumbingPriceEditorMarkup(result);',{
   result,plumbingWizard:{quotePrices:{},pricedResult:null},
   plumbingUI:{module:mod},esc:escape,estimateAMD:x=>String(x)+' AMD'
  });
