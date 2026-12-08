@@ -27,3 +27,37 @@ test('all agreed input selectors are present and unknown row kinds fail closed',
  assert.match(heatingRowMarkup('collector'),/outlets/);
  assert.throws(()=>heatingRowMarkup('other'),/HEATING_ROW_KIND/);
 });
+
+import {combinedHeatingSelectionMarkup,readCombinedHeatingSelection,hasCombinedHeating,combinedHeatingConfigMarkup,readCombinedHeatingConfig,calculateCombinedHeating,combinedHeatingResultMarkup} from '../public/estimate-heating-view.mjs';
+import {calculatePlumbingEstimateBatch,summarizePlumbingEstimateBatch} from '../public/estimate-plumbing.mjs';
+const selectionForm=(extra={})=>fields({heatQty_BAXI:'0',heatQty_SEC:'5',heatQty_SECL:'1',heatQty_PS:'1',heatFloorMeters:'0',heatRisers:'0',heatCollectors:'0',...extra});
+function cfgForm(s){
+ const v={};
+ for(const [code,n] of Object.entries(s.counts))for(let i=0;i<n;i++){v['hv_'+code+'_'+i]=i===1?'metal':'ppr';v['hm_'+code+'_'+i]=i===1?'hidden':'external';v['hp_'+code+'_'+i]='last';}
+ for(const d of [20,25,32])for(const m of ['external','hidden'])for(const k of ['hl_','h90_','h45_','hb_'])v[k+d+'_'+m]='0';
+ for(let i=0;i<s.collectors;i++)v['hc_'+i]='5';
+ return fields(v);
+}
+test('combined wizard: six radiators and one towel rail with independent variants and shared tariff',()=>{
+ const s=readCombinedHeatingSelection(selectionForm()),c=readCombinedHeatingConfig(cfgForm(s),s);
+ assert.equal(hasCombinedHeating(s),true);
+ assert.match(combinedHeatingSelectionMarkup(s),/name="heatQty_SEC"[^>]*value="5"/);
+ assert.match(combinedHeatingConfigMarkup(s,c),/Радиатор промежуточный · 5/);
+ for(const [tariff,labor] of [['ECONOM',70000],['STANDARD_PLUS',87500],['VIP',105000]]){
+  const heat=calculateCombinedHeating(s,c,tariff);
+  assert.equal(heat.laborAMD,labor);assert.equal(heat.transferAllowed,false);
+  assert.equal(heat.materials.find(x=>x.name==='Вентиль металлический 20 (тип резьбы уточнить)').quantity,2);
+  const p=calculatePlumbingEstimateBatch({tariff,cards:[{cardKey:'WC',quantity:1,water:false,sewer:false,install:true,installPrice:'10000'}],includeMaterials:false});
+  const markup=combinedHeatingResultMarkup(heat,summarizePlumbingEstimateBatch(p));
+  assert.ok(markup.includes(new Intl.NumberFormat('ru-RU').format(labor+10000)));
+  assert.match(markup,/Перенос и сохранение комбинированного расчёта ещё недоступны/);
+ }
+});
+test('empty, invalid count and floor-only are distinct',()=>{
+ const e=readCombinedHeatingSelection(selectionForm({heatQty_SEC:'0',heatQty_SECL:'0',heatQty_PS:'0'}));
+ assert.equal(hasCombinedHeating(e),false);assert.equal(calculateCombinedHeating(e,{},'ECONOM'),null);
+ assert.throws(()=>readCombinedHeatingSelection(selectionForm({heatQty_SEC:'51'})));
+ const s=readCombinedHeatingSelection(selectionForm({heatQty_SEC:'0',heatQty_SECL:'0',heatQty_PS:'0',heatFloorMeters:'75,5'}));
+ const r=calculateCombinedHeating(s,readCombinedHeatingConfig(cfgForm(s),s),'VIP',false);
+ assert.equal(r.laborAMD,67950);assert.equal(r.materials.length,0);
+});

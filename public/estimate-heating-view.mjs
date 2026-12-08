@@ -75,3 +75,65 @@ export function mountHeatingDraft(root){
   catch(error){result.textContent='Расчёт не выполнен. Проверь количество, метраж и выбранные варианты.';}
  });
 }
+
+/* Combined wizard: UI-only, existing calculator and explicit draft boundary. */
+const heatRoutes=[20,25,32].flatMap(diameter=>['external','hidden'].map(mount=>({diameter,mount,key:diameter+'_'+mount})));
+const heatTariffs={ECONOM:'ECONOM',STANDARD_PLUS:'STANDARD',VIP:'PREMIUM'};
+const defaultHeat=()=>({counts:{},floorMeters:'0',risers:0,collectors:0,routes:false});
+const field=(n,l,v,decimal=false)=>input(n,l,esc(v??'0'),decimal);
+const choice=(n,l,options,current)=>'<label>'+esc(l)+'<select name="'+n+'">'+options.map(([v,t])=>'<option value="'+esc(v)+'"'+(v===current?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>';
+export function combinedHeatingSelectionMarkup(s=defaultHeat()){
+ const rows=cards.map(([code,name])=>'<article class="plumbing-pick plumbing-pick-compact"><div class="plumbing-pick-row"><label for="heatQty_'+code+'"><strong>'+esc(name)+'</strong></label><div class="plumbing-qty-stepper"><button type="button" data-heat-step="-1" data-heat-code="'+code+'">−</button><input id="heatQty_'+code+'" name="heatQty_'+code+'" aria-label="Количество: '+esc(name)+'" type="number" min="0" max="50" step="1" inputmode="numeric" value="'+esc(s.counts?.[code]??0)+'"><button type="button" data-heat-step="1" data-heat-code="'+code+'">+</button></div></div></article>').join('');
+ return '<div class="plumbing-pick-grid">'+rows+'</div><div class="grid">'+field('heatFloorMeters','Тёплый пол, пог. м',s.floorMeters,true)+field('heatRisers','Стояки, пары труб на этаж',s.risers)+field('heatCollectors','Коллекторы, шт.',s.collectors)+'</div><label class="plumbing-choice"><input type="checkbox" name="heatRoutes"'+(s.routes?' checked':'')+'> Добавить магистрали / только трассы</label>';
+}
+function heatCount(root,n,max){
+ const v=value(root,n);
+ if(!/^\d{1,5}$/.test(v)||Number(v)>max)throw Error('Неверное количество: '+n);
+ return Number(v);
+}
+export function readCombinedHeatingSelection(form){
+ const counts=Object.fromEntries(cards.map(([code])=>[code,heatCount(form,'heatQty_'+code,50)]));
+ if(Object.values(counts).reduce((a,b)=>a+b,0)>100)throw Error('Не более 100 приборов отопления.');
+ const floorMeters=value(form,'heatFloorMeters').replace(',','.');
+ if(!/^\d{1,5}(?:\.\d{1,3})?$/.test(floorMeters)||Number(floorMeters)>10000)throw Error('Тёплый пол: метраж от 0 до 10 000 м.');
+ return {counts,floorMeters,risers:heatCount(form,'heatRisers',100),collectors:heatCount(form,'heatCollectors',100),routes:form.querySelector('[name="heatRoutes"]')?.checked===true};
+}
+export function hasCombinedHeating(s){return !!s&&(Object.values(s.counts??{}).some(n=>Number(n)>0)||Number(s.floorMeters)>0||Number(s.risers)>0||Number(s.collectors)>0||s.routes===true);}
+export function combinedSelectionCount(s){return Object.values(s?.counts??{}).reduce((a,b)=>a+(Number(b)||0),0)+(Number(s?.collectors)||0);}
+function deviceKeys(s){return cards.flatMap(([code,name])=>Array.from({length:Number(s.counts?.[code]??0)},(_,i)=>({code,name,index:i,key:code+'_'+i})));}
+export function combinedHeatingConfigMarkup(s,c={}){
+ const devices=deviceKeys(s).map(({code,name,index,key})=>{
+  const p=c.devices?.[key]??{};
+  return '<article class="plumbing-pick"><h3>'+esc(name)+' · '+(index+1)+'</h3><div class="grid">'+choice('hv_'+key,'Вентили',valves,p.valves??'ppr')+choice('hm_'+key,'Монтаж',mounts,p.mount??'external')+(code==='PS'?choice('hp_'+key,'Положение',[['last','Последний'],['middle','Промежуточный']],p.position??'last'):'')+'</div></article>';
+ }).join('');
+ const routes=heatRoutes.map(({diameter,mount,key})=>{
+  const p=c.routes?.[key]??{};
+  return '<article class="plumbing-pick"><h3>Ø'+diameter+' · '+(mount==='external'?'наружный':'скрытый')+'</h3><div class="grid">'+field('hl_'+key,'Фактическая длина труб, м',p.meters,true)+field('h90_'+key,'Повороты 90°',p.corners90)+field('h45_'+key,'Повороты 45°',p.corners45)+field('hb_'+key,'Обходы балок на трубах',p.beams)+'</div></article>';
+ }).join('');
+ const collectors=Array.from({length:Number(s.collectors??0)},(_,i)=>'<article class="plumbing-pick"><h3>Коллектор '+(i+1)+'</h3>'+field('hc_'+i,'Количество выходов',c.collectors?.[i]??'5')+'</article>').join('');
+ return '<h3>Отопление · комплектация</h3><div class="plumbing-pick-grid">'+devices+'</div>'+collectors+'<details'+(s.routes||heatRoutes.some(({key})=>Number(c.routes?.[key]?.meters)>0)?' open':'')+'><summary><strong>Магистрали по диаметрам</strong></summary><p class="muted small">Фактические длины каждой трубы без длин из рецептов приборов. Обход пары труб — 2 обхода, его повороты повторно не вводить.</p><div class="plumbing-pick-grid">'+routes+'</div></details><p class="muted small">Тёплый пол: '+esc(s.floorMeters)+' м · стояки: '+esc(s.risers)+' пар. Коллекторы — пока только работы.</p>';
+}
+export function readCombinedHeatingConfig(form,s){
+ const devices={},routes={},collectors=[];
+ for(const {code,key} of deviceKeys(s))devices[key]={valves:value(form,'hv_'+key),mount:value(form,'hm_'+key),...(code==='PS'?{position:value(form,'hp_'+key)}:{})};
+ for(const {key} of heatRoutes)routes[key]={meters:value(form,'hl_'+key),corners90:value(form,'h90_'+key),corners45:value(form,'h45_'+key),beams:value(form,'hb_'+key)};
+ for(let i=0;i<Number(s.collectors??0);i++)collectors.push(value(form,'hc_'+i));
+ return {devices,routes,collectors};
+}
+function strictHeatCount(v){if(!/^\d{1,5}$/.test(String(v)))throw Error('Неверное количество отопления.');return Number(v);}
+export function calculateCombinedHeating(s,c,tariff,includeMaterials=true){
+ if(!hasCombinedHeating(s))return null;
+ if(!Object.hasOwn(heatTariffs,tariff))throw Error('Неверный общий тариф.');
+ const devices=deviceKeys(s).map(({code,key})=>({cardKey:code,quantity:1,...c.devices[key]}));
+ const routes=heatRoutes.map(({key,diameter,mount})=>{const r=c.routes[key];return {diameter,mount,meters:r.meters,corners90:strictHeatCount(r.corners90),corners45:strictHeatCount(r.corners45),beams:strictHeatCount(r.beams)};});
+ const collectors=c.collectors.map(outlets=>({outlets:strictHeatCount(outlets)}));
+ const result=calculateHeatingDraft({tariff:heatTariffs[tariff],devices,routes,collectors,floorMeters:s.floorMeters,risers:s.risers});
+ if(!result.groups.length)throw Error('Укажи объём отопления или длину магистралей.');
+ return {...result,materialsRequested:includeMaterials!==false,materials:includeMaterials===false?[]:result.materials};
+}
+export function combinedHeatingResultMarkup(heat,p=null,priced=null){
+ if(heat?.status!=='DRAFT_ONLY'||heat.transferAllowed!==false)throw Error('HEATING_RESULT_INVALID');
+ const pw=Number(priced?.totals?.laborKnownAMD??p?.laborReferenceAMD??0);
+ const pm=Number(priced?.totals?.materialsKnownAMD??p?.materialsKnownAMD??p?.extraMaterialsAMD??0);
+ return '<section class="plumbing-special-fields" aria-label="Общий предварительный итог"><h3>Единый расчёт · предварительно</h3><p>Работы сантехники: '+num(pw)+' AMD</p><p>Работы отопления: '+num(heat.laborAMD)+' AMD</p><p><strong>Всего известная стоимость работ: '+num(pw+heat.laborAMD)+' AMD</strong></p><p>Известная стоимость материалов сантехники: '+num(pm)+' AMD</p><p class="muted small">Материалы отопления пока без цен. Ведомости показаны раздельно до проверки канонических ID. Это неполный итог, не окончательная смета. Общий тариф выбран; отопление пока использует согласованные черновые ставки.</p>'+heatingResultMarkup(heat)+(heat.materialsRequested===false?'<p>Материалы исключены по выбору.</p>':'')+'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p></section>';
+}
