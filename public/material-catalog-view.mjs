@@ -37,7 +37,7 @@ export function materialCatalogMarkup(state){
   '<label>Статус<select name="status">'+[['active','Активные'],['archived','Архивные'],['all','Все']].map(([k,t])=>'<option value="'+k+'"'+((f.status||'active')===k?' selected':'')+'>'+t+'</option>').join('')+'</select></label></details>'+
   '<div class="actions"><button type="submit" class="primary"'+disabled+'>Найти</button><button type="button" data-mat-reload'+disabled+'>Обновить</button></div></form>'+
   error+(busy?'<p role="status">Загрузка…</p>':'')+
-  (items.length?'<div class="estimator-card-grid">'+items.map(m=>'<article class="estimator-source-card"><h3>'+esc(m.name)+'</h3>'+info('ID',m.material_id)+info('Единица',m.base_unit)+fields.filter(([k])=>m[k]).map(([k,t])=>info(t,m[k])).join('')+'<button type="button" data-mat-open="'+esc(m.material_id)+'"'+disabled+'>Открыть</button></article>').join('')+'</div>':
+  (items.length?'<div class="estimator-card-grid">'+items.map(m=>'<button type="button" class="material-catalog-item" data-mat-open="'+esc(m.material_id)+'"'+disabled+'><span class="material-catalog-item-info"><strong>'+esc(m.name)+'</strong><span class="muted small">ID: '+val(m.material_id)+' · Единица: '+val(m.base_unit)+'</span>'+fields.filter(([k])=>m[k]).map(([k,t])=>'<span class="muted small">'+esc(t)+': '+val(m[k])+'</span>').join('')+'</span><span class="material-catalog-chevron" aria-hidden="true">›</span></button>').join('')+'</div>':
    (!busy&&state.loaded?'<p class="muted">Материалы не найдены.</p>':''))+
   (state.nextCursor?'<button type="button" data-mat-more'+disabled+'>Показать ещё</button>':'')+'</section>';
 }

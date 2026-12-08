@@ -24,7 +24,7 @@ export function mountBulkImport(root,{save,onImported,isAllowed,domain='services
   el('p','Всего '+c.total+' · Новые '+c.new+(prices?' · Изменены '+c.update:'')+' · Существуют '+c.existing+' · Похожие '+c.possible_duplicate+' · Конфликты '+c.conflict+' · Ошибки '+c.invalid,output);
   for(const row of data.rows){
    const card=el('div',undefined,output);card.className='ref-service-card';
-   const label=el('label',undefined,card);
+   const label=el('label',undefined,card);label.className='bulk-import-choice';
    if(row.status==='new'||prices&&row.status==='update'){const x=el('input',undefined,label);x.type='checkbox';x.checked=row.status==='new';x.value=String(row.index);x.addEventListener('change',buttons);checks.push(x);}
    el('strong',(row.index+1)+'. '+(row.name||'Некорректная строка'),label);
    el('p',prices?[row.unit,row.priceAMD!==undefined?(row.beforeAMD==null?'':row.beforeAMD+' → ')+row.priceAMD+' AMD':''].filter(Boolean).join(' · '):[row.category,row.unit,row.actionCode,row.notes].filter(Boolean).join(' · '),card);
