@@ -719,3 +719,11 @@ html:has(.est-bridge-dialog[open]),body:has(.est-bridge-dialog[open]){overflow:h
 #pwSelect .plumbing-qty-stepper input::-webkit-inner-spin-button,#pwSelect .plumbing-qty-stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 #pwSelect .plumbing-pick-warning{margin:3px 0 2px 28px;font-size:12px;line-height:1.35;overflow-wrap:anywhere}
 @media(max-width:320px){.plumbing-pick-row{flex-wrap:wrap}.plumbing-qty-stepper{margin-left:auto}}
+
+/* One shared rate selector; tariff settings are secondary. */
+.estimator-rate-select{display:grid;gap:6px;min-width:0}
+.estimator-rate-select select{width:100%;min-width:0;min-height:44px;box-sizing:border-box}
+.estimator-tariff-settings{margin-top:12px;min-width:0}
+.estimator-tariff-settings>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:1px solid var(--hairline);border-radius:10px;box-sizing:border-box;font-weight:600}
+.estimator-tariff-settings>summary::after{content:'+';font-size:20px;line-height:1}
+.estimator-tariff-settings[open]>summary::after{content:'−'}

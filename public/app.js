@@ -1204,28 +1204,26 @@ function estimatorPriceEditorMarkup(){
    '</div><button type="button" data-est-profile-save="'+code+'"'+(state.saving?' disabled':'')+
    '>Сохранить коэффициент</button><p class="muted small">Версия '+esc(p.revision)+'</p></div>';
  }).join('');
- const globals=[
-  ['WATER','Монтаж воды · AMD/точка'],
-  ['SEWER','Монтаж канализации · AMD/точка'],
-  ['CHASING','Штробление · AMD/м']
- ].map(([code,title])=>estimatorPriceRowMarkup(code,'',title)).join('');
- const options=plumbingUI.module?.listPlumbingItems(estimatorCardCatalog())||[];
- const key=options.some(x=>x.cardKey===state.selectedCardKey)?state.selectedCardKey:options[0]?.cardKey||'WC';
- state.selectedCardKey=key;
- const selected=options.find(x=>x.cardKey===key);
- const cardSelect='<label>Карточка установки<select data-est-price-card-select>'+
-  options.map(x=>'<option value="'+esc(x.cardKey)+'"'+(key===x.cardKey?' selected':'')+'>'+
-   esc(x.displayName)+'</option>').join('')+'</select></label>';
- return '<section class="card" aria-label="Редактор общих цен">'+
-  '<h2>Общий прайс Estimator</h2>'+
-  '<p class="muted">Цены сохраняются в PostgreSQL и применяются только к новым расчётам.'+
-  ' Сохранённые сметы не пересчитываются. Цена, введённая вручную для сметы, всегда имеет приоритет.</p>'+
-  '<p class="muted small">Economy — база; Standard+/VIP = максимум (Economy × коэффициент с округлением, вручную заданный минимум). При снижении базовой цены сохранённый минимум снова действует автоматически.</p>'+
-  '<h3>Коэффициенты тарифов</h3>'+profileRows+
-  '<h3>Общие виды работ</h3>'+globals+
-  '<h3>Установка прибора</h3>'+cardSelect+
-  (selected?estimatorPriceRowMarkup('FIXTURE_INSTALL',key,selected.displayName):'<p>Нет активных карточек.</p>')+
-  '<p class="muted small">Системные значения от 30.08.2026 остаются историческим справочником до установки собственной цены. Подтверди применение цены при расчёте.</p></section>';
+ const options=[
+  {key:'GLOBAL:WATER',actionType:'WATER',cardKey:'',title:'Монтаж воды · AMD/точка'},
+  {key:'GLOBAL:SEWER',actionType:'SEWER',cardKey:'',title:'Монтаж канализации · AMD/точка'},
+  {key:'GLOBAL:CHASING',actionType:'CHASING',cardKey:'',title:'Штробление · AMD/м'},
+  ...(plumbingUI.module?.listPlumbingItems(estimatorCardCatalog())||[]).map(x=>({
+   key:x.cardKey,actionType:'FIXTURE_INSTALL',cardKey:x.cardKey,title:'Установка: '+x.displayName
+  }))
+ ];
+ const selected=options.find(x=>x.key===state.selectedCardKey)||options[0];
+ state.selectedCardKey=selected.key;
+ const select='<label class="estimator-rate-select">Выбери работу<select data-est-price-card-select'+(state.saving?' disabled':'')+'>'+
+  options.map(x=>'<option value="'+esc(x.key)+'"'+(selected.key===x.key?' selected':'')+'>'+
+   esc(x.title)+'</option>').join('')+'</select></label>';
+ return '<section class="card" aria-label="Расценки">'+
+  '<h2>Расценки</h2>'+
+  select+estimatorPriceRowMarkup(selected.actionType,selected.cardKey,selected.title)+
+  '<p class="muted small">Новые цены применяются к новым расчётам. Сохранённые сметы не изменяются. Цена конкретной сметы имеет приоритет.</p>'+
+  '<details class="estimator-tariff-settings"><summary>Настройки тарифов</summary>'+
+  '<p class="muted small">Economy — база; Standard+/VIP — максимум из базовой цены с коэффициентом и округлением и заданного минимума. При снижении базы минимум сохраняется.</p>'+
+  profileRows+'</details></section>';
 }
 async function estimatorSubmitPrice(type,payload){
  if(estimatorPriceState.saving)return;
@@ -1244,7 +1242,7 @@ async function estimatorSubmitPrice(type,payload){
  }catch(error){
   message('Не удалось подтвердить сохранение цен: '+String(error?.message||error)+
    '. Проверь прайс перед повтором.',true);
- }finally{estimatorPriceState.saving=false;}
+ }finally{estimatorPriceState.saving=false;if(estimatorPriceState.loaded&&tab==='estimator'&&estimatorSubtab==='prices'&&estimatorPriceState.requestKey===null)render();}
 }
 
 function estimatorSaveVisibleWizard(){
