@@ -54,7 +54,7 @@ export function heatingResultMarkup(result){
  rows(works,x=>'<p>'+esc(workName(x.key))+' · '+num(x.quantity)+' '+esc(x.unit)+' × '+num(x.rateAMD)+' = '+num(x.totalAMD)+' AMD</p>')+
  '<h3>Материалы — '+result.materials.length+' позиций</h3>'+
  rows(result.materials,x=>'<p>'+esc(x.name)+' · '+num(x.quantity)+' '+esc(x.unit)+'</p>')+
- '<p class="muted small">Стоимость материалов не рассчитана. Не является готовой сметой; перенос недоступен.</p>';
+ '<p class="muted small">Стоимость материалов не рассчитана в этом перечне. Не является готовой сметой; перенос недоступен.</p>';
 }
 export function mountHeatingDraft(root){
  root.innerHTML=heatingDraftMarkup();
@@ -131,9 +131,107 @@ export function calculateCombinedHeating(s,c,tariff,includeMaterials=true){
  if(!result.groups.length)throw Error('Укажи объём отопления или длину магистралей.');
  return {...result,materialsRequested:includeMaterials!==false,materials:includeMaterials===false?[]:result.materials};
 }
-export function combinedHeatingResultMarkup(heat,p=null,priced=null){
+export function combinedHeatingResultMarkup(heat,p=null,priced=null,rawLines=[],snapshot=null){
  if(heat?.status!=='DRAFT_ONLY'||heat.transferAllowed!==false)throw Error('HEATING_RESULT_INVALID');
  const pw=Number(priced?.totals?.laborKnownAMD??p?.laborReferenceAMD??0);
  const pm=Number(priced?.totals?.materialsKnownAMD??p?.materialsKnownAMD??p?.extraMaterialsAMD??0);
- return '<section class="plumbing-special-fields" aria-label="Общий предварительный итог"><h3>Единый расчёт · предварительно</h3><p>Работы сантехники: '+num(pw)+' AMD</p><p>Работы отопления: '+num(heat.laborAMD)+' AMD</p><p><strong>Всего известная стоимость работ: '+num(pw+heat.laborAMD)+' AMD</strong></p><p>Известная стоимость материалов сантехники: '+num(pm)+' AMD</p><p class="muted small">Материалы отопления пока без цен. Ведомости показаны раздельно до проверки канонических ID. Это неполный итог, не окончательная смета. Общий тариф выбран; отопление пока использует согласованные черновые ставки.</p>'+heatingResultMarkup(heat)+(heat.materialsRequested===false?'<p>Материалы исключены по выбору.</p>':'')+'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p></section>';
+ return '<section class="plumbing-special-fields" aria-label="Общий предварительный итог"><h3>Единый расчёт · предварительно</h3><p>Работы сантехники: '+num(pw)+' AMD</p><p>Работы отопления: '+num(heat.laborAMD)+' AMD</p><p><strong>Всего известная стоимость работ: '+num(pw+heat.laborAMD)+' AMD</strong></p><p>Известная стоимость материалов сантехники: '+num(pm)+' AMD</p><p class="muted small">Это неполный итог, не окончательная смета. Общий тариф выбран; отопление пока использует согласованные черновые ставки.</p>'+heatingResultMarkup(heat)+(snapshot?consolidatedMaterialMarkup(heat,priced?.lines??rawLines,snapshot):'<p class="muted small">Единая ведомость пока не подтверждена.</p>')+(heat.materialsRequested===false?'<p>Материалы исключены по выбору.</p>':'')+'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p></section>';
+}
+
+/* Read-only combined material projection. Reconciled spelling candidates are pinned
+ * to exact current ID/name/unit, never guessed from similar names or prices.
+ * Source: PR #48 comment 7530257538. Semantic-review labels stay unresolved. */
+const heatingCandidates=[
+ ['Угольник 20×20 90°','0019','Угольник Ø20 90°','шт'],
+ ['Угольник 20×20 45°','0047','Угольник 20 20 45°','шт'],
+ ['Угольник 25×25 90°','0050','Угольник 25 25 90°','шт'],
+ ['Угольник 25×25 45°','0051','Угольник 25 25 45°','шт'],
+ ['Тройник 25×25×25','0043','Тройник 25 25 25','шт'],
+ ['Тройник 25×20×25','0044','Тройник 25 20 25','шт'],
+ ['Труба 20','0005','Труба Ø20','м'],
+ ['Переход 25×20','0045','Переход 25 20 ППР','шт'],
+ ['Прямой переход 20×20 ППР–НР','0042','Переход 20 20 ППР НР','шт'],
+ ['Переход 20×20 ППР–НР','0042','Переход 20 20 ППР НР','шт'],
+ ['Прямой переход 25×25 ППР–НР','0049','Переход 25 25 ППР НР','шт'],
+ ['Фильтр 20','0024','Фильтр Ø20','шт']
+];
+const exactNewNames=new Set(['Газовый шланг 60 см','Переход бронзовый 25×20 ВР–НР','Клипса 20','Клипса 25','Клипса 32','Дюбель-гвоздь 6×37','Шайба 20','Перо 8','Труба 32','Угольник 32×32 90°','Угольник 32×32 45°','Перфолента']);
+const materialIdPattern=/^MAT-\d{4}-\d{4,12}$/;
+const materialKey=(name,unit)=>JSON.stringify([name,unit]);
+function materialMilli(v){
+ const s=String(v);if(!/^\d{1,9}(?:\.\d{1,3})?$/.test(s))throw Error('COMBINED_MATERIAL_QUANTITY_INVALID');
+ const [w,f='']=s.split('.'),n=BigInt(w)*1000n+BigInt(f.padEnd(3,'0'));
+ if(n<=0n)throw Error('COMBINED_MATERIAL_QUANTITY_INVALID');return n;
+}
+function materialPrice(v){
+ if(v===null||v===undefined||v==='')return null;
+ const s=String(v);return /^(0|[1-9]\d{0,9})$/.test(s)&&BigInt(s)<=1000000000n?s:null;
+}
+const scaledMaterial=n=>String(n/1000n)+'.'+String(n%1000n).padStart(3,'0');
+export function consolidateCombinedMaterials(heat,plumbingLines,snapshot){
+ const index=new Map(),names=new Map(),rows=new Map();
+ if(!Array.isArray(snapshot?.items)||!snapshot?.prices||!Array.isArray(plumbingLines)||!Array.isArray(heat?.materials))throw Error('COMBINED_MATERIAL_SNAPSHOT_INVALID');
+ for(const x of snapshot.items){
+  if(x.status!=='active'||!materialIdPattern.test(x.material_id)||typeof x.name!=='string'||typeof x.base_unit!=='string'||index.has(x.material_id))throw Error('COMBINED_MATERIAL_IDENTITY_INVALID');
+  index.set(x.material_id,x);
+  const key=materialKey(x.name,x.base_unit),list=names.get(key)||[];list.push(x);names.set(key,list);
+ }
+ function findHeat(x){
+  const mapped=heatingCandidates.find(([name,,,unit])=>x.name===name&&x.unit===unit);
+  if(mapped){
+   const [,id,name,unit]=mapped,candidate=index.get('MAT-2026-'+id);
+   return candidate?.name===name&&candidate.base_unit===unit&&names.get(materialKey(name,unit))?.length===1?candidate:null;
+  }
+  if(!exactNewNames.has(x.name))return null;
+  const hits=names.get(materialKey(x.name,x.unit))||[];return hits.length===1?hits[0]:null;
+ }
+ function add({domain,name,unit,quantity,identity,price,manual=false}){
+  const key=identity?'ID:'+identity.material_id:JSON.stringify([domain,manual?'MANUAL':'UNRESOLVED',name,unit]);
+  const r=rows.get(key)||{materialId:identity?.material_id??null,name:identity?.name??name,unit,plumbingMilli:0n,heatingMilli:0n,prices:new Set(),manual};
+  r[domain+'Milli']+=materialMilli(quantity);
+  r.prices.add(price);rows.set(key,r);
+ }
+ const plumbingPrices=new Map();
+ for(const l of plumbingLines){
+  if(l.kind!=='MATERIAL')continue;
+  const manual=l.sourceAction==='EXTRA_MATERIALS',identity=!manual&&index.get(l.materialId)?.base_unit===l.unit?index.get(l.materialId):null;
+  const price=materialPrice(l.unitPriceAMD);
+  if(identity){const prev=plumbingPrices.get(identity.material_id)||new Set();prev.add(price);plumbingPrices.set(identity.material_id,prev);}
+  const raw=String(l.description??''),name=raw.includes(' · ')?raw.slice(raw.indexOf(' · ')+3):raw;
+  add({domain:'plumbing',name,unit:l.unit,quantity:l.quantity,identity,price,manual});
+ }
+ for(const x of heat.materials){
+  const identity=findHeat(x),p=identity&&Object.hasOwn(snapshot.prices,identity.material_id)?snapshot.prices[identity.material_id]:null;
+  const override=identity?plumbingPrices.get(identity.material_id):null;
+  const price=override?override.size===1?[...override][0]:null:p?.unit===x.unit?materialPrice(p.priceAMD):null;
+  add({domain:'heating',name:x.name,unit:x.unit,quantity:x.quantity,identity,price});
+ }
+ let known=0n,unresolved=0,unpriced=0;
+ const items=[...rows.values()].map(r=>{
+  const q=r.plumbingMilli+r.heatingMilli,price=r.prices.size===1?[...r.prices][0]:null;
+  const total=price===null?null:q*BigInt(price);
+  if(total!==null)known+=total;else unpriced++;
+  if(!r.materialId&&!r.manual)unresolved++;
+  return {materialId:r.materialId,name:r.name,unit:r.unit,quantity:scaledMaterial(q),plumbingQuantity:scaledMaterial(r.plumbingMilli),heatingQuantity:scaledMaterial(r.heatingMilli),unitPriceAMD:price,totalAMD:total===null?null:scaledMaterial(total),manual:r.manual,priceConflict:r.prices.size>1};
+ });
+ return {items,knownAMD:scaledMaterial(known),unresolved,unpriced,transferAllowed:false};
+}
+export async function loadCombinedMaterialSnapshot(read,prices){
+ if(typeof read!=='function'||!prices||typeof prices!=='object'||Array.isArray(prices))throw Error('COMBINED_MATERIAL_PRICES_INVALID');
+ const items=[],seen=new Set();let cursor='',authority=null;
+ for(let page=0;page<100;page++){
+  const response=await read('/api/estimator/materials?status=active&limit=100'+(cursor?'&cursor='+encodeURIComponent(cursor):''));
+  if(!response?.ready||!Array.isArray(response.items)||typeof response.authority!=='string'||(authority!==null&&authority!==response.authority))throw Error('Каталог материалов не подтверждён.');
+  authority=response.authority;
+  for(const x of response.items){if(!materialIdPattern.test(x.material_id)||seen.has(x.material_id)||x.status!=='active')throw Error('Каталог изменился при чтении.');seen.add(x.material_id);items.push(x);}
+  if(response.nextCursor===null)return {items,prices,authority};
+  if(!materialIdPattern.test(response.nextCursor)||response.nextCursor<=cursor||response.nextCursor!==response.items.at(-1)?.material_id)throw Error('Некорректная страница каталога.');
+  cursor=response.nextCursor;
+ }
+ throw Error('Превышен предел чтения каталога.');
+}
+function consolidatedMaterialMarkup(heat,lines,snapshot){
+ const result=consolidateCombinedMaterials(heat,lines,snapshot);
+ return '<details open class="plumbing-materials-summary"><summary><strong>Общая ведомость материалов · '+result.items.length+' поз.</strong></summary><p>Известная стоимость: '+num(Number(result.knownAMD))+' AMD</p><p class="muted small">Без цены: '+result.unpriced+' · без подтверждённого ID: '+result.unresolved+'. Справочные цены, не закупочные.</p>'+
+ result.items.map(x=>'<div class="plumbing-material-row"><span>'+esc(x.name)+'<small> · '+(x.manual?'ручная сумма':x.materialId?esc(x.materialId):'ID не подтверждён')+' · сантехника '+num(Number(x.plumbingQuantity))+' / отопление '+num(Number(x.heatingQuantity))+'</small></span><strong>'+num(Number(x.quantity))+' '+esc(x.unit)+' · '+(x.priceConflict?'конфликт цен':x.unitPriceAMD===null?'без цены':num(Number(x.unitPriceAMD))+' AMD/ед.')+'</strong></div>').join('')+'</details>';
 }

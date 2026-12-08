@@ -113,3 +113,37 @@ test('actual result markup permits ordinary draft transfer but blocks combined, 
  assert.doesNotMatch(render(),/data-pw-add/);
  assert.match(render(),/Перенос и сохранение комбинированного расчёта ещё недоступны/);
 });
+
+import {consolidateCombinedMaterials,loadCombinedMaterialSnapshot} from '../public/estimate-heating-view.mjs';
+test('combined materials merge only verified canonical ID and unit; unknown and ambiguous remain separate',()=>{
+ const mat=(id,name,unit)=>({material_id:'MAT-2026-'+id,name,base_unit:unit,status:'active'});
+ const items=[mat('0005','Труба Ø20','м'),mat('0019','Угольник Ø20 90°','шт'),mat('0020','Вентиль ППР 25','шт')];
+ const prices={'MAT-2026-0005':{unit:'м',priceAMD:'500'},'MAT-2026-0019':{unit:'шт',priceAMD:'50'}};
+ const heat={materials:[{name:'Труба 20',unit:'м',quantity:13.2},{name:'Угольник 20×20 90°',unit:'шт',quantity:18},{name:'Вентиль ППР 25',unit:'шт',quantity:2}]};
+ const plumbing=[{kind:'MATERIAL',sourceAction:'NODE_CARD_MATERIAL',description:'Унитаз · Труба Ø20',materialId:'MAT-2026-0005',unit:'м',quantity:'0.500',unitPriceAMD:'500'},{kind:'MATERIAL',sourceAction:'NODE_CARD_MATERIAL',description:'Труба Ø20',unit:'м',quantity:'1.000',unitPriceAMD:''}];
+ const r=consolidateCombinedMaterials(heat,plumbing,{items,prices});
+ const pipe=r.items.find(x=>x.materialId==='MAT-2026-0005');
+ assert.equal(pipe.quantity,'13.700');assert.equal(pipe.totalAMD,'6850.000');assert.equal(r.knownAMD,'7750.000');
+ assert.equal(r.unresolved,2);assert.equal(r.unpriced,2);assert.equal(r.transferAllowed,false);
+ const changed=consolidateCombinedMaterials(heat,plumbing,{items:[{...items[0],name:'Труба Ø20 другая'},...items.slice(1)],prices});
+ assert.equal(changed.items.find(x=>x.materialId==='MAT-2026-0005').quantity,'0.500');
+ const collision=consolidateCombinedMaterials(heat,[],{items:[...items,mat('0099','Труба Ø20','м')],prices});
+ assert.equal(collision.items.find(x=>x.name==='Труба 20').materialId,null);
+});
+test('shared price follows explicit plumbing override, absent price is not zero',()=>{
+ const items=[{material_id:'MAT-2026-0005',name:'Труба Ø20',base_unit:'м',status:'active'}],prices={'MAT-2026-0005':{unit:'м',priceAMD:'500'}};
+ const h={materials:[{name:'Труба 20',unit:'м',quantity:2}]};
+ const l={kind:'MATERIAL',materialId:'MAT-2026-0005',description:'Труба Ø20',unit:'м',quantity:'1.000',unitPriceAMD:'600'};
+ assert.equal(consolidateCombinedMaterials(h,[l],{items,prices}).knownAMD,'1800.000');
+ assert.equal(consolidateCombinedMaterials(h,[{...l,unitPriceAMD:''}],{items,prices}).items[0].totalAMD,null);
+ const conflict=consolidateCombinedMaterials(h,[l,{...l,unitPriceAMD:'700'}],{items,prices});
+ assert.equal(conflict.items[0].priceConflict,true);assert.equal(conflict.items[0].totalAMD,null);
+});
+test('read-only catalog pagination, stale and repeated cursor fail closed',async()=>{
+ const x={material_id:'MAT-2026-0005',name:'Труба Ø20',base_unit:'м',status:'active'};
+ const y={...x,material_id:'MAT-2026-0019'};
+ const calls=[];
+ const snapshot=await loadCombinedMaterialSnapshot(async url=>{calls.push(url);return calls.length===1?{ready:true,authority:'CLEAN',items:[x],nextCursor:x.material_id}:{ready:true,authority:'CLEAN',items:[y],nextCursor:null};},{});
+ assert.equal(snapshot.items.length,2);assert.match(calls[1],/cursor=MAT-2026-0005/);
+ await assert.rejects(()=>loadCombinedMaterialSnapshot(async()=>({ready:true,authority:'CLEAN',items:[x],nextCursor:x.material_id}),{}));
+});
