@@ -112,7 +112,7 @@ test('meter stepper accepts decimals, preserves precision, and chasing-only sele
  const card={querySelector:key=>nodes[key]},wizard={};
  const selection={querySelectorAll:()=>[pick],querySelector:key=>({'[name=pwChasing]':pick,'[name=pwChasingMeters]':input,'[name=pwTariff]':{value:'ECONOM'}}[key])};
  const a=ui.indexOf('function plumbingSyncQuantity('),b=ui.indexOf('function plumbingWorkspace(',a);
- const f=runInNewContext(ui.slice(a,b)+'\n({plumbingSyncQuantity,plumbingCaptureSelection,plumbingCaptureConfig});',{$:()=>selection,plumbingWizard:wizard});
+ const f=runInNewContext(ui.slice(a,b)+'\n({plumbingSyncQuantity,plumbingCaptureSelection,plumbingCaptureConfig});',{$:()=>selection,plumbingWizard:wizard,plumbingUI:{module:{listPlumbingItems,plumbingStandardForCard}}});
  f.plumbingSyncQuantity(card,1);assert.equal(input.value,'13,375');f.plumbingSyncQuantity(card,-1);assert.equal(input.value,'12,375');
  f.plumbingCaptureSelection();assert.equal(Object.keys(wizard.cards).length,0);assert.equal(wizard.chasing,true);assert.equal(wizard.chasingMeters,'12.375');
  f.plumbingCaptureConfig();assert.equal(wizard.chasingMeters,'12.375');

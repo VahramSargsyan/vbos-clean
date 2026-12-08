@@ -61,3 +61,29 @@ test('empty, invalid count and floor-only are distinct',()=>{
  const r=calculateCombinedHeating(s,readCombinedHeatingConfig(cfgForm(s),s),'VIP',false);
  assert.equal(r.laborAMD,67950);assert.equal(r.materials.length,0);
 });
+
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import * as combinedModule from '../public/estimate-material-pricing.mjs';
+test('actual shared wizard markup keeps both domains, moves BAXI to heating and captures mixed selection',()=>{
+ const src=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+ const a=src.indexOf('function plumbingWizardMarkup(){'),b=src.indexOf('function plumbingWorkspace(',a);
+ assert.ok(a>=0&&b>a);
+ const state={step:1,cards:{WC:{quantity:'2'}},config:{},tariff:'ECONOM',domain:'heating',heatSelection:readCombinedHeatingSelection(selectionForm())};
+ const pick={checked:true,dataset:{pwPick:'WC'}};
+ const f=selectionForm();
+ const sel={querySelectorAll:()=>[pick],querySelector:k=>k==='[data-pw-qty="WC"]'?{value:'2'}:k==='[name=pwTariff]'?{value:'ECONOM'}:f.querySelector(k)};
+ const ctx={plumbingUI:{module:combinedModule},plumbingWizard:state,esc:String,$:()=>sel};
+ const run=runInNewContext(src.slice(a,b)+';({plumbingWizardMarkup,plumbingCaptureSelection})',ctx);
+ const h=run.plumbingWizardMarkup();
+ assert.match(h,/data-pw-domain-panel="plumbing" hidden/);
+ assert.match(h,/data-pw-qty="WC"[^>]*value="2"/);
+ assert.doesNotMatch(h,/data-pw-pick="BAXI"/);
+ assert.match(h,/name="heatQty_BAXI"/);
+ assert.match(h,/name="heatQty_SEC"[^>]*value="5"/);
+ run.plumbingCaptureSelection();
+ assert.equal(state.cards.WC.quantity,'2');
+ assert.equal(state.heatSelection.counts.SEC,5);
+ assert.equal(state.heatSelection.counts.SECL,1);
+ assert.equal(state.heatSelection.counts.PS,1);
+});
