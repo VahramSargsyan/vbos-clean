@@ -48,3 +48,21 @@ test('universal import dispatches only three exact operations and rejects unreco
  for(const [operation,domain] of [['materials.create','materials'],['material_prices.upsert','prices'],['receipts.import','receipts']])assert.equal(materialImportDomain({version:1,operation,rows:[{}]}),domain);
  for(const p of [{rows:[{}]}, {version:1,operation:'services.create',rows:[{}]}, {version:2,operation:'materials.create',rows:[{}]}, {version:1,operation:'material_prices.upsert',rows:[]}])assert.throws(()=>materialImportDomain(p));
 });
+
+
+test('universal picker invokes only matching preview and never confirms automatically',async()=>{
+ const {mountUniversalMaterialImport}=await import('../public/services-bulk-import-view.mjs');
+ const previous=globalThis.document;
+ class Node {constructor(tag){this.tagName=tag;this.children=[];this.listeners={};this.hidden=false;}append(x){this.children.push(x);}replaceChildren(){this.children=[];}setAttribute(k,v){this[k]=v;}addEventListener(k,fn){this.listeners[k]=fn;}querySelectorAll(){return [];}}
+ globalThis.document={createElement:tag=>new Node(tag)};
+ try{
+  const root=new Node('div'),calls=[];const panel=mountUniversalMaterialImport(root,{save:async(path,body)=>{calls.push({path,body});throw Error('synthetic preview stop');},onImported:()=>assert.fail('unexpected write'),isAllowed:()=>true});
+  const [toggle,body]=root.children;assert.equal(toggle.textContent,'Загрузить JSON');assert.equal(body.hidden,true);toggle.listeners.click();assert.equal(body.hidden,false);
+  const [file,status,target]=body.children;
+  for(const [operation,path] of [['materials.create','/api/estimator/materials/import/preview'],['material_prices.upsert','/api/estimator/material-prices/import/preview'],['receipts.import','/api/estimator/materials/receipts/import/preview']]){
+   const packet={version:1,operation,rows:[{}]};file.files=[{size:100,text:async()=>JSON.stringify(packet)}];await file.listeners.change();assert.equal(target.children.length,1);assert.equal(target.children[0].children.filter(x=>x.type==='file').length,0);
+   const check=target.children[0].children.find(x=>x.textContent==='Проверить файл / результат');assert.ok(check);check.listeners.click();await Promise.resolve();await Promise.resolve();assert.equal(calls.at(-1).path,path);assert.deepEqual(calls.at(-1).body.packet,packet);assert.equal(file.disabled,false);
+  }
+  file.files=[{size:10,text:async()=>JSON.stringify({operation:'finance.write'})}];await file.listeners.change();assert.equal(target.children.length,0);assert.equal(calls.length,3);panel.unmount();
+ }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});

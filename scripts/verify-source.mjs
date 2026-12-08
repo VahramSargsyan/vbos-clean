@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const required = [
   'package.json', 'server.mjs', 'schema.sql', 'public/index.html',
-  'public/app.js', 'public/estimate-plumbing.mjs',
+  'public/app.js', 'public/estimate-plumbing.mjs', 'public/estimate-material-pricing.mjs',
   'migrations/0035_estimator_card_editor_TEST_ONLY.sql',
   'migrations/0036_estimator_pricebook_TEST_ONLY.sql',
 ];

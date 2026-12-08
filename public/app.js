@@ -539,7 +539,7 @@ let plumbingUI={module:null,loading:false,error:'',inputs:null,preview:null};
 async function ensurePlumbingCalculator(){
  if(plumbingUI.module||plumbingUI.loading)return;
  plumbingUI.loading=true;
- try{plumbingUI.module=await import('/estimate-plumbing.mjs');plumbingUI.error='';}
+ try{plumbingUI.module=await import('/estimate-material-pricing.mjs');plumbingUI.error='';}
  catch(e){plumbingUI.error='Расчётчик недоступен: '+String(e.message||e);}
  finally{plumbingUI.loading=false;if((tab==='crm'&&estimateUI.leadId)||tab==='estimator')render();}
 }

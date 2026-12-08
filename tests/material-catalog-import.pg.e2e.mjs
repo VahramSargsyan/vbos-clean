@@ -11,6 +11,7 @@ import {syntheticConnectorTarget} from '../material-catalog-private-guard.mjs';
 import {materialCatalogAction} from '../material-catalog-actions.mjs';
 import {estimatorCardsRead,estimatorCardAction} from '../estimator-cards.mjs';
 import {calculatePlumbingEstimateBatch} from '../public/estimate-plumbing.mjs';
+import {calculatePlumbingEstimateBatch as calculateWithReferencePrices} from '../public/estimate-material-pricing.mjs';
 class ApiError extends Error{constructor(status,message){super(message);this.status=status;}}
 const url=new URL(process.env.MAT01_IMPORT_TEST_DATABASE_URL||'');
 if(url.hostname!=='127.0.0.1'||url.pathname!=='/vbos_material_ci'||url.protocol!=='postgresql:')throw Error('DISPOSABLE_ONLY');
@@ -320,11 +321,11 @@ try{
  // Real PG17 reference price projection with canonical ID, exact unit and current revision.
  await pool.query(readFileSync(new URL('../migrations/material_reference_prices_v1_CANDIDATE.sql',import.meta.url),'utf8'));
  const identity=(await pool.query('SELECT material_id,name,base_unit FROM public.mvp_material_identities WHERE material_id=$1',[line.canonicalMaterialId])).rows[0];
- const norm=s=>s.trim().normalize('NFC').toLowerCase().replace(/\\s+/gu,' ');
+ const norm=s=>s.trim().normalize('NFC').toLowerCase().replace(/\s+/gu,' ');
  await pool.query('INSERT INTO public.mvp_estimator_material_reference_prices(name,unit,name_key,unit_key,price_amd) VALUES($1,$2,$3,$4,600)',[identity.name,identity.base_unit,norm(identity.name),norm(identity.base_unit)]);
  const pricedCards=await estimatorCardsRead({pool,AppError:ApiError,referencePricing:true});
  assert.equal(pricedCards.materialQuotePrices[identity.material_id].priceAMD,'600');
- const calculate=book=>calculatePlumbingEstimateBatch({tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,install:true}],cardCatalog:book.items,materialQuotePrices:book.materialQuotePrices});
+ const calculate=book=>calculateWithReferencePrices({tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,install:true}],cardCatalog:book.items,materialQuotePrices:book.materialQuotePrices});
  const pricedOld=calculate(pricedCards);assert.ok(pricedOld.lines.some(x=>x.materialId===identity.material_id&&x.unitPriceAMD==='600'));
  await pool.query('UPDATE public.mvp_estimator_material_reference_prices SET price_amd=700,revision=2');
  assert.ok(calculate(await estimatorCardsRead({pool,AppError:ApiError,referencePricing:true})).lines.some(x=>x.materialId===identity.material_id&&x.unitPriceAMD==='700'));

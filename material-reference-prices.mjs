@@ -94,5 +94,5 @@ export async function materialReferenceQuotePrices({pool,AppError:E}){
  const hits=new Map();for(const x of keys)hits.set(key(x),(hits.get(key(x))||0)+1);
  const rows=(await pool.query('SELECT '+cols+' FROM public.mvp_estimator_material_reference_prices WHERE (name_key,unit_key) IN (SELECT * FROM unnest($1::text[],$2::text[]))',[keys.map(x=>x.nameKey),keys.map(x=>x.unitKey)])).rows;
  const byKey=new Map(rows.map(x=>[key({nameKey:x.name_key,unitKey:x.unit_key}),x]));
- const out={};for(const x of keys){const p=byKey.get(key(x));if(hits.get(key(x))!==1||!p)continue;const m=/^(\\d+)\\.00$/.exec(p.price_amd);if(!m)continue;out[x.id]={unit:x.unit,priceAMD:String(BigInt(m[1])),revision:p.revision};}return out;
+ const out={};for(const x of keys){const p=byKey.get(key(x));if(hits.get(key(x))!==1||!p)continue;const m=/^(\d+)\.00$/.exec(p.price_amd);if(!m)continue;out[x.id]={unit:x.unit,priceAMD:String(BigInt(m[1])),revision:p.revision};}return out;
 }

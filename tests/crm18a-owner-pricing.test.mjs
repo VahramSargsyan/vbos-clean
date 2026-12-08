@@ -160,7 +160,8 @@ test('price capture applies only owner quote inputs; result transfer uses verifi
 });
 
 
-test('new linked material reference prices populate estimates, manual override wins, missing remains blank',()=>{
+test('new linked material reference prices populate estimates, manual override wins, missing remains blank',async()=>{
+ const {calculatePlumbingEstimateBatch,plumbingQuoteRows,plumbingApplyQuotePrices,summarizePlumbingEstimateBatch}=await import('../public/estimate-material-pricing.mjs');
  const input={tariff:'ECONOM',cards:[{cardKey:'WC',quantity:2,install:true}],includeMaterials:true};
  const unpriced=calculatePlumbingEstimateBatch(input),m=unpriced.lines.find(x=>x.kind==='MATERIAL');
  const name=m.description.split(' · ').slice(1).join(' · '),id='MAT-2099-0001';
