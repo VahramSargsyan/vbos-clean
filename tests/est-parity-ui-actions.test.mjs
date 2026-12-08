@@ -20,7 +20,8 @@ function wizard(context){
  const from=ui.indexOf('function plumbingWizardMarkup(){');
  const to=ui.indexOf('function plumbingCaptureSelection(){',from);
  assert.ok(from>=0&&to>from);
- return runInNewContext(ui.slice(from,to)+'\nplumbingWizardMarkup();',context);
+ const quantityHelper=ui.slice(ui.indexOf('function plumbingDisplayQuantity('),ui.indexOf('function plumbingCalculatorView(){'));
+ return runInNewContext(quantityHelper+ui.slice(from,to)+'\nplumbingWizardMarkup();',context);
 }
 const moduleRef={calculatePlumbingEstimateBatch,summarizePlumbingEstimateBatch,
  plumbingQuoteRows,plumbingApplyQuotePrices,listPlumbingItems,plumbingStandardForCard};
