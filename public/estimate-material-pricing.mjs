@@ -1,7 +1,7 @@
 // Non-mutating pricing projection over frozen Estimator norms. Reference prices are not procurement facts.
 import {calculatePlumbingEstimateBatch as baseBatch,summarizePlumbingEstimateBatch as baseSummary,plumbingQuoteRows as baseRows,plumbingApplyQuotePrices as baseApply} from './estimate-plumbing.mjs';
 export * from './estimate-plumbing.mjs';
-export {combinedHeatingSelectionMarkup,readCombinedHeatingSelection,hasCombinedHeating,combinedSelectionCount,combinedHeatingConfigMarkup,readCombinedHeatingConfig,calculateCombinedHeating,combinedHeatingResultMarkup,loadCombinedMaterialSnapshot,consolidateCombinedMaterials} from './estimate-heating-view.mjs';
+export {combinedHeatingSelectionMarkup,readCombinedHeatingSelection,hasCombinedHeating,combinedSelectionCount,combinedHeatingConfigMarkup,readCombinedHeatingConfig,calculateCombinedHeating,combinedHeatingResultMarkup,loadCombinedMaterialSnapshot,consolidateCombinedMaterials,combinedQuoteRows,applyCombinedQuotePrices,readCombinedQuotePrices,combinedQuoteEditorMarkup} from './estimate-heating-view.mjs';
 const fail=code=>{throw Error('ESTIMATOR_CRM17_'+code);};
 export function calculatePlumbingEstimateBatch(input={}){
  const result=baseBatch(input);

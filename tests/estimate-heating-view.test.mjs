@@ -165,3 +165,31 @@ test('heating shares canonical profile rounding and existing BAXI owner price ru
  assert.equal(result.transferAllowed,false);
  assert.throws(()=>calculateCombinedHeating(s,c,'VIP',true,{profiles:[{tariffCode:'VIP',multiplier:0,roundingStep:1}]}),/EST_PRICE_PROFILE_INVALID/);
 });
+
+import {combinedQuoteRows,applyCombinedQuotePrices,readCombinedQuotePrices,combinedQuoteEditorMarkup} from '../public/estimate-heating-view.mjs';
+test('one quote editor covers both domains and shared materials, exact decimals and no persistent transfer',()=>{
+ const s=readCombinedHeatingSelection(selectionForm({heatQty_SEC:'0',heatQty_SECL:'0',heatQty_PS:'0',heatFloorMeters:'1.125'}));
+ const heat=calculateCombinedHeating(s,readCombinedHeatingConfig(cfgForm(s),s),'ECONOM');
+ const h={...heat,materials:[{name:'Труба 20',unit:'м',quantity:2.125}]};
+ const snapshot={items:[{material_id:'MAT-2026-0005',name:'Труба Ø20',base_unit:'м',status:'active'}],prices:{'MAT-2026-0005':{unit:'м',priceAMD:'500'}}};
+ const lines=[{kind:'WORK',description:'Сантехника · монтаж',unit:'шт',quantity:'2.000',unitPriceAMD:'10000',suggestedUnitPriceAMD:'10000'},
+ {kind:'MATERIAL',description:'Труба Ø20',unit:'м',quantity:'0.500',unitPriceAMD:'500',materialId:'MAT-2026-0005'}];
+ const rows=combinedQuoteRows(h,lines,snapshot);
+ assert.equal(rows.works.length,2);assert.equal(rows.materials.length,1);assert.equal(rows.materials[0].quantity,'2.625');
+ const edits={[rows.works[1].key]:'601',[rows.materials[0].key]:'600'};
+ const q=applyCombinedQuotePrices(rows,edits);
+ assert.equal(q.knownLaborAMD,'20676.125');assert.equal(q.knownMaterialsAMD,'1575.000');assert.equal(q.knownTotalAMD,'22251.125');
+ assert.equal(q.transferAllowed,false);
+ assert.equal(h.laborAMD,675);assert.equal(lines[1].unitPriceAMD,'500');
+ const blank=applyCombinedQuotePrices(rows,{[rows.materials[0].key]:''});
+ assert.equal(blank.unpriced,1);assert.equal(blank.materials[0].totalAMD,null);assert.equal(blank.pricingComplete,false);
+ const zero=applyCombinedQuotePrices(rows,{[rows.materials[0].key]:'0'});
+ assert.equal(zero.materials[0].totalAMD,'0.000');assert.equal(zero.unpriced,0);
+ assert.throws(()=>applyCombinedQuotePrices(rows,{bad:'1'}),/KEY_INVALID/);
+ for(const invalid of ['-1','1.2','1000000001'])assert.throws(()=>applyCombinedQuotePrices(rows,{[rows.works[0].key]:invalid}),/Цена:/);
+ const all=[...rows.works,...rows.materials],form={elements:{namedItem:name=>({value:all[Number(name.split('_').at(-1))].key===rows.materials[0].key?'600':String(all[Number(name.split('_').at(-1))].unitPriceAMD??'')})}};
+ assert.deepEqual(readCombinedQuotePrices(form,rows),{[rows.materials[0].key]:'600'});
+ const markup=combinedQuoteEditorMarkup(h,lines,snapshot,edits);
+ assert.match(markup,/Общая ведомость материалов/);assert.match(markup,/data-combined-reprice/);assert.match(markup,/Перенос и сохранение комбинированного расчёта ещё недоступны/);
+ assert.doesNotMatch(markup,/data-pw-add|estimate_save/);
+});

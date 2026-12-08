@@ -220,12 +220,12 @@ export function consolidateCombinedMaterials(heat,plumbingLines,snapshot){
   add({domain:'heating',name:x.name,unit:x.unit,quantity:x.quantity,identity,price});
  }
  let known=0n,unresolved=0,unpriced=0;
- const items=[...rows.values()].map(r=>{
+ const items=[...rows.entries()].map(([quoteKey,r])=>{
   const q=r.plumbingMilli+r.heatingMilli,price=r.prices.size===1?[...r.prices][0]:null;
   const total=price===null?null:q*BigInt(price);
   if(total!==null)known+=total;else unpriced++;
   if(!r.materialId&&!r.manual)unresolved++;
-  return {materialId:r.materialId,name:r.name,unit:r.unit,quantity:scaledMaterial(q),plumbingQuantity:scaledMaterial(r.plumbingMilli),heatingQuantity:scaledMaterial(r.heatingMilli),unitPriceAMD:price,totalAMD:total===null?null:scaledMaterial(total),manual:r.manual,priceConflict:r.prices.size>1};
+  return {quoteKey,materialId:r.materialId,name:r.name,unit:r.unit,quantity:scaledMaterial(q),plumbingQuantity:scaledMaterial(r.plumbingMilli),heatingQuantity:scaledMaterial(r.heatingMilli),unitPriceAMD:price,totalAMD:total===null?null:scaledMaterial(total),manual:r.manual,priceConflict:r.prices.size>1};
  });
  return {items,knownAMD:scaledMaterial(known),unresolved,unpriced,transferAllowed:false};
 }
@@ -247,4 +247,68 @@ function consolidatedMaterialMarkup(heat,lines,snapshot){
  const result=consolidateCombinedMaterials(heat,lines,snapshot);
  return '<details open class="plumbing-materials-summary"><summary><strong>Общая ведомость материалов · '+result.items.length+' поз.</strong></summary><p>Известная стоимость: '+num(Number(result.knownAMD))+' AMD</p><p class="muted small">Без цены: '+result.unpriced+' · без подтверждённого ID: '+result.unresolved+'. Справочные цены, не закупочные.</p>'+
  result.items.map(x=>'<div class="plumbing-material-row"><span>'+esc(x.name)+'<small> · '+(x.manual?'ручная сумма':x.materialId?esc(x.materialId):'ID не подтверждён')+' · сантехника '+num(Number(x.plumbingQuantity))+' / отопление '+num(Number(x.heatingQuantity))+'</small></span><strong>'+num(Number(x.quantity))+' '+esc(x.unit)+' · '+(x.priceConflict?'конфликт цен':x.unitPriceAMD===null?'без цены':num(Number(x.unitPriceAMD))+' AMD/ед.')+'</strong></div>').join('')+'</details>';
+}
+
+/* One ephemeral quote editor. Existing plumbing-only writer and immutable draft
+ * contract remain untouched. No quote value updates the shared pricebook. */
+function strictQuotePrice(raw){
+ if(raw===null||raw===undefined||String(raw).trim()==='')return null;
+ const p=materialPrice(String(raw).trim());
+ if(p===null)throw Error('Цена: целое число AMD от 0 до 1 000 000 000 либо пустое поле.');
+ return p;
+}
+export function combinedQuoteRows(heat,plumbingLines=[],snapshot=null){
+ if(heat?.status!=='DRAFT_ONLY'||heat.transferAllowed!==false||!Array.isArray(plumbingLines))throw Error('COMBINED_QUOTE_INVALID');
+ const works=[],heatGroups=new Map();
+ for(const [index,l] of plumbingLines.entries()){
+  if(l.kind!=='WORK')continue;
+  works.push({key:'P:'+index,domain:'plumbing',name:String(l.description),unit:String(l.unit),quantity:scaledMaterial(materialMilli(l.quantity)),unitPriceAMD:materialPrice(l.unitPriceAMD),referenceUnitPriceAMD:materialPrice(l.suggestedUnitPriceAMD),priceMode:l.priceMode??''});
+ }
+ for(const g of heat.groups)for(const w of g.works){
+  const key='H:'+JSON.stringify([w.key,w.unit,w.rateAMD]);
+  const row=heatGroups.get(key)||{key,domain:'heating',name:workName(w.key),unit:w.unit,quantityMilli:0n,unitPriceAMD:strictQuotePrice(w.rateAMD),referenceUnitPriceAMD:strictQuotePrice(w.rateAMD),priceMode:w.priceOrigin??'HEATING_APPROVED_DRAFT_BASE'};
+  row.quantityMilli+=materialMilli(w.quantity);heatGroups.set(key,row);
+ }
+ for(const {quantityMilli,...r} of heatGroups.values())works.push({...r,quantity:scaledMaterial(quantityMilli)});
+ // Without a catalog snapshot, keep materials unresolved and never guess an ID.
+ const projection=consolidateCombinedMaterials(heat,plumbingLines,snapshot??{items:[],prices:{}});
+ const materials=projection.items.map(m=>({...m,key:'M:'+m.quoteKey,domain:'material',referenceUnitPriceAMD:m.unitPriceAMD}));
+ return {works,materials,unresolved:projection.unresolved};
+}
+export function applyCombinedQuotePrices(rows,raw={}){
+ if(!Array.isArray(rows?.works)||!Array.isArray(rows?.materials)||!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('COMBINED_QUOTE_INVALID');
+ const all=[...rows.works,...rows.materials],keys=new Set(all.map(x=>x.key));
+ if(keys.size!==all.length||Object.keys(raw).some(k=>!keys.has(k)))throw Error('COMBINED_QUOTE_KEY_INVALID');
+ let labor=0n,material=0n,plumbing=0n,heating=0n,unpriced=0;
+ function priceRow(r){
+  const entered=Object.hasOwn(raw,r.key),price=strictQuotePrice(entered?raw[r.key]:r.unitPriceAMD);
+  const amount=price===null?null:materialMilli(r.quantity)*BigInt(price);
+  if(amount===null)unpriced++;
+  else if(r.domain==='material')material+=amount;
+  else{labor+=amount;if(r.domain==='plumbing')plumbing+=amount;else heating+=amount;}
+  return {...r,unitPriceAMD:price,totalAMD:amount===null?null:scaledMaterial(amount),ownerOverride:entered,priceConflict:r.priceConflict&&!entered};
+ }
+ const works=rows.works.map(priceRow),materials=rows.materials.map(priceRow);
+ return {works,materials,unresolved:rows.unresolved,unpriced,knownLaborAMD:scaledMaterial(labor),knownMaterialsAMD:scaledMaterial(material),knownTotalAMD:scaledMaterial(labor+material),plumbingLaborAMD:scaledMaterial(plumbing),heatingLaborAMD:scaledMaterial(heating),pricingComplete:all.length>0&&unpriced===0,transferAllowed:false};
+}
+export function readCombinedQuotePrices(form,rows){
+ const all=[...rows.works,...rows.materials],prices={};
+ for(const [i,r] of all.entries()){
+  const field=form.elements.namedItem('combinedPrice_'+i);
+  if(!field)throw Error('Не найдена цена позиции.');
+  const raw=String(field.value??'').trim();
+  strictQuotePrice(raw);
+  // Blank on an initially unknown row is still unknown; not a conflict resolution.
+  if(raw!==String(r.unitPriceAMD??''))prices[r.key]=raw;
+ }
+ return prices;
+}
+export function combinedQuoteEditorMarkup(heat,lines=[],snapshot=null,prices={}){
+ const rows=combinedQuoteRows(heat,lines,snapshot),q=applyCombinedQuotePrices(rows,prices);
+ const row=(r,i)=>{
+  const label=r.domain==='material'?(r.manual?'Ручная сумма':r.materialId?esc(r.materialId):'ID не подтверждён')+' · сантехника '+num(Number(r.plumbingQuantity))+' / отопление '+num(Number(r.heatingQuantity)):(r.domain==='plumbing'?'Сантехника':'Отопление');
+  const reference=r.referenceUnitPriceAMD===null||r.referenceUnitPriceAMD===undefined?'': ' · справочно '+num(Number(r.referenceUnitPriceAMD))+' AMD/ед.'+(r.priceMode==='FROM'?' (от)':'');
+  return '<div class="plumbing-price-line"><div><strong>'+esc(r.name)+'</strong><small>'+label+' · '+num(Number(r.quantity))+' '+esc(r.unit)+reference+(r.priceConflict?' · конфликт цен':'')+'</small><small>Сумма: '+(r.totalAMD===null?'не оценено':num(Number(r.totalAMD))+' AMD')+'</small></div><label>Цена AMD/ед.<input name="combinedPrice_'+i+'" type="text" inputmode="numeric" autocomplete="off" maxlength="10" value="'+esc(r.unitPriceAMD??'')+'" placeholder="Без цены"></label></div>';
+ };
+ return '<section class="plumbing-special-fields" aria-label="Общая смета · предварительно"><h3>Общий предварительный итог</h3><div class="plumbing-summary-grid"><div class="plumbing-summary-box"><span>Работы</span><strong>'+num(Number(q.knownLaborAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Материалы</span><strong>'+num(Number(q.knownMaterialsAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Известный итог</span><strong>'+num(Number(q.knownTotalAMD))+' AMD</strong></div></div><p>Работы сантехники: '+num(Number(q.plumbingLaborAMD))+' AMD · отопления: '+num(Number(q.heatingLaborAMD))+' AMD.</p><p class="muted small">Без цены: '+q.unpriced+' · материалов без подтверждённого ID: '+q.unresolved+'. Справочные цены и нормы не являются окончательной сметой. Пустая цена — не ноль. Цены меняются только для текущего расчёта.</p><form id="combinedQuoteEditor"><h3>Работы</h3>'+(q.works.map(row).join('')||'<p>Нет работ.</p>')+'<h3>Общая ведомость материалов</h3>'+(q.materials.map((r,i)=>row(r,i+q.works.length)).join('')||'<p>Нет материалов.</p>')+'<p class="error" data-combined-quote-error role="alert" hidden></p><button type="button" class="primary wide" data-combined-reprice>Пересчитать по моим ценам</button></form><p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p></section>';
 }
