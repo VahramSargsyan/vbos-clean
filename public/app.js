@@ -1023,7 +1023,7 @@ async function mountMaterialBulk(){
   }
   if(!slot||slot!==$('#materialBulkMount'))return;
   const active=()=>s===materialCatalogUI&&tab==='estimator'&&estimatorSubtab==='materials';
-  if(!s.bulkRoot){s.bulkRoot=document.createElement('section');s.bulkRoot.className='card';s.bulkPanel=mod.mountUniversalMaterialImport(s.bulkRoot,{save:(path,body)=>api(path,body),isAllowed:domain=>active()&&(domain==='prices'?s.pricePanel?.isReady()===true:s.authority==='CLEAN'&&!s.loading),onImported:domain=>{if(!active())return;if(domain==='prices')void s.pricePanel?.refresh();else void loadMaterialCatalog(false);}});}
+  if(!s.bulkRoot){s.bulkRoot=document.createElement('section');s.bulkRoot.className='card';s.bulkPanel=mod.mountUniversalMaterialImport(s.bulkRoot,{save:(path,body)=>api(path,body),isAllowed:domain=>active()&&(domain==='prices'?s.pricePanel?.isReady()===true:s.authority==='CLEAN'&&!s.loading),onImported:domain=>{if(!active())return;if(domain==='prices')void s.pricePanel?.refresh();else if(domain==='recipes'){estimatorCardState.loaded=false;plumbingWizard.preview=null;plumbingWizard.pricedResult=null;void loadEstimatorCards(true);}else void loadMaterialCatalog(false);}});}
   slot.append(s.bulkRoot);s.bulkPanel.setAllowed();
  }catch(e){if(slot&&slot===$('#materialBulkMount'))slot.textContent='Импорт недоступен: '+String(e.message||e);if(priceSlot&&priceSlot===$('#materialPriceMount'))priceSlot.textContent='Прайс недоступен: '+String(e.message||e);}
 }

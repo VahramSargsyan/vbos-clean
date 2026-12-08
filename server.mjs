@@ -21,6 +21,7 @@ import {estimateRead,estimateDraftAction} from './estimate-drafts.mjs';
 import {estimatorBridgeRead,estimatorBridgeAction} from './estimate-service-links.mjs';
 import {estimateAcceptHandoff} from './estimate-handoff.mjs';
 import {estimatorCardsRead,estimatorCardAction} from './estimator-cards.mjs';
+import {cardRecipeImport} from './card-recipe-bulk-import.mjs';
 import {estimatorPricebookRead,estimatorPricebookAction} from './estimator-pricebook.mjs';
 import {materialCatalogPage,materialCatalogDetail,materialCatalogLookup} from './material-catalog-read.mjs';
 import {commitMaterialPurchase} from './material-catalog-purchase.mjs';
@@ -786,6 +787,11 @@ async function handler(req,res){
    }
    if(pathname==='/api/estimates'&&req.method==='GET')return json(res,200,await estimateRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));
    if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError,referencePricing:new URL(req.url,'http://localhost').searchParams.get('materialPrices')==='1'}));
+   if(req.method==='POST'&&['/api/estimator/cards/recipes/import/preview','/api/estimator/cards/recipes/import/confirm'].includes(pathname)){
+    if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    req.setEncoding('utf8');const body=await readBody(req,140000);
+    return json(res,200,await cardRecipeImport({pool,body,mode:pathname.endsWith('/confirm')?'confirm':'preview',authorizeOwner:()=>sessionValid(req),AppError}));
+   }
    // Simple material reference prices; existing owner session and origin boundary.
    if(pathname==='/api/estimator/material-prices'&&req.method==='GET')
     return json(res,200,await materialPricesRead({pool,params:new URL(req.url,'http://localhost').searchParams,AppError}));

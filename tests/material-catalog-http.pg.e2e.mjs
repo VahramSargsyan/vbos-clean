@@ -155,10 +155,43 @@ try{
  assert.equal((await req(rc,{packet:driftReceipt,previewDigest:driftView.body.previewDigest})).status,409);
  assert.deepEqual((await db.query("SELECT count(*)::int n,md5(string_agg(to_jsonb(t)::text,'' ORDER BY finance_transaction_id)) digest FROM mvp_finance_native.transactions t")).rows[0],finBefore);
  console.log('RECEIPT_V1_REAL_HTTP_PG17_AUTH_PREVIEW_PURCHASE_PRICE_REPLAY_FINANCE_NO_WRITE_ROLLBACK_RETRY_DRIFT_PASS');
+ // Recipe batch: owner-only, actual native card writer, append/replay/drift/rollback.
+ const recipePreview='/api/estimator/cards/recipes/import/preview',recipeConfirm='/api/estimator/cards/recipes/import/confirm';
+ const mkRecipe=(rows)=>({version:1,operation:'card_recipes.append',rows});
+ const makeCard=async name=>{
+  const x=await req('/api/action',{type:'estimator_card_save',payload:{requestKey:randomUUID(),displayName:name,category:'HEATING',unit:'шт',supportsInstall:true,recipeMode:'OWNER_OVERRIDE',materials:[]}});
+  assert.equal(x.status,200,x.body.error);return x.body.cardKey;
+ };
+ const firstCard=await makeCard('Synthetic heat card A'),secondCard=await makeCard('Synthetic heat card B');
+ const mat={materialId:mid,name:material.name,unit:'шт',quantity:'2'};
+ const recipes=mkRecipe([{cardKey:firstCard,materials:[mat]},{cardKey:secondCard,materials:[{...mat,quantity:'3.125'}]}]);
+ assert.equal((await req(recipePreview,{packet:recipes},false)).status,401);
+ assert.equal((await req(recipePreview,{packet:recipes},true,'https://example.invalid')).status,403);
+ const rv=await req(recipePreview,{packet:recipes});assert.equal(rv.status,200,rv.body.error);assert.equal(rv.body.counts.new,2);
+ const request={packet:recipes,selected:[0,1],previewDigest:rv.body.previewDigest};
+ const recipeState=async()=> (await db.query('SELECT card_key,revision,materials FROM public.mvp_estimator_cards WHERE card_key=ANY($1::text[]) ORDER BY card_key',[[firstCard,secondCard]])).rows;
+ const beforeRecipes=await recipeState();
+ assert.equal((await req(recipeConfirm,{...request,previewDigest:'0'.repeat(64)})).status,409);
+ assert.deepEqual(await recipeState(),beforeRecipes);
+ await db.query("ALTER TABLE public.mvp_estimator_cards ADD CONSTRAINT synthetic_recipe_failure CHECK(card_key<> '"+secondCard+"' OR jsonb_array_length(materials)=0) NOT VALID");
+ try{assert.ok((await req(recipeConfirm,request)).status>=400);assert.deepEqual(await recipeState(),beforeRecipes);}
+ finally{await db.query('ALTER TABLE public.mvp_estimator_cards DROP CONSTRAINT synthetic_recipe_failure');}
+ const rsaved=await req(recipeConfirm,request);assert.equal(rsaved.status,200,rsaved.body.error);assert.equal(rsaved.body.receipt.count,2);
+ const afterRecipes=await recipeState();assert.equal(afterRecipes.length,2);
+ for(const x of afterRecipes){assert.equal(x.revision,2);assert.equal(x.materials[0].materialId,mid);assert.equal(x.materials[0].quantity,x.card_key===firstCard?'2.000':'3.125');}
+ assert.deepEqual((await req(recipePreview,{packet:recipes})).body,rsaved.body);assert.deepEqual((await req(recipeConfirm,request)).body,rsaved.body);assert.deepEqual(await recipeState(),afterRecipes);
+ assert.equal((await req(recipeConfirm,{...request,selected:[0]})).status,409);
+ const changed=mkRecipe([{cardKey:firstCard,materials:[{...mat,quantity:'4'}]}]);
+ assert.equal((await req(recipePreview,{packet:changed})).body.rows[0].status,'conflict');
+ const noVariant=mkRecipe([{cardKey:'BAXI',materials:[mat]}]);assert.equal((await req(recipePreview,{packet:noVariant})).body.rows[0].status,'conflict');
+ const mismatchRecipe=mkRecipe([{cardKey:firstCard,materials:[{...mat,unit:'м'}]}]);assert.equal((await req(recipePreview,{packet:mismatchRecipe})).body.rows[0].status,'conflict');
+ console.log('CARD_RECIPE_REAL_HTTP_PG17_AUTH_PREVIEW_ATOMIC_APPEND_REPLAY_ROLLBACK_PASS');
  // Synthetic fixture only: authority must block even replay and preview.
  await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
  assert.equal((await req(pp,{packet:p})).status,409);assert.equal((await req(cp,confirm)).status,409);
  assert.equal((await req(rp,{packet})).status,409);
+ assert.equal((await req(recipePreview,{packet:recipes})).status,409);
+ assert.equal((await req(recipeConfirm,request)).status,409);
  assert.equal((await req(rc,{packet,previewDigest:pv.body.previewDigest})).status,409);
  console.log('BULK_MATERIALS_REAL_HTTP_PG17_ATOMIC_ALIAS_SPEC_REPLAY_DRIFT_ROLLBACK_AUTHORITY_PASS');
 
