@@ -1365,6 +1365,13 @@ async function submitEstimatorBridge(action,serviceId){
  finally{p.saving=false;}
 }
 
+async function mountHeatingPreview(){
+ const slot=$('#heatingDraftMount');if(!slot)return;
+ try{
+  const module=await import('/estimate-heating-view.mjs');
+  if(slot===$('#heatingDraftMount'))module.mountHeatingDraft(slot);
+ }catch(error){if(slot===$('#heatingDraftMount'))slot.textContent='Предварительный расчёт отопления недоступен.';}
+}
 function estimatorView(){
  const active=estimatorSubtab;
  const nav='<nav class="estimator-legacy-tabs" aria-label="Вкладки калькуляции">'+
@@ -1437,7 +1444,7 @@ function estimatorView(){
     '</select></label><button class="primary" type="button" data-estimator-bind>Открыть смету лида</button>':
    '<p class="muted">Лидов пока нет. Создай обращение через CRM, затем вернись сюда для сохранения.</p>')+
   '<button type="button" data-estimator-create-lead>+ Новый лид в CRM</button></section>';
- return head+chooser+plumbingWizardMarkup();
+ return head+chooser+'<div id="heatingDraftMount"></div>'+plumbingWizardMarkup();
 }
 
 function estimateAMD(x){
@@ -3469,6 +3476,7 @@ function render(){
  $('#content').innerHTML=tab==='today'?todayView():tab==='myWork'?myWorkView():tab==='schedule'?scheduleView():tab==='crm'?crmView():tab==='knowledge'?knowledgeView():tab==='estimator'?estimatorView():tab==='clients'?clientsView():tab==='objects'?objectsView():tab==='orders'?ordersView():tab==='workers'?workersView():tab==='masters'?ms1View():tab==='serviceReference'?serviceReferenceView():tab==='historyOrders'?historyOrdersView():tab==='historyCrm'?historyCrmView():tab==='history'?historyView():tab==='catalog'?catalogView():tab==='engineering'?engineeringView():tab==='finance'||tab==='capital'?financeCapitalView(tab):tab==='analytics'?'<div id="analyticsA1Mount"><h1>Аналитика</h1><p class="muted">Загружаю…</p></div>':reportView();
  if(tab==='estimator'&&estimatorSubtab==='cards')mountEstimatorBridgeDialog();
  if(tab==='estimator'&&estimatorSubtab==='materials')void mountMaterialBulk();
+ if(tab==='estimator'&&estimatorSubtab==='calculator'&&$('#heatingDraftMount'))void mountHeatingPreview();
  if(tab==='myWork'&&workFlowModalState.kind){
   // render() replaces #content; a recreated WorkLog must be owner-scoped again.
   // Never silently apply a saved draft: offer explicit recovery before input or replay.
