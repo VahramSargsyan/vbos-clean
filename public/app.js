@@ -700,11 +700,17 @@ function plumbingWizardMarkup(){
  const priceInput=(name,title,value)=>'<label>'+title+'<input type="text" inputmode="numeric" autocomplete="off" maxlength="10" name="'+name+'" placeholder="Цена AMD/ед." value="'+esc(value??'')+'"></label>';
  if(w.step===1){
   const rows=items.map(item=>{
-   const prev=w.cards[item.cardKey];
-   return '<article class="plumbing-pick" data-pw-item="'+esc(item.cardKey)+'" data-pw-name="'+esc(item.displayName.toLocaleLowerCase('ru'))+'">'+
-    '<label class="plumbing-choice"><input type="checkbox" data-pw-pick="'+esc(item.cardKey)+'"'+(prev?' checked':'')+'><strong>'+esc(item.displayName)+'</strong></label>'+
-    '<label>Количество<input type="number" data-pw-qty="'+esc(item.cardKey)+'" min="1" max="50" step="1" value="'+esc(prev?.quantity||1)+'"></label>'+
-    '<p class="muted small">Рецепт: '+esc(item.materialStatus)+(item.priceMode==='FROM'?' · цена установки «от»':'')+'</p></article>';
+   const prev=w.cards[item.cardKey],qty=prev?.quantity||1,disabled=prev?'':' disabled';
+   const warning=item.materialStatus==='REQUIRES_VARIANT'?'Материалы зависят от комплектации.':
+    item.materialStatus!=='READY'?'Нормы материалов пока не заданы.':'';
+   const name=esc(item.displayName);
+   return '<article class="plumbing-pick plumbing-pick-compact" data-pw-item="'+esc(item.cardKey)+'" data-pw-name="'+esc(item.displayName.toLocaleLowerCase('ru'))+'">'+
+    '<div class="plumbing-pick-row"><label class="plumbing-choice"><input type="checkbox" data-pw-pick="'+esc(item.cardKey)+'"'+(prev?' checked':'')+'><strong>'+name+'</strong></label>'+
+    '<div class="plumbing-qty-stepper" role="group" aria-label="Количество: '+name+'">'+
+    '<button type="button" data-pw-delta="-1" aria-label="Уменьшить количество: '+name+'"'+(!prev||Number(qty)<=1?' disabled':'')+'>−</button>'+
+    '<input type="number" inputmode="numeric" aria-label="Количество: '+name+'" data-pw-qty="'+esc(item.cardKey)+'" min="1" max="50" step="1" value="'+esc(qty)+'"'+disabled+'>'+
+    '<button type="button" data-pw-delta="1" aria-label="Увеличить количество: '+name+'"'+(!prev||Number(qty)>=50?' disabled':'')+'>+</button></div></div>'+
+    (warning?'<p class="muted small plumbing-pick-warning">'+esc(warning)+'</p>':'')+'</article>';
   }).join('');
   return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Выбери все услуги и количество</h2>'+note+
    '<form id="pwSelect"><div class="grid"><label>Поиск<input type="search" data-pw-search placeholder="Найти прибор"></label>'+
@@ -806,6 +812,20 @@ function plumbingWizardMarkup(){
   '<div class="actions"><button type="button" data-pw-edit>← Изменить действия</button>'+
    '<button type="button" class="primary" data-pw-add'+(transferBlocked?' disabled aria-disabled="true"':requiresDraft?' disabled aria-disabled="true"':'')+
    '>Добавить все позиции в черновик</button><button type="button" data-pw-new>Новый расчёт</button></div></section>';
+}
+// Keep selection controls local to the existing form; no render, network or pricing changes.
+function plumbingSyncQuantity(card,delta=0){
+ const pick=card?.querySelector('[data-pw-pick]'),input=card?.querySelector('[data-pw-qty]');
+ if(!pick||!input)return;
+ const valid=/^\d{1,2}$/.test(input.value)&&Number(input.value)>=1&&Number(input.value)<=50;
+ if(pick.checked&&(delta===1||delta===-1)){
+  input.value=String(Math.max(1,Math.min(50,(valid?Number(input.value):1)+delta)));
+ }
+ const n=/^\d{1,2}$/.test(input.value)?Number(input.value):NaN;
+ input.disabled=!pick.checked;
+ const minus=card.querySelector('[data-pw-delta="-1"]'),plus=card.querySelector('[data-pw-delta="1"]');
+ if(minus)minus.disabled=!pick.checked||(Number.isFinite(n)&&n<=1);
+ if(plus)plus.disabled=!pick.checked||(Number.isFinite(n)&&n>=50);
 }
 function plumbingCaptureSelection(){
  const f=$('#pwSelect');if(!f)throw Error('Экран выбора недоступен.');
@@ -3809,6 +3829,8 @@ $('#content').addEventListener('input',e=>{
  if(scheduleForm)legacyConflictInvalidate(scheduleForm);
  const phone=e.target.closest('form[data-act="client_create"] input[name="phone"],form[data-act="client_update"] input[name="phone"]');
  if(phone)refreshClientDuplicateHint(phone);
+ const qtyInput=e.target.closest('input[data-pw-qty]');
+ if(qtyInput)plumbingSyncQuantity(qtyInput.closest('[data-pw-item]'));
  const inp=e.target.closest('input[data-pw-search]');
  if(!inp)return;
  const q=String(inp.value||'').trim().toLocaleLowerCase('ru');
@@ -3821,6 +3843,8 @@ $('#content').addEventListener('change',e=>{
  if(full){fullWorkLogFormUpdated(full);fullWorkLogGapSchedule(full);worklogDraftAutosave(full);}
  const scheduleForm=e.target.closest('form[data-act="schedule_save"]');
  if(scheduleForm)legacyConflictInvalidate(scheduleForm);
+ const pick=e.target.closest('input[data-pw-pick],input[data-pw-qty]');
+ if(pick)plumbingSyncQuantity(pick.closest('[data-pw-item]'));
  const pw=e.target.closest('input[data-pw-all],input[data-pw-action]');
  if(pw){
   const card=pw.closest('[data-pw-actions]');
@@ -4289,6 +4313,8 @@ $('#content').addEventListener('click',async e=>{
   window.scrollTo(0,0);
   return;
  }
+ const qtyStep=e.target.closest('button[data-pw-delta]');
+ if(qtyStep){if(!qtyStep.disabled)plumbingSyncQuantity(qtyStep.closest('[data-pw-item]'),Number(qtyStep.dataset.pwDelta));return;}
  if(e.target.closest('button[data-pw-next]')){
   try{plumbingCaptureSelection();estimateCaptureForm();plumbingWizard.step=2;render();plumbingScrollToActiveStep();}
   catch(err){plumbingShowStepError(err);}
