@@ -2,6 +2,8 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {normalizeMaterialLookup} from './material-catalog-contract.mjs';
 import {applyMaterialRecipeProposal} from './material-catalog-recipe.mjs';
+import {packageDigest,packageKey,selection} from './bulk-import-contract.mjs';
+import {classifyMaterials,readMaterialImportSnapshot,normalizeImportRow} from './material-bulk-import.mjs';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const mid=/^MAT-[0-9]{4}-[0-9]{4,12}$/;
@@ -214,25 +216,81 @@ async function apply(c,type,p,actor){
 export function proposalDigest(row){
  return digest({proposalId:row.proposal_id,proposalType:row.proposal_type,materialId:row.material_id,cardKey:row.card_key,baseRevision:row.base_revision,payload:row.payload,evidenceRef:row.evidence_ref,createdBy:row.created_by,status:row.status});
 }
-export async function materialCatalogAction({pool,authorizeOwner,actorId,requestKey,type,payload}){
- if(typeof authorizeOwner!=='function'||await authorizeOwner()!==true)fail(403,'OWNER_REQUIRED');
- if(typeof requestKey!=='string'||!uuid.test(requestKey))fail(400,'INVALID_REQUEST_KEY');
- const actor=txt(actorId),p=normalize(type,payload),checksum=digest({type,p});
+class ImportError extends Error{constructor(status,message){super(message);this.status=status;}}
+async function catalogTransaction(pool,work){
  const c=await pool.connect();
  try{
   await c.query('BEGIN');
+  await c.query("SET LOCAL lock_timeout='5s'");
   const a=(await c.query('SELECT phase FROM public.mvp_material_authority WHERE id=1 FOR SHARE')).rows[0];
   if(a?.phase!=='CLEAN')fail(409,'MATERIAL_WRITER_BLOCKED');
   await c.query('SELECT pg_advisory_xact_lock(20261202,4801)');
+  const result=await work(c);await c.query('COMMIT');return result;
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});if(e.code==='23505'||e.code==='23503'||e.code==='23514')fail(409,'MATERIAL_CONSTRAINT_CONFLICT');throw e;}finally{c.release();}
+}
+export async function materialCatalogAction({pool,authorizeOwner,actorId,requestKey,type,payload}){
+ if(typeof authorizeOwner!=='function'||await authorizeOwner()!==true)fail(403,'OWNER_REQUIRED');
+ if(typeof requestKey!=='string'||!uuid.test(requestKey))fail(400,'INVALID_REQUEST_KEY');
+ const actor=txt(actorId),p=normalize(type,payload);
+ return catalogTransaction(pool,c=>actionInTransaction(c,actor,requestKey,type,p));
+}
+// Single canonical action executor; both individual actions and confirmed bulk use it.
+async function actionInTransaction(c,actor,requestKey,type,p){
+ const checksum=digest({type,p});
   const old=(await c.query('SELECT actor_id,operation,payload_sha256,response FROM public.mvp_material_requests WHERE request_key=$1',[requestKey])).rows[0];
   if(old){
    if(old.actor_id!==actor||old.operation!=='catalog_action'||old.payload_sha256!==checksum)fail(409,'REQUEST_KEY_CONFLICT');
-   await c.query('COMMIT');return {...old.response,deduplicated:true};
+   return {...old.response,deduplicated:true};
   }
   const result=await apply(c,type,p,actor),{before,after,...summary}=result;
   const response={saved:true,...summary,deduplicated:false};
   await c.query("INSERT INTO public.mvp_material_requests(request_key,actor_id,operation,payload_sha256,response) VALUES($1,$2,'catalog_action',$3,$4)",[requestKey,actor,checksum,JSON.stringify(response)]);
   await c.query('INSERT INTO public.mvp_material_catalog_events(request_key,action,entity_id,material_id,actor_id,evidence_ref,before_state,after_state) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[requestKey,type,result.entityId,result.materialId??null,actor,p.evidenceRef,before===null?null:JSON.stringify(before),JSON.stringify(after)]);
-  await c.query('COMMIT');return response;
- }catch(e){await c.query('ROLLBACK').catch(()=>{});if(e.code==='23505'||e.code==='23503'||e.code==='23514')fail(409,'MATERIAL_CONSTRAINT_CONFLICT');throw e;}finally{c.release();}
+ return response;
+}
+export async function materialCatalogBulkImport({pool,authorizeOwner,actorId,mode,body}){
+ if(typeof authorizeOwner!=='function'||await authorizeOwner()!==true)fail(403,'OWNER_REQUIRED');
+ const actor=txt(actorId);
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['packet','previewDigest','selected'].includes(k)))fail(400,'INVALID_IMPORT_REQUEST');
+ const packet=body.packet,checksum=packageDigest(packet,ImportError,'materials.create'),key=packageKey('packet:'+checksum,'MATERIALS');
+ if(!['preview','confirm'].includes(mode))fail(400,'INVALID_IMPORT_MODE');
+ const selected=mode==='confirm'?selection(body.selected,packet.rows.length,ImportError):null;
+ if(selected&&(typeof body.previewDigest!=='string'||!/^[a-f0-9]{64}$/.test(body.previewDigest)))fail(400,'PREVIEW_REQUIRED');
+ return catalogTransaction(pool,async c=>{
+  const old=(await c.query('SELECT actor_id,operation,payload_sha256,response FROM public.mvp_material_requests WHERE request_key=$1',[key])).rows[0];
+  if(old){
+   if(old.actor_id!==actor||old.operation!=='catalog_action'||old.payload_sha256!==checksum||old.response?.kind!=='materials_bulk_v1'||old.response.packageDigest!==checksum)fail(409,'REQUEST_KEY_CONFLICT');
+   if(selected&&JSON.stringify(selected)!==JSON.stringify(old.response.selected))fail(409,'PACKAGE_ALREADY_IMPORTED');
+   return {state:'imported',receipt:old.response};
+  }
+  const snapshot=await readMaterialImportSnapshot(c,ImportError);
+  const normalizeBulk=(type,p)=>type==='bulk_attributes'?attributes(p):normalize(type,p);
+  const preview=classifyMaterials(packet,snapshot,normalizeBulk,ImportError);
+  if(mode==='preview')return {state:'preview',...preview};
+  if(preview.previewDigest!==body.previewDigest)fail(409,'PREVIEW_CHANGED');
+  if(selected.some(i=>preview.rows[i]?.status!=='new'))fail(409,'SELECTION_NOT_ALLOWED');
+  const inserted=[];
+  async function applyStep(i,step,type,p){
+   const rowKey=packageKey('row:'+checksum+':'+i+':'+step,'MATERIALS');
+   if((await c.query('SELECT 1 FROM public.mvp_material_requests WHERE request_key=$1',[rowKey])).rows.length)fail(409,'ORPHAN_ROW_RECEIPT');
+   return actionInTransaction(c,actor,rowKey,type,normalize(type,p));
+  }
+  for(const i of selected){
+   const {material:payload,aliases,attributes}=normalizeImportRow(packet.rows[i],normalizeBulk,ImportError);
+   const made=await applyStep(i,'create','material_create',payload);
+   let revision=made.revision;
+   for(let j=0;j<aliases.length;j++){
+    const a=await applyStep(i,'alias:'+j,'alias_add',{...aliases[j],materialId:made.materialId,revision,evidenceRef:payload.evidenceRef});
+    revision=a.revision;
+   }
+   if(attributes.length){
+    const a=await applyStep(i,'spec','spec_add',{materialId:made.materialId,revision,attributes,evidenceRef:payload.evidenceRef});revision=a.revision;
+   }
+   inserted.push({index:i,entityId:made.materialId,materialId:made.materialId,revision,data:{name:payload.name,baseUnit:payload.baseUnit,aliases:aliases.length,attributes:attributes.length}});
+  }
+  const receipt={kind:'materials_bulk_v1',packageDigest:checksum,previewDigest:preview.previewDigest,selected,inserted,count:inserted.length};
+  // Existing append-only catalog_action ledger; package row is a receipt, not a second business writer.
+  await c.query("INSERT INTO public.mvp_material_requests(request_key,actor_id,operation,payload_sha256,response) VALUES($1,$2,'catalog_action',$3,$4)",[key,actor,checksum,JSON.stringify(receipt)]);
+  return {state:'imported',receipt};
+ });
 }

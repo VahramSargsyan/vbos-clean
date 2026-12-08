@@ -99,7 +99,7 @@ const crmMastersInitial=()=>({items:[],loaded:false,loading:false,error:'',q:'',
 let crmMasters=crmMastersInitial();
 const ms1Initial=()=>({q:'',status:'available',category:'',serviceId:'',items:[],loaded:false,loading:false,error:'',nextCursor:null,hasMore:false,reference:null,openId:'',detail:null,linkedServices:[],newOpen:false,writeEnabled:false,seq:0});
 let ms1=ms1Initial();
-function ms1ResetSession(){if(ms3Panel){ms3Panel.unmount();ms3Panel=null;}ms1=ms1Initial();crmMasters=crmMastersInitial();estimatorBridgePanel=null;materialCatalogUI=materialCatalogInitial();}
+function ms1ResetSession(){if(ms3Panel){ms3Panel.unmount();ms3Panel=null;}ms1=ms1Initial();crmMasters=crmMastersInitial();estimatorBridgePanel=null;materialCatalogUI.bulkPanel?.unmount();materialCatalogUI=materialCatalogInitial();}
 let crmTransferOpenLeadId=null;
 let myWork={snapshot:null,loading:false,loaded:false,selectedOrderId:'',error:''};
 let dailyA1=null;
@@ -971,10 +971,19 @@ async function materialReviewProposal(type,id){
  }catch(e){s.error=String(e.message||e);}finally{s.saving=false;materialEditorRender();}
 }
 
+async function mountMaterialBulk(){
+ const s=materialCatalogUI,slot=$('#materialBulkMount');if(!slot)return;
+ try{
+  const mod=await import('/services-bulk-import-view.mjs');
+  if(s!==materialCatalogUI||slot!==$('#materialBulkMount'))return;
+  if(!s.bulkRoot){s.bulkRoot=document.createElement('section');s.bulkRoot.className='card';s.bulkPanel=mod.mountBulkImport(s.bulkRoot,{domain:'materials',save:(path,body)=>api(path,body),isAllowed:()=>s===materialCatalogUI&&s.authority==='CLEAN'&&tab==='estimator'&&estimatorSubtab==='materials',onImported:()=>{if(s===materialCatalogUI)void loadMaterialCatalog(false);}});}
+  slot.append(s.bulkRoot);s.bulkPanel.setAllowed(s.authority==='CLEAN'&&!s.loading);
+ }catch(e){if(slot===$('#materialBulkMount'))slot.textContent='Импорт недоступен: '+String(e.message||e);}
+}
 function materialEstimatorMarkup(){
  const s=materialCatalogUI;
  if(s.editor&&s.forms)return s.forms.ownerFormsMarkup(s);
- return s.module?s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>';
+ return s.module?(s.authority==='CLEAN'&&!s.detail?'<div id="materialBulkMount"></div>':'')+s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>';
 }
 var estimatorCardState={loaded:false,loading:false,error:'',items:[],editor:null,requestKey:null,saving:false};
 function estimatorCardCatalog(){return estimatorCardState.loaded?estimatorCardState.items:[];}
@@ -3414,6 +3423,7 @@ function render(){
  $('#tabs').querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  $('#content').innerHTML=tab==='today'?todayView():tab==='myWork'?myWorkView():tab==='schedule'?scheduleView():tab==='crm'?crmView():tab==='knowledge'?knowledgeView():tab==='estimator'?estimatorView():tab==='clients'?clientsView():tab==='objects'?objectsView():tab==='orders'?ordersView():tab==='workers'?workersView():tab==='masters'?ms1View():tab==='serviceReference'?serviceReferenceView():tab==='historyOrders'?historyOrdersView():tab==='historyCrm'?historyCrmView():tab==='history'?historyView():tab==='catalog'?catalogView():tab==='engineering'?engineeringView():tab==='finance'||tab==='capital'?financeCapitalView(tab):tab==='analytics'?'<div id="analyticsA1Mount"><h1>Аналитика</h1><p class="muted">Загружаю…</p></div>':reportView();
  if(tab==='estimator'&&estimatorSubtab==='cards')mountEstimatorBridgeDialog();
+ if(tab==='estimator'&&estimatorSubtab==='materials')void mountMaterialBulk();
  if(tab==='myWork'&&workFlowModalState.kind){
   // render() replaces #content; a recreated WorkLog must be owner-scoped again.
   // Never silently apply a saved draft: offer explicit recovery before input or replay.

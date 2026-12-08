@@ -24,7 +24,7 @@ import {estimatorCardsRead,estimatorCardAction} from './estimator-cards.mjs';
 import {estimatorPricebookRead,estimatorPricebookAction} from './estimator-pricebook.mjs';
 import {materialCatalogPage,materialCatalogDetail,materialCatalogLookup} from './material-catalog-read.mjs';
 import {commitMaterialPurchase} from './material-catalog-purchase.mjs';
-import {materialCatalogAction} from './material-catalog-actions.mjs';
+import {materialCatalogAction,materialCatalogBulkImport} from './material-catalog-actions.mjs';
 import {createLeadForExistingClient} from './crm-lead-intake.mjs';
 import {readFileSync} from 'node:fs';
 import {randomBytes, createHmac, createHash, timingSafeEqual, scryptSync, randomUUID} from 'node:crypto';
@@ -96,6 +96,7 @@ const files = {
  '/estimate-pricebook.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-pricebook.mjs',import.meta.url))],
  '/material-catalog-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-view.mjs',import.meta.url))],
  '/material-catalog-owner-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-owner-view.mjs',import.meta.url))],
+ '/services-bulk-import-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/services-bulk-import-view.mjs',import.meta.url))],
  '/engineering-preview.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/engineering-preview.mjs',import.meta.url))],
  '/engineering-preview.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/engineering-preview.css',import.meta.url))],
  '/engineering-calculator.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/engineering-calculator.css',import.meta.url))],
@@ -784,7 +785,7 @@ async function handler(req,res){
    if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError}));
    // MAT-01: owner-only catalog reads and purchase registration; no automatic activation.
    if((req.method==='GET'&&['/api/estimator/materials','/api/estimator/materials/detail','/api/estimator/materials/lookup'].includes(pathname))||
-      (req.method==='POST'&&['/api/estimator/materials/purchase','/api/estimator/materials/action'].includes(pathname))){
+      (req.method==='POST'&&['/api/estimator/materials/purchase','/api/estimator/materials/action','/api/estimator/materials/import/preview','/api/estimator/materials/import/confirm'].includes(pathname))){
     try{
      const authorizeOwner=()=>sessionValid(req);
      if(req.method==='GET'){
@@ -794,8 +795,10 @@ async function handler(req,res){
      }
      if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
      req.setEncoding('utf8');
-     const body=await readBody(req,500000);
+     const bulk=pathname.includes('/import/');
+     const body=await readBody(req,bulk?140000:500000);
      const actorId=await ownerLogin();
+     if(bulk)return json(res,200,await materialCatalogBulkImport({pool,authorizeOwner,actorId,mode:pathname.endsWith('/confirm')?'confirm':'preview',body}));
      if(pathname.endsWith('/action'))return json(res,200,await materialCatalogAction({pool,authorizeOwner,actorId,requestKey:body.requestKey,type:body.type,payload:body.payload}));
      return json(res,200,await commitMaterialPurchase({pool,authorizeOwner,actorId,requestKey:body.requestKey,raw:body.payload}));
     }catch(error){
