@@ -38,7 +38,7 @@ function resultPreview(bound){
  const context={plumbingUI:{module:moduleRef},plumbingWizard:{step:3,preview,pricedResult:null,quotePrices:{}},
   estimateUI:{result:bound?{estimate:{status:'draft'}}:null,editor:bound?{lines:[]}:null},
   estimateAMD:x=>String(x)+' AMD',esc,plumbingPriceEditorMarkup:()=>'<div>editor</div>'};
- return runInNewContext(wizard+';plumbingWizardMarkup()',context);
+ return runInNewContext(extract('function plumbingDisplayQuantity(','function plumbingCalculatorView(){')+wizard+';plumbingWizardMarkup()',context);
 }
 
 test('legacy estimator tabs remain accessible under grouped Tools navigation',()=>{
