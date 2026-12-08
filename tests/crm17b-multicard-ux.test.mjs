@@ -96,3 +96,29 @@ test('stepper bounds, disabled unchecked controls and manual input preserve orig
  input.value='0';sync(card);assert.equal(input.value,'0','manual invalid value is not silently rewritten');
  assert.match(ui,/if\(!\/\^\\d\{1,2\}\$\/\.test\(qty\)\|\|\+qty<1\|\|\+qty>50\)/);
 });
+
+
+test('chasing appears once in compact selection, exact meters move to actions with existing local rate only',()=>{
+ const a=ui.indexOf('function plumbingWizardMarkup(){'),b=ui.indexOf('function plumbingSyncQuantity(',a);
+ const helper=ui.slice(ui.indexOf('function plumbingDisplayQuantity('),ui.indexOf('function plumbingCalculatorView(){'));
+ const w={step:1,cards:{},config:{},tariff:'ECONOM',chasing:true,chasingMeters:'12.375',chasingPrice:'900'};
+ const render=runInNewContext(helper+ui.slice(a,b)+'\nplumbingWizardMarkup;',{plumbingUI:{module:{listPlumbingItems,plumbingStandardForCard}},plumbingWizard:w,esc:String});
+ let html=render();assert.equal((html.match(/name="pwChasing"/g)||[]).length,1);assert.match(html,/data-pw-item="SPECIAL:CHASING"/);assert.match(html,/name="pwChasingMeters"[^>]*value="12,375"/);assert.doesNotMatch(html,/Отдельно добавить штробление/);
+ w.step=2;html=render();assert.match(html,/Штробление · ≈12,4 м/);assert.match(html,/name="pwChasingPrice"[^>]*value="900"/);assert.doesNotMatch(html,/name="pwChasingMeters"/);
+});
+test('meter stepper accepts decimals, preserves precision, and chasing-only selection uses existing calculation',()=>{
+ const pick={checked:true,dataset:{pwPick:'SPECIAL:CHASING'}},input={value:'12,375',dataset:{pwQty:'SPECIAL:CHASING'}},minus={},plus={};
+ const nodes={'[data-pw-pick]':pick,'[data-pw-qty]':input,'[data-pw-delta="-1"]':minus,'[data-pw-delta="1"]':plus};
+ const card={querySelector:key=>nodes[key]},wizard={};
+ const selection={querySelectorAll:()=>[pick],querySelector:key=>({'[name=pwChasing]':pick,'[name=pwChasingMeters]':input,'[name=pwTariff]':{value:'ECONOM'}}[key])};
+ const a=ui.indexOf('function plumbingSyncQuantity('),b=ui.indexOf('function plumbingWorkspace(',a);
+ const f=runInNewContext(ui.slice(a,b)+'\n({plumbingSyncQuantity,plumbingCaptureSelection,plumbingCaptureConfig});',{$:()=>selection,plumbingWizard:wizard});
+ f.plumbingSyncQuantity(card,1);assert.equal(input.value,'13,375');f.plumbingSyncQuantity(card,-1);assert.equal(input.value,'12,375');
+ f.plumbingCaptureSelection();assert.equal(Object.keys(wizard.cards).length,0);assert.equal(wizard.chasing,true);assert.equal(wizard.chasingMeters,'12.375');
+ f.plumbingCaptureConfig();assert.equal(wizard.chasingMeters,'12.375');
+ const result=calculatePlumbingEstimateBatch({tariff:'ECONOM',cards:[],chasing:true,chasingMeters:wizard.chasingMeters,chasingPrice:'900'});
+ assert.equal(result.lines.length,1);assert.equal(result.lines[0].quantity,'12.375');assert.equal(result.lines[0].unitPriceAMD,'900');
+ input.value='10000';f.plumbingSyncQuantity(card,1);assert.equal(input.value,'10000');assert.equal(plus.disabled,true);
+ input.value='0,001';f.plumbingSyncQuantity(card,-1);assert.equal(input.value,'0,001');assert.equal(minus.disabled,true);
+ for(const bad of ['0','10001','1,2345']){input.value=bad;assert.throws(()=>f.plumbingCaptureSelection(),/Штробление/);}
+});

@@ -718,14 +718,19 @@ function plumbingWizardMarkup(){
     '<input type="number" inputmode="numeric" aria-label="Количество: '+name+'" data-pw-qty="'+esc(item.cardKey)+'" min="1" max="50" step="1" value="'+esc(qty)+'"'+disabled+'>'+
     '<button type="button" data-pw-delta="1" aria-label="Увеличить количество: '+name+'"'+(!prev||Number(qty)>=50?' disabled':'')+'>+</button></div></div>'+
     (warning?'<p class="muted small plumbing-pick-warning">'+esc(warning)+'</p>':'')+'</article>';
-  }).join('');
+  }).join('')+
+   '<article class="plumbing-pick plumbing-pick-compact plumbing-pick-meters" data-pw-item="SPECIAL:CHASING" data-pw-name="штробление">'+
+   '<div class="plumbing-pick-row"><label class="plumbing-choice"><input type="checkbox" name="pwChasing" data-pw-pick="SPECIAL:CHASING"'+(w.chasing?' checked':'')+'><strong>Штробление <small>· м</small></strong></label>'+
+   '<div class="plumbing-qty-stepper" role="group" aria-label="Длина штробления, м">'+
+   '<button type="button" data-pw-delta="-1" aria-label="Уменьшить длину на метр"'+(!w.chasing||Number(w.chasingMeters)<=0.001?' disabled':'')+'>−</button>'+
+   '<input type="text" inputmode="decimal" aria-label="Длина штробления, м" data-pw-qty="SPECIAL:CHASING" name="pwChasingMeters" maxlength="9" value="'+esc(String(w.chasingMeters||'1').replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'').replace('.',','))+'"'+(w.chasing?'':' disabled')+'>'+
+   '<button type="button" data-pw-delta="1" aria-label="Увеличить длину на метр"'+(!w.chasing||Number(w.chasingMeters)>=10000?' disabled':'')+'>+</button></div></div></article>';
   return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Выбери все услуги и количество</h2>'+note+
-   '<form id="pwSelect"><div class="grid"><label>Поиск<input type="search" data-pw-search placeholder="Найти прибор"></label>'+
+   '<form id="pwSelect"><div class="grid"><label>Поиск<input type="search" data-pw-search placeholder="Найти работу или прибор"></label>'+
    '<label>Общий тариф<select name="pwTariff">'+
     [['ECONOM','Economy'],['STANDARD_PLUS','Standard+'],['VIP','VIP']].map(p=>
      '<option value="'+p[0]+'"'+(w.tariff===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+
    '</select></label></div><div class="plumbing-pick-grid">'+rows+'</div>'+
-   check('pwChasing','Отдельно добавить штробление',w.chasing)+
    check('pwExtraMaterials','Доп. материалы · ручная сумма',w.extraMaterials)+
    '<p class="error" role="alert" data-pw-error hidden></p>'+
    '<button type="button" data-pw-next class="primary wide">Подтвердить выбор → Действия</button></form></section>';
@@ -748,11 +753,11 @@ function plumbingWizardMarkup(){
     (standard.supportsSewer?priceInput('pwSewerPrice_'+key,'Монтаж канализации · AMD/точка',cfg.sewerPrice):'')+
     priceInput('pwInstallPrice_'+key,'Установка прибора · AMD/шт',cfg.installPrice)+
     '</details></article>';
-  }).join('');
+  }).join('')+(w.chasing?'<article class="plumbing-pick" data-pw-actions="SPECIAL:CHASING"><h3>Штробление · '+esc(plumbingDisplayQuantity(w.chasingMeters))+' м</h3>'+
+   '<details class="plumbing-action-prices"><summary>Цена только для этого расчёта (необязательно)</summary>'+
+   priceInput('pwChasingPrice','Штробление · AMD/м',w.chasingPrice)+'</details></article>':'');
   return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Настройка выбранных карточек</h2>'+note+
    '<form id="pwConfig"><div class="plumbing-pick-grid">'+list+'</div>'+
-   (w.chasing?'<div class="plumbing-special-fields"><label>Штробление, метров<input name="pwChasingMeters" inputmode="decimal" value="'+esc(w.chasingMeters)+'" required></label>'+
-    priceInput('pwChasingPrice','Цена штробления · AMD/м (необязательно)',w.chasingPrice)+'</div>':'')+
    (w.extraMaterials?'<div class="plumbing-special-fields"><h3>Доп. материалы</h3><label>Сумма, AMD<input name="pwExtraAmount" type="text" inputmode="numeric" value="'+esc(w.extraMaterialsAmount)+'" required></label>'+
     '<label>Что входит (необязательно)<textarea name="pwExtraNote" maxlength="180">'+esc(w.extraMaterialsNote)+'</textarea></label></div>':'')+
    check('pwMaterials','Добавить материалы по готовым карточкам',w.includeMaterials)+
@@ -824,15 +829,19 @@ function plumbingWizardMarkup(){
 function plumbingSyncQuantity(card,delta=0){
  const pick=card?.querySelector('[data-pw-pick]'),input=card?.querySelector('[data-pw-qty]');
  if(!pick||!input)return;
- const valid=/^\d{1,2}$/.test(input.value)&&Number(input.value)>=1&&Number(input.value)<=50;
+ const isMeters=input.dataset?.pwQty==='SPECIAL:CHASING';
+ const min=isMeters?0.001:1,max=isMeters?10000:50;
+ const parse=()=>{const raw=String(input.value).trim().replace(',','.');return (isMeters?/^\d{1,5}(?:\.\d{1,3})?$/:/^\d{1,2}$/).test(raw)?Number(raw):NaN;};
+ const before=parse(),valid=Number.isFinite(before)&&before>=min&&before<=max;
  if(pick.checked&&(delta===1||delta===-1)){
-  input.value=String(Math.max(1,Math.min(50,(valid?Number(input.value):1)+delta)));
+  const next=Math.round(Math.max(min,Math.min(max,(valid?before:1)+delta))*1000)/1000;
+  input.value=isMeters?String(next).replace('.',','):String(next);
  }
- const n=/^\d{1,2}$/.test(input.value)?Number(input.value):NaN;
+ const n=parse();
  input.disabled=!pick.checked;
  const minus=card.querySelector('[data-pw-delta="-1"]'),plus=card.querySelector('[data-pw-delta="1"]');
- if(minus)minus.disabled=!pick.checked||(Number.isFinite(n)&&n<=1);
- if(plus)plus.disabled=!pick.checked||(Number.isFinite(n)&&n>=50);
+ if(minus)minus.disabled=!pick.checked||(Number.isFinite(n)&&n<=min);
+ if(plus)plus.disabled=!pick.checked||(Number.isFinite(n)&&n>=max);
 }
 function plumbingCaptureSelection(){
  const f=$('#pwSelect');if(!f)throw Error('Экран выбора недоступен.');
@@ -840,11 +849,17 @@ function plumbingCaptureSelection(){
  f.querySelectorAll('[data-pw-pick]').forEach(node=>{
   if(!node.checked)return;
   const key=node.dataset.pwPick;
+  if(key==='SPECIAL:CHASING')return;
   const qty=f.querySelector('[data-pw-qty="'+key+'"]')?.value||'';
   if(!/^\d{1,2}$/.test(qty)||+qty<1||+qty>50)throw Error('Неверное количество: '+key+' (1–50).');
   cards[key]={quantity:qty};
  });
  const chasing=f.querySelector('[name=pwChasing]')?.checked===true;
+ if(chasing){
+  const meters=String(f.querySelector('[name=pwChasingMeters]')?.value??'').trim().replace(',','.');
+  if(!/^\d{1,5}(?:\.\d{1,3})?$/.test(meters)||Number(meters)<=0||Number(meters)>10000)throw Error('Штробление: укажи длину от 0,001 до 10 000 м.');
+  plumbingWizard.chasingMeters=meters;
+ }
  const extraMaterials=f.querySelector('[name=pwExtraMaterials]')?.checked===true;
  if(!Object.keys(cards).length&&!chasing&&!extraMaterials)throw Error('Выбери карточку, штробление или доп. материалы.');
  plumbingWizard.cards=cards;plumbingWizard.tariff=f.querySelector('[name=pwTariff]').value;
@@ -864,7 +879,6 @@ function plumbingCaptureConfig(){
  plumbingWizard.config=next;
  plumbingWizard.includeMaterials=f.querySelector('[name=pwMaterials]')?.checked===true;
  plumbingWizard.useFixedPrices=f.querySelector('[name=pwFixed]')?.checked===true;
- plumbingWizard.chasingMeters=f.querySelector('[name=pwChasingMeters]')?.value||'1.000';
  plumbingWizard.chasingPrice=f.querySelector('[name=pwChasingPrice]')?.value??'';
  plumbingWizard.extraMaterialsAmount=f.querySelector('[name=pwExtraAmount]')?.value??'0';
  plumbingWizard.extraMaterialsNote=f.querySelector('[name=pwExtraNote]')?.value??'';

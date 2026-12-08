@@ -727,3 +727,8 @@ html:has(.est-bridge-dialog[open]),body:has(.est-bridge-dialog[open]){overflow:h
 .estimator-tariff-settings>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:1px solid var(--hairline);border-radius:10px;box-sizing:border-box;font-weight:600}
 .estimator-tariff-settings>summary::after{content:'+';font-size:20px;line-height:1}
 .estimator-tariff-settings[open]>summary::after{content:'−'}
+
+/* Chasing uses the same selection row, with an editable meter quantity. */
+#pwSelect .plumbing-pick-meters .plumbing-qty-stepper input{width:76px;min-width:0;max-width:76px;height:44px;min-height:44px;padding:0 2px;margin:0;text-align:center;font-size:16px;box-sizing:border-box}
+#pwSelect .plumbing-pick-meters .plumbing-choice small{font-weight:500;white-space:nowrap}
+@media(max-width:360px){#pwSelect .plumbing-pick-meters .plumbing-pick-row{flex-wrap:wrap}#pwSelect .plumbing-pick-meters .plumbing-qty-stepper{margin-left:auto}}
