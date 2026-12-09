@@ -1,0 +1,200 @@
+# Synthetic recovery only; no cloud credentials, no deploy, no artifact upload.
+name: MAT-01 compatible recovery synthetic PG17
+on:
+  push:
+    branches: [test/mat01-compatible-recovery-20261209]
+    paths: [.github/workflows/mat01-compatible-recovery-20261209.yml]
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: synthetic_recovery_only
+          POSTGRES_DB: vbos_recovery_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_recovery_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:synthetic_recovery_only@127.0.0.1:5432/vbos_recovery_ci
+      PG_DOCKER_ID: ${{ job.services.postgres.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e146d5fe3bc115d1c76245ceda4107f27da1bbe5
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2c56d78ad70569a40e4681e157c2891c8149ab6c
+          path: fallback
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact-source compatible recovery
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "e146d5fe3bc115d1c76245ceda4107f27da1bbe5"
+          test "$(git -C ../fallback rev-parse HEAD)" = "2c56d78ad70569a40e4681e157c2891c8149ab6c"
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund
+          ln -s "$PWD/node_modules" ../fallback/node_modules
+          cat > tests/mat01-compatible-recovery-probe.mjs <<'RECOVERY_JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {resolve} from 'node:path';
+          import {spawn,spawnSync} from 'node:child_process';
+          import {createHash,randomUUID,webcrypto} from 'node:crypto';
+          import {once} from 'node:events';
+          import {Client} from 'pg';
+          import {prepareCombinedEstimateCandidate,combinedRowCardKey,combinedRowOriginal} from '../estimate-combined-contract.mjs';
+          import {prepareCatalogMaterialAppend} from '../public/estimate-combined-projection.mjs';
+          const src='postgresql://postgres:synthetic_recovery_only@127.0.0.1:5432/vbos_recovery_ci';
+          const target='postgresql://postgres:synthetic_recovery_only@127.0.0.1:5432/vbos_recovery_restored';
+          assert.equal(process.env.TEST_DATABASE_URL,src);
+          assert.match(process.env.PG_DOCKER_ID||'',/^[a-f0-9]{12,64}$/);
+          const root=resolve('.'),fallback=resolve('../fallback');
+          const base='http://127.0.0.1:34271';
+          const claim='CI-ONLY-SYNTHETIC-RECOVERY-ACTIVATION';
+          const cookieKey='CI-ONLY-SYNTHETIC-RECOVERY-HMAC-KEY-'+randomUUID();
+          const sha=x=>createHash('sha256').update(x).digest('hex');
+          const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+          const migration=n=>read('migrations/'+n);
+          const client=connectionString=>new Client({connectionString,ssl:false});
+          const sleep=n=>new Promise(r=>setTimeout(r,n));
+          let db=client(src),server,cookie='';
+          async function request(path,payload,auth=true){
+           const r=await fetch(base+path,{method:payload===undefined?'GET':'POST',headers:{...(auth&&cookie?{Cookie:cookie}:{}),...(payload===undefined?{}:{'Content-Type':'application/json',Origin:base})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});
+           return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};
+          }
+          async function stop(){if(!server)return;const s=server;server=undefined;if(s.exitCode===null&&s.signalCode===null){const closed=once(s,'exit');s.kill('SIGTERM');await Promise.race([closed,sleep(2500)]);if(s.exitCode===null&&s.signalCode===null){s.kill('SIGKILL');await closed;}}}
+          async function start(dir,url){
+           assert.ok([src,target].includes(url));
+           server=spawn(process.execPath,[resolve(dir,'server.mjs')],{cwd:dir,env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'test',MVP_DATABASE_SSL:'disable',DATABASE_URL:url,COOKIE_KEY:cookieKey,CLAIM_TOKEN_SHA256:sha(claim),PORT:'34271',ALLOWED_ORIGIN:base},stdio:['ignore','ignore','ignore']});
+           for(let i=0;i<100;i++){if(server.exitCode!==null)throw Error('RECOVERY_SERVER_EXIT');try{const h=await request('/health');if(h.status===200&&h.body.ok)return;}catch{}await sleep(125);}
+           throw Error('RECOVERY_SERVER_NOT_READY');
+          }
+          async function q(sql,params=[]){return (await db.query(sql,params)).rows;}
+          function docker(args,input){const r=spawnSync('docker',['exec','-i',process.env.PG_DOCKER_ID,...args],{input,maxBuffer:32*1024*1024});if(r.status!==0)throw Error('LOCAL_POSTGRES_TOOL_FAILED '+args[0]);return r.stdout;}
+          const ident=s=>'"'+s.replaceAll('"','""')+'"';
+          async function fingerprint(){
+           const result={tables:[],sequences:[]};
+           for(const {schemaname,tablename} of await q("SELECT schemaname,tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') AND schemaname NOT LIKE 'pg_%' ORDER BY 1,2")){
+            const rows=await q('SELECT to_jsonb(t)::text AS row FROM '+ident(schemaname)+'.'+ident(tablename)+' t ORDER BY to_jsonb(t)::text COLLATE "C"');
+            result.tables.push([schemaname,tablename,rows.length,sha(JSON.stringify(rows))]);
+           }
+           for(const {schemaname,sequencename} of await q("SELECT schemaname,sequencename FROM pg_sequences WHERE schemaname NOT IN ('pg_catalog','information_schema') ORDER BY 1,2")){
+            const value=await q('SELECT last_value::text,is_called FROM '+ident(schemaname)+'.'+ident(sequencename));result.sequences.push([schemaname,sequencename,value]);
+           }
+           return result;
+          }
+          const schemaDump=name=>docker(['pg_dump','-U','postgres','--schema-only',name]).toString().split('\n').filter(x=>!/^\\(un)?restrict /.test(x)).join('\n');
+          async function importPacket(kind,packet,count,table,id){
+           const prefix=kind==='materials'?'/api/estimator/materials/import/':'/api/masters/services/import/';
+           const before=await q('SELECT * FROM '+table+' ORDER BY '+id);
+           const preview=await request(prefix+'preview',{packet});assert.equal(preview.status,200,preview.body.error);
+           assert.equal(preview.body.rows.filter(x=>x.status==='new').length,count);
+           assert.deepEqual(await q('SELECT * FROM '+table+' ORDER BY '+id),before);
+           const confirm={packet,previewDigest:preview.body.previewDigest,selected:packet.rows.map((_,i)=>i)};
+           const saved=await request(prefix+'confirm',confirm);assert.equal(saved.status,200,saved.body.error);assert.equal(saved.body.receipt.count,count);
+           const after=await q('SELECT * FROM '+table+' ORDER BY '+id);
+           assert.equal(after.length,before.length+count);
+           const byId=new Map(after.map(r=>[r[id],r]));for(const row of before)assert.deepEqual(byId.get(row[id]),row);
+           assert.deepEqual((await request(prefix+'confirm',confirm)).body,saved.body);
+           assert.deepEqual(await q('SELECT * FROM '+table+' ORDER BY '+id),after);
+           return after.filter(r=>!before.some(x=>x[id]===r[id]));
+          }
+          try{
+           await db.connect();
+           const boundary=(await q("SELECT current_database() AS db,current_setting('server_version_num')::int AS version,(SELECT count(*)::int FROM pg_tables WHERE schemaname='public') AS n"))[0];
+           assert.equal(boundary.db,'vbos_recovery_ci');assert.equal(boundary.n,0);assert.ok(boundary.version>=170000&&boundary.version<180000);
+           // Existing disposable fixture pattern: no protected MS2 installation, only structural DDL.
+           await db.query(read('schema.sql'));
+           for(const name of ['0012_services_masterprices_REFERENCE_TEST_ONLY.sql','ms1_masters_services_authority_CANDIDATE_TEST_ONLY.sql'])await db.query(migration(name));
+           const serviceDDL=migration('ms2_services_catalog_CANDIDATE_TEST_ONLY.sql').split('DO $seed$');assert.equal(serviceDDL.length,2);await db.query(serviceDDL[0]);
+           await db.query("UPDATE public.mvp_masters_services_authority SET phase='CLEAN',master_snapshot_hash=repeat('a',64),dependency_receipt_hash=repeat('b',64) WHERE id=1");
+           for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиатора отопления','MOUNT','item'],['SRV-2026-0081','Установка полотенцесушителя','INSTALL','item'],['SRV-2026-0083','Монтаж тёплого пола','MOUNT','square_meter']])await db.query("INSERT INTO public.mvp_services_catalog(service_id,service_name,category,action_code,default_unit,status) VALUES($1,$2,'Сантехника',$3,$4,'active')",[id,name,action,unit]);
+           await db.query('INSERT INTO public.mvp_services_catalog_sequences(year,last_value) VALUES(2026,83)');
+           for(const name of ['0016_crm05a_manual_estimate_drafts_TEST_ONLY.sql','0035_estimator_card_editor_TEST_ONLY.sql','estimator_saved_estimate_service_link_CANDIDATE_TEST_ONLY.sql','0036_estimator_pricebook_TEST_ONLY.sql'])await db.query(migration(name));
+           await db.query("SET vbos.mat01_rehearsal='on'");
+           await db.query(migration('material_catalog_v1_CANDIDATE_TEST_ONLY.sql'));
+           await db.query("UPDATE public.mvp_material_authority SET phase='CLEAN',snapshot_sha256=repeat('c',64),fence_receipt_sha256=repeat('d',64) WHERE id=1");
+           await start(root,src);
+           const setup=await request('/api/setup',{claimCode:claim,login:'recovery-ci-owner',password:'synthetic-recovery-ci-password-123'},false);assert.equal(setup.status,201,setup.body.error);cookie=setup.cookie;assert.ok(cookie);
+           const oldMat=await request('/api/estimator/materials/action',{type:'material_create',requestKey:randomUUID(),payload:{name:'Synthetic pre-existing fitting',baseUnit:'шт',evidenceRef:'Synthetic recovery fixture'}});assert.equal(oldMat.status,200,oldMat.body.error);
+           const leadId=(await q("INSERT INTO public.mvp_leads(request_key,title) VALUES($1,'Synthetic recovery estimate') RETURNING id",[randomUUID()]))[0].id;
+           const draft=await request('/api/action',{type:'estimate_create',payload:{leadId,title:'Synthetic recovery estimate',requestKey:randomUUID()}});assert.equal(draft.status,200,draft.body.error);
+           const estimateId=draft.body.item.id;
+           const save=(payload,auth=true)=>request('/api/estimates/save',{type:'estimate_save',payload},auth);
+           const oldLine={lineKey:randomUUID(),kind:'WORK',description:'Synthetic existing work',quantity:'1.000',unit:'шт',unitPriceAMD:'1000'};
+           const seed={estimateId,revision:draft.body.item.revision,title:'Synthetic recovery estimate',notes:'',lines:[oldLine],requestKey:randomUUID()};
+           const baseline=await save(seed);assert.equal(baseline.status,200,baseline.body.error);assert.equal(baseline.body.totals.knownTotalAMD,'1000.000');
+           const beforeMigration=await fingerprint();
+           await db.query('BEGIN');try{await db.query(migration('estimator_heating_v1_CANDIDATE_TEST_ONLY.sql'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
+           assert.deepEqual(await fingerprint(),beforeMigration);
+           console.log('RECOVERY_INITIAL_ROWS_AND_SEQUENCES_MIGRATION_PARITY_PASS');
+           const materials=await importPacket('materials',JSON.parse(read('docs/product/heating-v1/materials-create-candidate.json')),22,'public.mvp_material_identities','material_id');
+           const newServices=await importPacket('services',JSON.parse(read('docs/product/heating-v1/services-create-candidate.json')),2,'public.mvp_services_catalog','service_id');
+           console.log('RECOVERY_SAME_DB_EXACT_22_MATERIAL_2_SERVICE_HTTP_IMPORT_PASS');
+           const services=await q('SELECT * FROM public.mvp_services_catalog ORDER BY service_id');
+           const newServiceBindings={UNDERFLOOR:newServices.find(x=>x.default_unit==='meter').service_id,RISER:newServices.find(x=>x.default_unit==='item').service_id};
+           const counts={SEC:5,SECL:1,PS:1},devices={},routes={};
+           for(const [code,n] of Object.entries(counts))for(let i=0;i<n;i++)devices[code+'_'+i]={valves:'ppr',mount:'external',position:'last'};
+           for(const d of [20,25,32])for(const m of ['external','hidden'])routes[d+'_'+m]={meters:'0',corners90:'0',corners45:'0',beams:'0'};
+           const candidate=prepareCombinedEstimateCandidate({tariff:'ECONOM',heatingSelection:{counts,floorMeters:'2',risers:1,collectors:0,routes:false},heatingConfig:{devices,routes,collectors:[]},includeMaterials:false,services,newServiceBindings,plumbingInput:{tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,water:false,sewer:false,install:true,installPrice:'10000'}],includeMaterials:false}});
+           assert.equal(candidate.snapshot.totals.laborAMD,'101200.000');assert.equal(candidate.blockers.length,0);
+           const batch={id:randomUUID(),mode:'COMBINED_V1',snapshotSha256:candidate.digest,inputSnapshot:candidate.snapshot};
+           const lines=candidate.snapshot.rows.map(row=>({lineKey:randomUUID(),kind:row.kind,description:row.description,quantity:row.quantity,unit:row.unit,unitPriceAMD:row.unitPriceAMD,calculation:{batchId:batch.id,cardKey:combinedRowCardKey(row),sourceAction:row.sourceAction,quoteKey:row.quoteKey,original:combinedRowOriginal(row)}}));
+           const catalog=await request('/api/estimator/materials?limit=100&status=active');assert.equal(catalog.status,200,catalog.body.error);
+           const mid=materials.find(x=>x.base_unit==='шт').material_id;
+           const addition=await prepareCatalogMaterialAppend({materialId:mid,quantity:'2',snapshot:catalog.body,usedBatches:[batch]},webcrypto);
+           const payload={...seed,revision:baseline.body.item.revision,lines:[...baseline.body.lines,...lines,...addition.lines.map(x=>({...x,unitPriceAMD:'100'}))],calculationBatches:[batch,addition.batch],requestKey:randomUUID()};
+           assert.equal((await save(payload,false)).status,401);
+           const saved=await save(payload);assert.equal(saved.status,200,saved.body.error);assert.equal(saved.body.totals.knownTotalAMD,'102400.000');
+           assert.equal((await save(payload)).body.deduplicated,true);
+           for(const id of Object.values(newServiceBindings))assert.ok(saved.body.lines.some(x=>x.serviceId===id));
+           const reopened=await request('/api/estimates?leadId='+leadId);assert.equal(reopened.status,200,reopened.body.error);
+           assert.deepEqual(reopened.body.calculationBatches,JSON.parse(JSON.stringify(payload.calculationBatches)));
+           assert.equal(reopened.body.totals.knownTotalAMD,'102400.000');
+           await stop();
+           const versions=await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[estimateId]);
+           const sourceFingerprint=await fingerprint(),sourceSchema=schemaDump('vbos_recovery_ci');
+           const dump=docker(['pg_dump','-U','postgres','-Fc','vbos_recovery_ci']);assert.ok(dump.length>0);
+           docker(['createdb','-U','postgres','vbos_recovery_restored']);
+           docker(['pg_restore','-U','postgres','--exit-on-error','-d','vbos_recovery_restored'],dump);
+           await db.end();db=client(target);await db.connect();
+           assert.deepEqual(await fingerprint(),sourceFingerprint);
+           assert.equal(schemaDump('vbos_recovery_restored'),sourceSchema);
+           console.log('RECOVERY_PG_DUMP_RESTORE_ALL_TABLES_SEQUENCES_SCHEMA_PASS tables='+sourceFingerprint.tables.length+' sequences='+sourceFingerprint.sequences.length);
+           await start(fallback,target);
+           const recovered=await request('/api/estimates?leadId='+leadId);assert.equal(recovered.status,200,recovered.body.error);
+           assert.deepEqual(recovered.body.calculationBatches,reopened.body.calculationBatches);
+           assert.deepEqual(recovered.body.lines,reopened.body.lines);assert.equal(recovered.body.estimate.id,estimateId);assert.equal(recovered.body.totals.knownTotalAMD,'102400.000');
+           const editedPayload={...payload,revision:saved.body.item.revision,lines:recovered.body.lines.map(x=>x.calculation?.cardKey==='PS'?{...x,unitPriceAMD:'12000'}:x),requestKey:randomUUID()};
+           const edited=await save(editedPayload);assert.equal(edited.status,200,edited.body.error);assert.equal(edited.body.totals.knownTotalAMD,'104400.000');
+           assert.equal(edited.body.item.id,estimateId);assert.equal(edited.body.item.revision,saved.body.item.revision+1);
+           assert.equal((await save(editedPayload)).body.deduplicated,true);
+           assert.equal((await save({...editedPayload,requestKey:randomUUID()})).status,409);
+           const restoredVersions=await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[estimateId]);
+           assert.equal(restoredVersions.length,versions.length+1);assert.deepEqual(restoredVersions.slice(0,versions.length),versions);
+           const final=await request('/api/estimates?leadId='+leadId);assert.equal(final.body.totals.knownTotalAMD,'104400.000');
+           assert.deepEqual(final.body.calculationBatches,reopened.body.calculationBatches);
+           assert.deepEqual(final.body.lines.map(x=>[x.lineKey,x.serviceId,x.calculation]),recovered.body.lines.map(x=>[x.lineKey,x.serviceId,x.calculation]));
+           await stop();
+           const after=await fingerprint();
+           const changed=after.tables.filter(x=>JSON.stringify(x)!==JSON.stringify(sourceFingerprint.tables.find(y=>y[0]===x[0]&&y[1]===x[1]))).map(x=>x[1]);
+           assert.ok(changed.every(x=>['mvp_estimates','mvp_estimate_lines','mvp_estimate_versions','mvp_estimate_mutation_requests','mvp_sessions'].includes(x)),'Unexpected changed tables: '+changed.join(','));
+           assert.deepEqual(after.sequences,sourceFingerprint.sequences);
+           console.log('COMPATIBLE_RECOVERY_HTTP_REOPEN_EDIT_HISTORY_FINANCIAL_PARITY_PASS 102400.000 -> 104400.000');
+          }finally{await stop();await db.end().catch(()=>{});}
+          RECOVERY_JS
+          node tests/mat01-compatible-recovery-probe.mjs
+          echo "RECOVERY_CANDIDATE=e146d5fe3bc115d1c76245ceda4107f27da1bbe5"
+          echo "RECOVERY_COMPATIBLE_SOURCE=2c56d78ad70569a40e4681e157c2891c8149ab6c"
