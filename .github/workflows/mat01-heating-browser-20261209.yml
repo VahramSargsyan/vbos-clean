@@ -369,9 +369,10 @@ jobs:
             const actual=await request('/api/estimates?leadId='+leadId);
             assert.equal(actual.status,200);assert.ok(actual.body.calculationBatches.some(x=>x.mode==='COMBINED_V1'));
             assert.ok(actual.body.lines.some(x=>x.calculation?.sourceAction==='HEATING_SEC'));
+            console.log('BROWSER_REAL_MIXED_SAVE_PASS totals='+actual.body.totals.knownTotalAMD);
             await nav();await page.locator('#estimatorLeadId').selectOption(leadId);await page.locator('[data-estimator-bind]').click();
             await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
-            const exp=page.locator('details.plumbing-draft-expander');await exp.waitFor({state:'visible'});if(!await exp.evaluate(x=>x.open))await exp.locator('summary').click();
+            const exp=page.locator('details.plumbing-draft-expander');await exp.waitFor({state:'visible'});if(!await exp.evaluate(x=>x.open))await exp.locator(':scope > summary').click();
             await page.locator('#estimateDraftEditor').waitFor({state:'visible'});
             const reopened=await request('/api/estimates?leadId='+leadId);
             assert.deepEqual(reopened.body.lines,actual.body.lines);assert.equal(reopened.body.totals.knownTotalAMD,actual.body.totals.knownTotalAMD);
