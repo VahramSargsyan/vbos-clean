@@ -282,3 +282,20 @@ test('historical mixed mount and individual valves retain their exact independen
  for(const [k,x] of Object.entries(c.routes))Object.assign(v,{['hl_'+k]:x.meters,['h90_'+k]:x.corners90,['h45_'+k]:x.corners45,['hb_'+k]:x.beams});
  assert.deepEqual(readCombinedHeatingConfig(fields(v),s),c);
 });
+
+test('combined minimum reference is preview-only until explicit confirmation or manual price',()=>{
+ const heat={status:'DRAFT_ONLY',transferAllowed:false,groups:[],materials:[]};
+ const lines=[{kind:'WORK',description:'Minimum',quantity:'2.000',unit:'шт',unitPriceAMD:'',suggestedUnitPriceAMD:'100',priceMode:'FROM'},{kind:'WORK',description:'Missing',quantity:'1.000',unit:'шт',unitPriceAMD:'',suggestedUnitPriceAMD:null,priceMode:'NOT_CONFIGURED'}];
+ const rows=combinedQuoteRows(heat,lines);
+ assert.equal(applyCombinedQuotePrices(rows).knownLaborAMD,'0.000');
+ assert.equal(applyCombinedQuotePrices(rows).unpriced,2);
+ const html=combinedQuoteEditorMarkup(heat,lines);
+ assert.match(html,/Работы сантехники: 200 AMD/);assert.match(html,/минимальных цен требуют подтверждения: 1/);assert.match(html,/от 200 AMD · не подтверждено/);
+ const f={elements:{namedItem:()=>({value:''})},querySelector:()=>({checked:false})};
+ assert.deepEqual(readCombinedQuotePrices(f,rows),{});
+ f.querySelector=()=>({checked:true});
+ assert.deepEqual(readCombinedQuotePrices(f,rows),{'P:0':'100'});
+ const q=applyCombinedQuotePrices(rows,readCombinedQuotePrices(f,rows));assert.equal(q.knownLaborAMD,'200.000');assert.equal(q.unpriced,1);
+ f.elements.namedItem=n=>({value:n==='combinedPrice_0'?'123':''});
+ assert.deepEqual(readCombinedQuotePrices(f,rows),{'P:0':'123'});
+});

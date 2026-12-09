@@ -611,7 +611,7 @@ function plumbingCalculatorView(){
 let estimateWorkspaceOpen=false;
 function plumbingNewWizard(){
  return {step:1,cards:{},config:{},tariff:'STANDARD_PLUS',includeMaterials:true,
-  useFixedPrices:false,chasing:false,chasingMeters:'1.000',chasingPrice:'',
+  useFixedPrices:true,chasing:false,chasingMeters:'1.000',chasingPrice:'',
    extraMaterials:false,extraMaterialsAmount:'0',extraMaterialsNote:'',preview:null,
   quotePrices:{},pricedResult:null,domain:'plumbing',heatSelection:null,heatConfig:{},heatPreview:null,heatMaterialSnapshot:null,combinedQuotePrices:{}};
 }
@@ -743,14 +743,11 @@ function plumbingWizardMarkup(){
   const list=Object.entries(w.cards).map(([key,row])=>{
    const item=items.find(x=>x.cardKey===key),standard=mod.plumbingStandardForCard(key,cardCatalog);
    const cfg=w.config[key]||{water:standard.supportsWater,sewer:standard.supportsSewer,install:true,waterPrice:'',sewerPrice:'',installPrice:''};
-   return '<article class="plumbing-pick" data-pw-actions="'+esc(key)+'"><h3>'+esc(item.displayName)+' × '+esc(row.quantity)+'</h3>'+
-    '<p class="muted small">'+(standard.pointStatus==='FIXED'?
-     'На прибор: вода '+esc(standard.waterPoints)+' точек; канализация '+esc(standard.sewerPoints)+' точек.':
-     'Стандартные точки не определены. Монтаж воды/канализации недоступен.')+'</p>'+
+   return '<article class="plumbing-pick plumbing-action-compact" data-pw-actions="'+esc(key)+'"><div class="plumbing-action-head"><h3>'+esc(item.displayName)+' × '+esc(row.quantity)+'</h3>'+
     '<label class="plumbing-choice"><input type="checkbox" data-pw-all'+
-     (Boolean(cfg.install)&&(!standard.supportsWater||Boolean(cfg.water))&&(!standard.supportsSewer||Boolean(cfg.sewer))?' checked':'')+'> Всё</label>'+
+     (Boolean(cfg.install)&&(!standard.supportsWater||Boolean(cfg.water))&&(!standard.supportsSewer||Boolean(cfg.sewer))?' checked':'')+'> Всё</label></div><div class="plumbing-action-points">'+
     (standard.supportsWater?actionCheck('pwWater_'+key,'Монтаж воды',cfg.water):'')+
-    (standard.supportsSewer?actionCheck('pwSewer_'+key,'Монтаж канализации',cfg.sewer):'')+
+    (standard.supportsSewer?actionCheck('pwSewer_'+key,'Монтаж канализации',cfg.sewer):'')+'</div>'+
     actionCheck('pwInstall_'+key,'Установка прибора',cfg.install)+
     '<details class="plumbing-action-prices"><summary>Цена только для этого расчёта (необязательно)</summary>'+
     (standard.supportsWater?priceInput('pwWaterPrice_'+key,'Монтаж воды · AMD/точка',cfg.waterPrice):'')+
@@ -766,7 +763,7 @@ function plumbingWizardMarkup(){
     '<label>Что входит (необязательно)<textarea name="pwExtraNote" maxlength="180">'+esc(w.extraMaterialsNote)+'</textarea></label></div>':'')+
    (combined?mod.combinedHeatingConfigMarkup(w.heatSelection,w.heatConfig):'')+
    check('pwMaterials','Добавить материалы по готовым карточкам',w.includeMaterials)+
-   check('pwFixed','Подставить проверенные цены общего прайса и старые фиксированные (исторические цены «от» останутся пустыми)',w.useFixedPrices)+
+   check('pwFixed','Подставить действующий прайс и фиксированные справочные цены (цены «от» требуют подтверждения)',w.useFixedPrices)+
    '<p class="error" role="alert" data-pw-error hidden></p>'+
    '<div class="actions"><button type="button" data-pw-prev>← Изменить выбор</button>'+
    '<button type="button" data-pw-calculate class="primary">Рассчитать → Итог</button></div></form></section>';

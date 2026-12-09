@@ -789,3 +789,15 @@ html[data-theme] #pwConfig .heating-system-config label,#pwConfig .heating-syste
 html[data-theme] #pwConfig .heating-system-config input,#pwConfig .heating-system-config input{flex:0 0 80px;width:80px;max-width:80px;min-width:0;height:38px;min-height:38px;margin:0;padding:4px 5px;text-align:right;box-sizing:border-box}
 html[data-theme] #pwConfig .heating-system-config select,#pwConfig .heating-system-config select{flex:0 0 136px;width:136px;max-width:55%;min-width:0;min-height:40px;margin:0;padding:5px;box-sizing:border-box}
 .heating-legacy-route{display:grid;gap:3px}
+
+/* Compact plumbing actions: scope to the existing calculator step 2. */
+html[data-theme] #pwConfig .plumbing-pick-grid,#pwConfig .plumbing-pick-grid{gap:6px;margin:6px 0}
+html[data-theme] #pwConfig .plumbing-action-compact,#pwConfig .plumbing-action-compact{padding:7px 9px;margin:0;min-width:0}
+.plumbing-action-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.plumbing-action-head h3{font-size:14px;line-height:1.25;margin:0;min-width:0;overflow-wrap:anywhere}
+.plumbing-action-points{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+html[data-theme] #pwConfig .plumbing-action-compact .plumbing-choice,#pwConfig .plumbing-action-compact .plumbing-choice{display:flex;align-items:center;gap:5px;margin:0;min-height:34px;font-size:12px;line-height:1.2;min-width:0}
+#pwConfig .plumbing-action-compact input[type=checkbox]{width:18px;height:18px;min-width:18px;min-height:18px;margin:0;padding:0;flex:none}
+#pwConfig .plumbing-action-compact .plumbing-action-head .plumbing-choice{flex:none}
+#pwConfig .plumbing-action-compact .plumbing-action-prices{margin:3px 0 0}
+#pwConfig .plumbing-action-compact .plumbing-action-prices>summary{min-height:32px;padding:4px 0;margin:0;font-size:12px}

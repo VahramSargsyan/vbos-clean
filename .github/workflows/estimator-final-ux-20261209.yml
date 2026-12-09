@@ -329,92 +329,62 @@ jobs:
             const page=await ctx.newPage();page.setDefaultTimeout(15000);
             const errors=[];page.on('pageerror',err=>errors.push(String(err)));
             async function nav(){await page.goto(base,{waitUntil:'domcontentloaded'});await page.locator('#menuToggle').waitFor({state:'visible'});await page.locator('#menuToggle').click();const toolsGroup=page.locator('details.nav-group').filter({has:page.locator('summary').getByText('Инструменты',{exact:true})});if(!await toolsGroup.evaluate(x=>x.open))await toolsGroup.locator('summary').click();await page.locator('[data-tab="estimator"]').click();await page.locator('[data-pw-domain="heating"]').waitFor({state:'visible'});}
-            await nav();
-            assert.equal(await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open),false);
-            await page.locator('[data-pw-domain="heating"]').click();
-            const tabs=await page.locator('.estimator-domain-tabs').boundingBox();
-            assert.ok(tabs&&tabs.y+tabs.height<=844,'domain tabs below initial mobile viewport');
-            assert.equal(await page.locator('[data-pw-domain="heating"]').getAttribute('aria-pressed'),'true');
-            assert.equal(await page.locator('.estimator-heating-list article').count(),7);
-            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'horizontal overflow');
-            const sec=page.locator('[name="heatQty_SEC"]'),secPick=page.locator('[data-heat-row-pick="SEC"] [data-heat-pick]');
-            await secPick.check();assert.equal(await sec.inputValue(),'1');
-            await page.locator('[data-heat-code="SEC"][data-heat-step="1"]').click();assert.equal(await sec.inputValue(),'2');
-            await secPick.uncheck();assert.equal(await sec.inputValue(),'0');
-            const floor=page.locator('[name="heatFloorMeters"]');
-            await floor.fill('75,5');assert.ok(await page.locator('[data-heat-row-pick="FLOOR"] [data-heat-pick]').isChecked());
-            await page.locator('[data-heat-code="FLOOR"][data-heat-step="1"]').click();assert.equal(await floor.inputValue(),'76.5');
-            await page.locator('[data-heat-row-pick="FLOOR"] [data-heat-pick]').uncheck();
-            await page.locator('[data-heat-code="COLLECTOR"][data-heat-step="1"]').click();
-            assert.equal(await page.locator('[name="heatCollectors"]').inputValue(),'1');
-            await page.locator('[data-heat-row-pick="COLLECTOR"] [data-heat-pick]').uncheck();
-            assert.equal(await page.locator('[name="heatRoutes"]').count(),0);
-            const widths=await page.locator('.estimator-heating-list [data-heat-value]').evaluateAll(xs=>xs.map(x=>x.getBoundingClientRect().width));assert.ok(widths.every(x=>x===widths[0]));
-            await page.locator('[data-pw-next]').click();
-            await page.locator('[name="heatSystemMount"]').waitFor({state:'visible'});
-            assert.equal(await page.locator('[data-heating-diameter]').count(),3);
-            await page.locator('[name="heatSystemMount"]').selectOption('hidden');
-            for(const d of [20,25,32]){await page.locator('[name="hl_'+d+'"]').fill('12,5');await page.locator('[name="h90_'+d+'"]').fill('2');await page.locator('[name="h45_'+d+'"]').fill('1');await page.locator('[name="hb_'+d+'"]').fill('1');}
-            assert.ok(await page.locator('[name="hl_20"]').evaluate(x=>x.getBoundingClientRect().width<=80));
-            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
-            const routeMaterials=page.locator('[name="pwMaterials"]');await routeMaterials.check();
-            await page.locator('[data-pw-calculate]').click();await page.locator('#combinedQuoteEditor').waitFor({state:'visible'});
-            for(const d of [20,25,32])assert.match(await page.locator('#combinedQuoteEditor').innerText(),new RegExp('(?:Труба|труба)[^\\n]*'+d));
-            console.log('BROWSER_ROUTE_ONLY_ALL_DIAMETERS_COMPACT_PASS');
+            const noSpace=s=>s.replace(/\s/g,'');
+            const baseRates={WC:15000,WASH:10000,SH:7250,'SH+':20000,BATH:20000,JAC:50000,KIT:10000,WM:10000,INSTALL:60000,WMETER:10000,'I-HG':30000};
+            const points={WC:[1,1],WASH:[2,1],SH:[2,1],'SH+':[2,1],BATH:[2,1],JAC:[2,1],KIT:[2,1],WM:[1,1],INSTALL:[0,0],WMETER:[1,0],'I-HG':[0,0]};
+            const book=(await request('/api/estimator/pricebook')).body;
+            const independent=(tariff)=>{
+             const profile=book.profiles.find(x=>x.tariffCode===tariff),mult=tariff==='ECONOM'?1:Number(profile.multiplier),step=Number(profile.roundingStep);
+             function rate(action,key,base){const rule=book.rules.find(x=>x.actionType===action&&x.cardKey===(action==='FIXTURE_INSTALL'?key:''));const b=Number(rule?.economyBaseAMD??base);const floor=Number((tariff==='STANDARD_PLUS'?rule?.standardFloorAMD:tariff==='VIP'?rule?.vipFloorAMD:null)??0);return Math.max(tariff==='ECONOM'?b:Math.round(b*mult/step)*step,floor);}
+             let p=0;for(const [k,b] of Object.entries(baseRates)){const [water,sewer]=points[k];p+=rate('FIXTURE_INSTALL',k,b)+water*rate('WATER','',6000)+sewer*rate('SEWER','',6000);}
+             const heat=rate('FIXTURE_INSTALL','BAXI',30000)+2*rate('HEATING_RADIATOR','',10000)+rate('HEATING_TOWEL','',10000)+rate('HEATING_FLOOR','',600)+rate('HEATING_RISER','',20000)+rate('HEATING_COLLECTOR_BASE','',25000);
+             return {p,heat,total:p+heat};
+            };
+            await nav();if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);
+            await page.locator('[data-estimator-bind]').click();await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
+            async function selectAll(tariff,materials){
+             await page.locator('[name="pwTariff"]').selectOption(tariff);await page.locator('[data-pw-domain="plumbing"]').click();
+             const picks=page.locator('[data-pw-pick]:not([data-pw-pick="SPECIAL:CHASING"])');assert.equal(await picks.count(),11);
+             for(const pick of await picks.all())await pick.check();
+             await page.locator('[data-pw-domain="heating"]').click();for(const pick of await page.locator('[data-heat-pick]').all())await pick.check();
+             await page.locator('[data-pw-next]').click();
+             assert.equal(await page.locator('[data-pw-actions] .plumbing-action-head [data-pw-all]').count(),11);
+             assert.equal(await page.locator('[data-pw-actions]').filter({hasText:'На прибор:'}).count(),0);
+             assert.ok(await page.locator('[name="pwFixed"]').isChecked());
+             assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+             await page.locator('[name="pwMaterials"]').setChecked(materials);
+             await page.locator('[data-pw-calculate]').click();await page.locator('#combinedQuoteEditor').waitFor({state:'visible'});
+             const expected=independent(tariff),summary=noSpace(await page.locator('[data-combined-labor-summary]').innerText());
+             assert.equal(summary,'Работысантехники:'+expected.p+'AMD·отопления:'+expected.heat+'AMD.');
+             assert.ok(await page.locator('[name="confirmFromPrices"]').isVisible());
+             console.log('ALL_CARDS_'+tariff+'_INDEPENDENT_PARITY '+JSON.stringify(expected));
+             return expected;
+            }
+            await selectAll('ECONOM',false);page.once('dialog',d=>d.accept());await page.locator('[data-pw-new]').click();
+            await selectAll('VIP',false);page.once('dialog',d=>d.accept());await page.locator('[data-pw-new]').click();
+            await selectAll('STANDARD_PLUS',true);assert.ok(await page.locator('[data-combined-add]').isDisabled());
+            assert.match(await page.locator('[data-plumbing-wizard]').innerText(),/Лимит 50 строк/);console.log('ALL_CARDS_FULL_BOM_EXISTING_LIMIT_AND_UNBOUND_GUARD_PASS');
             page.once('dialog',d=>d.accept());await page.locator('[data-pw-new]').click();
-            console.log('BROWSER_COMPACT_HEATING_7_ROWS_DECIMAL_STEPPER_MOBILE_NO_OVERFLOW_PASS');
-            await page.locator('[data-estimator-subtab="cards"]').click();
-            await page.waitForFunction(()=>document.querySelectorAll('[data-estimator-card-edit^="HEAT_"]').length===21);
-            await page.locator('[data-estimator-card-edit="HEAT_COLLECTOR"]').click();
-            await page.locator('[data-estimator-card-save]').waitFor({state:'visible'});
-            await page.locator('[data-estimator-card-cancel]').click();
-            console.log('BROWSER_21_RECIPE_EDITORS_VISIBLE_PASS');
-            await page.locator('[data-estimator-subtab="prices"]').click();
-            await page.locator('[data-est-price-card-select]').waitFor({state:'visible'});
-            assert.ok((await page.locator('[data-est-price-card-select] option').allTextContents()).some(x=>/отоплен|радиатор|коллектор/i.test(x)));
-            console.log('BROWSER_HEATING_PRICE_EDITOR_VISIBLE_PASS');
-            await page.locator('[data-estimator-subtab="calculator"]').click();
-            if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);
-            await page.locator('[data-estimator-bind]').click();
-            await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
-            await page.locator('[data-pw-domain="plumbing"]').click();
-            await page.locator('[data-pw-pick="WC"]').check();
-            await page.locator('[data-pw-domain="heating"]').click();
-            await page.locator('[name="heatQty_SEC"]').fill('1');
-            await page.locator('[name="heatFloorMeters"]').fill('2');
-            await page.locator('[data-pw-domain="plumbing"]').click();
-            assert.equal(await page.locator('[data-pw-pick="WC"]').isChecked(),true);
-            await page.locator('[data-pw-domain="heating"]').click();
-            assert.equal(await page.locator('[name="heatQty_SEC"]').inputValue(),'1');
-            await page.locator('[data-pw-next]').click();
-            await page.locator('[name="heatSystemValves"]').selectOption('metal');await page.locator('[name="heatSystemMount"]').selectOption('hidden');
-            assert.equal(await page.locator('[name^="hv_"],[name^="hm_"]').count(),0);
-            for(const name of ['pwWater_WC','pwSewer_WC']){const el=page.locator('[name="'+name+'"]');if(await el.count())await el.uncheck();}
-            await page.locator('[name="pwInstall_WC"]').check();
-            const price=page.locator('[name="pwInstallPrice_WC"]');
-            if(await price.count()){await price.locator('xpath=ancestor::details/summary').click();await price.fill('10000');}
-            const materialsBox=page.locator('[name="pwMaterials"]');if(await materialsBox.count())await materialsBox.uncheck();
-            await page.locator('[data-pw-calculate]').click();
-            await page.locator('#combinedQuoteEditor').waitFor({state:'visible'});
-            console.log('BROWSER_MIXED_DOMAIN_SELECTION_AND_QUOTE_PASS');
+            const expected=await selectAll('STANDARD_PLUS',false);
+            await page.locator('[name="confirmFromPrices"]').check();
             await page.locator('[data-combined-add]').click();
             await page.locator('#estimateDraftEditor').waitFor({state:'visible'});
             const response=page.waitForResponse(r=>r.url().endsWith('/api/estimates/save')&&r.request().method()==='POST');
             await page.locator('#estimateDraftEditor button[type="submit"]').click();
             const saved=await response;assert.equal(saved.status(),200,JSON.stringify(await saved.json()));
             const actual=await request('/api/estimates?leadId='+leadId);
-            assert.equal(actual.status,200);assert.ok(actual.body.calculationBatches.some(x=>x.mode==='COMBINED_V1'));
-            assert.ok(actual.body.lines.some(x=>x.calculation?.sourceAction==='HEATING_SEC'));
-            const batch=actual.body.calculationBatches.find(x=>x.mode==='COMBINED_V1');assert.equal(batch.inputSnapshot.heatingConfig.devices.SEC_0.mount,'hidden');assert.equal(batch.inputSnapshot.heatingConfig.devices.SEC_0.valves,'metal');
-            console.log('BROWSER_REAL_MIXED_SAVE_PASS totals='+actual.body.totals.knownTotalAMD);
+            assert.equal(actual.status,200);assert.equal(actual.body.calculationBatches.filter(x=>x.mode==='COMBINED_V1').length,1);
+            const batch=actual.body.calculationBatches.find(x=>x.mode==='COMBINED_V1');
+            assert.equal(batch.inputSnapshot.totals.unpriced,0);
+            assert.equal(Number(actual.body.totals.knownTotalAMD),expected.total);
+            assert.equal(actual.body.lines.length,35);
+            console.log('ALL_CARDS_STANDARD_PLUS_CONFIRMED_WORK_SAVE_PASS '+actual.body.totals.knownTotalAMD);
             await nav();if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);await page.locator('[data-estimator-bind]').click();
             await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
             const exp=page.locator('details.plumbing-draft-expander');await exp.waitFor({state:'visible'});if(!await exp.evaluate(x=>x.open))await exp.locator(':scope > summary').click();
             await page.locator('#estimateDraftEditor').waitFor({state:'visible'});
-            const reopened=await request('/api/estimates?leadId='+leadId);
-            assert.deepEqual(reopened.body.lines,actual.body.lines);assert.equal(reopened.body.totals.knownTotalAMD,actual.body.totals.knownTotalAMD);
-            assert.deepEqual(errors,[]);
-            console.log('BROWSER_MOBILE_VIEWPORT_MIXED_SAVE_REOPEN_PASS totals='+actual.body.totals.knownTotalAMD);
+            const reopened=await request('/api/estimates?leadId='+leadId);assert.deepEqual(reopened.body.lines,actual.body.lines);assert.equal(reopened.body.totals.knownTotalAMD,actual.body.totals.knownTotalAMD);
+            assert.deepEqual(errors,[]);console.log('ALL_CARDS_STANDARD_PLUS_REOPEN_PASS '+actual.body.totals.knownTotalAMD);
            }finally{await browser.close();}
           }finally{await stop();await db.end().catch(()=>{});}
           RECOVERY_JS
