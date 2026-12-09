@@ -4488,7 +4488,7 @@ $('#content').addEventListener('click',async e=>{
     const services=await projection.readCombinedServices(api);
     const plumbingInput=w.preview?{tariff:w.tariff,cards:Object.entries(w.cards).map(([cardKey,r])=>({cardKey,quantity:r.quantity,...w.config[cardKey]})),chasing:w.chasing,chasingMeters:w.chasingMeters,chasingPrice:w.chasingPrice,extraMaterials:w.extraMaterials,extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote,includeMaterials:w.includeMaterials,applyFixedReferencePrices:w.useFixedPrices}:null;
     const input=JSON.parse(JSON.stringify({tariff:w.tariff,heatingSelection:w.heatSelection,heatingConfig:w.heatConfig,plumbingInput,includeMaterials:w.includeMaterials,quotePrices:prices,existingLineCount:editor.lines.length}));
-    const prepared=await projection.prepareCombinedDraftAppend({...input,heat:w.heatPreview,plumbing:w.preview,materialSnapshot:w.heatMaterialSnapshot,services},estimateUsedBatches(editor));
+    const prepared=await projection.prepareCombinedDraftAppend({...input,heat:w.heatPreview,plumbing:w.preview,materialSnapshot:w.heatMaterialSnapshot,services,newServiceBindings:projection.resolveNewHeatingServiceBindings(services)},estimateUsedBatches(editor));
     if(w!==plumbingWizard||w.step!==3||editor!==estimateUI.editor||estimate!==estimateUI.result?.estimate||form!==$('#combinedQuoteEditor')||!estimateWorkspaceOpen||!estimatorPriceState.combinedEstimateReady)return;
     estimateCaptureForm();
     if(original!==JSON.stringify({lines:editor.lines,batches:estimateUsedBatches(editor),title:editor.title,notes:editor.notes})||JSON.stringify(prices)!==JSON.stringify(mod.readCombinedQuotePrices(form,rows)))throw Error('Расчёт изменился. Проверь данные перед повторным переносом.');

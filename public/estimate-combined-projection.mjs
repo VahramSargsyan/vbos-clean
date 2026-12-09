@@ -102,13 +102,25 @@ export async function readCombinedServices(read){
   for(const x of page.items){
    if(!id.test(x.serviceId??'')||seen.has(x.serviceId)||x.status!=='active'||typeof x.serviceName!=='string'||typeof x.defaultUnit!=='string')fail('SERVICE_PAGE');
    seen.add(x.serviceId);
-   rows.push({service_id:x.serviceId,service_name:x.serviceName,action_code:x.actionCode,default_unit:x.defaultUnit,status:x.status});
+   rows.push({service_id:x.serviceId,service_name:x.serviceName,action_code:x.actionCode,default_unit:x.defaultUnit,status:x.status,category:x.category??null});
   }
   if(!page.hasMore){if(page.nextCursor!==null)fail('SERVICE_CURSOR');return rows;}
   if(typeof page.nextCursor!=='string'||!page.nextCursor||cursors.has(page.nextCursor)||!page.items.length)fail('SERVICE_CURSOR');
   cursor=page.nextCursor;cursors.add(cursor);
  }
  fail('SERVICE_PAGE_LIMIT');
+}
+// A newly created service can be bound only to the exact proposed contract,
+// after the existing catalog writer has allocated its real ID.
+export function resolveNewHeatingServiceBindings(services){
+ if(!Array.isArray(services))fail('SERVICE_PAGE');
+ const out={};
+ for(const key of ['UNDERFLOOR','RISER']){
+  const rule=heatingServices[key];
+  const hits=services.filter(x=>x.status==='active'&&x.category==='Сантехника'&&x.service_name===rule.name);
+  if(hits.length===1&&hits[0].action_code===rule.action&&hits[0].default_unit===rule.unit&&id.test(hits[0].service_id)&&hits[0].service_id!=='SRV-2026-0083')out[key]=hits[0].service_id;
+ }
+ return out;
 }
 export async function prepareCombinedDraftAppend(input,usedBatches=[],cryptoProvider=globalThis.crypto){
  const {snapshot,blockers}=buildCombinedSnapshot(input);

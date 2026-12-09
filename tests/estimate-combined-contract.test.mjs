@@ -90,3 +90,47 @@ test('service reads require CLEAN authority and bounded nonrepeating pages',asyn
  await assert.rejects(()=>readCombinedServices(async()=>({authority:'LEGACY',writeEnabled:false,items:[row],hasMore:false,nextCursor:null})),/SERVICE_AUTHORITY/);
  await assert.rejects(()=>readCombinedServices(async()=>({authority:'CLEAN',writeEnabled:true,items:[row],hasMore:true,nextCursor:'same'})),/SERVICE_PAGE/);
 });
+
+import {resolveNewHeatingServiceBindings} from '../public/estimate-combined-projection.mjs';
+import {verifyCombinedNewLineTx} from '../estimate-combined-contract.mjs';
+test('new floor and riser services bind only after exact unique catalog creation, never historical m2',async()=>{
+ const input=fixture({},'75.5',1);
+ const floor={service_id:'SRV-2099-9001',service_name:'Монтаж тёплого пола (пог. м)',category:'Сантехника',action_code:'MOUNT',default_unit:'meter',status:'active'};
+ const riser={service_id:'SRV-2099-9002',service_name:'Монтаж стояка отопления (пара труб на этаж)',category:'Сантехника',action_code:'MOUNT',default_unit:'item',status:'active'};
+ const all=[...services,floor,riser];
+ assert.deepEqual(resolveNewHeatingServiceBindings(services),{});
+ const newServiceBindings=resolveNewHeatingServiceBindings(all);
+ assert.deepEqual(newServiceBindings,{UNDERFLOOR:floor.service_id,RISER:riser.service_id});
+ for(const change of [{default_unit:'square_meter'},{status:'archived'},{category:'Другая'},{action_code:'INSTALL'},{service_id:'SRV-2026-0083'}]){
+  assert.equal(resolveNewHeatingServiceBindings([...services,{...floor,...change},riser]).UNDERFLOOR,undefined);
+ }
+ assert.equal(resolveNewHeatingServiceBindings([...all,{...floor,service_id:'SRV-2099-9003'}]).UNDERFLOOR,undefined);
+ const heat=calculateCombinedHeating(input.heatingSelection,input.heatingConfig,input.tariff,false);
+ const out=await prepareCombinedDraftAppend({...input,heat,services:all,newServiceBindings},[],webcrypto);
+ assert.equal(out.batch.inputSnapshot.totals.totalAMD,'65300.000');
+ assert.deepEqual(out.lines.map(x=>x.serviceId),[floor.service_id,riser.service_id]);
+ validateCombinedSnapshot(out.batch.inputSnapshot,out.batch.snapshotSha256);
+ class E extends Error{constructor(status,message){super(message);this.status=status;}}
+ const row=out.batch.inputSnapshot.rows[0],line=out.lines[0];
+ let matches=[{service_id:floor.service_id}];
+ const db={query:async sql=>({rows:sql.includes('WHERE service_id=$1')?[floor]:matches})};
+ assert.equal((await verifyCombinedNewLineTx(db,row,line,E,async()=>'CLEAN')).serviceId,floor.service_id);
+ matches.push({service_id:'SRV-2099-9003'});
+ await assert.rejects(()=>verifyCombinedNewLineTx(db,row,line,E,async()=>'CLEAN'),e=>e.status===409);
+});
+
+import {readFileSync} from 'node:fs';
+import {servicePayload} from '../services-catalog.mjs';
+import {packageDigest} from '../bulk-import-contract.mjs';
+test('candidate catalog packets are create-only, distinct, with exact expected units',()=>{
+ class E extends Error{constructor(status,message){super(message);this.status=status;}}
+ const read=path=>JSON.parse(readFileSync(new URL('../'+path,import.meta.url),'utf8'));
+ const s=read('docs/product/heating-v1/services-create-candidate.json'),m=read('docs/product/heating-v1/materials-create-candidate.json');
+ assert.match(packageDigest(s,E),/^[a-f0-9]{64}$/);
+ assert.match(packageDigest(m,E,'materials.create'),/^[a-f0-9]{64}$/);
+ assert.equal(s.rows.length,2);assert.equal(m.rows.length,12);
+ for(const x of s.rows){const r=servicePayload(x,E);assert.equal(r.serviceId,'');assert.equal(r.revision,null);}
+ assert.deepEqual(s.rows.map(x=>x.defaultUnit),['meter','item']);
+ assert.equal(new Set(m.rows.map(x=>JSON.stringify([x.name,x.baseUnit]))).size,12);
+ assert.ok(m.rows.every(x=>x.evidenceRef&&!Object.hasOwn(x,'materialId')));
+});

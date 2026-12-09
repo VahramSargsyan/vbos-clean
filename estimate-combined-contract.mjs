@@ -75,6 +75,10 @@ export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourc
   if(source!=='CLEAN')bad('Текущий каталог отопления не подтверждён.');
   const service=(await db.query("SELECT service_id,service_name,category,action_code,default_unit,status FROM public.mvp_services_catalog WHERE service_id=$1 FOR SHARE",[row.serviceId])).rows[0];
   if(!service||service.status!=='active'||service.service_name!==rule.name||service.action_code!==rule.action||service.default_unit!==rule.unit)bad('Услуга отопления изменилась или архивирована.');
+  if(rule.id===null){
+   const matches=(await db.query("SELECT service_id FROM public.mvp_services_catalog WHERE status='active' AND category=$1 AND service_name=$2 FOR SHARE",['Сантехника',rule.name])).rows;
+   if(matches.length!==1||matches[0].service_id!==service.service_id||service.category!=='Сантехника')bad('Новая услуга отопления не подтверждена однозначно.');
+  }
   return {actionCode:rule.action,serviceId:service.service_id,serviceSnapshot:{serviceId:service.service_id,serviceName:service.service_name,category:service.category,actionCode:service.action_code,defaultUnit:service.default_unit,source}};
  }
  if(row.kind==='MATERIAL'){

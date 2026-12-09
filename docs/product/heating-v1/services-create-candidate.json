@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "operation": "services.create",
+  "rows": [
+    {
+      "category": "Сантехника",
+      "serviceName": "Монтаж тёплого пола (пог. м)",
+      "defaultUnit": "meter",
+      "actionCode": "MOUNT",
+      "notes": "Работа за фактический погонный метр трубы. Историческая услуга SRV-2026-0083 в м² сохраняется отдельно."
+    },
+    {
+      "category": "Сантехника",
+      "serviceName": "Монтаж стояка отопления (пара труб на этаж)",
+      "defaultUnit": "item",
+      "actionCode": "MOUNT",
+      "notes": "Одна единица — пара труб подачи и обратки на один этаж."
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "operation": "materials.create",
+  "rows": [
+    {
+      "name": "Газовый шланг 60 см",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Переход бронзовый 25×20 ВР–НР",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Клипса 20",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Клипса 25",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Клипса 32",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Дюбель-гвоздь 6×37",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Шайба 20",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Перо 8",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Труба 32",
+      "baseUnit": "м",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Угольник 32×32 90°",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Угольник 32×32 45°",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Перфолента",
+      "baseUnit": "рул",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    }
+  ]
+}
