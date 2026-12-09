@@ -1,0 +1,42 @@
+name: Estimator quick card focused qualification
+on:
+  push:
+    branches: [feature/estimator-quick-card-20261209]
+    paths: [public/app.js, tests/estimator-navigation.test.mjs, tests/estimator-quick-card.pg.e2e.mjs, .github/workflows/estimator-quick-card-20261209.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: synthetic_quick_card_only
+          POSTGRES_DB: vbos_material_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_material_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      MAT01_TEST_DATABASE_URL: postgresql://postgres:synthetic_quick_card_only@127.0.0.1:5432/vbos_material_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Existing source and affected regression checks
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund
+          npm run verify:source
+          node --check public/app.js
+          node --test tests/estimator-navigation.test.mjs tests/estimator-cards.test.mjs tests/crm17b-multicard-ux.test.mjs tests/crm18a-owner-pricing.test.mjs tests/estimate-service-links.test.mjs tests/crm05a-estimate-ui.test.mjs
+      - name: Real local HTTP PostgreSQL 17 quick card lifecycle
+        run: node tests/estimator-quick-card.pg.e2e.mjs
+      - run: echo "QUICK_CARD_EXACT_SHA=$GITHUB_SHA"
