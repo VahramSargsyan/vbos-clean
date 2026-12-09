@@ -2,7 +2,7 @@ name: RECEIPT IMPORT V1 bounded disposable qualification
 on:
   push:
     branches: [feature/receipt-import-v1-20261206]
-    paths: [estimate-combined-contract.mjs, tests/estimate-combined-contract.test.mjs, public/estimate-heating-view.mjs, tests/estimate-heating-view.test.mjs, public/estimate-heating-draft.mjs, tests/estimate-heating-draft.test.mjs, tests/estimator-navigation.test.mjs,tests/est-parity-ui-actions.test.mjs, tests/crm17d-legacy-result-parity.test.mjs, tests/crm18a-owner-pricing.test.mjs,scripts/mat01-standard-compiler.mjs, tests/material-catalog-import.pg.e2e.mjs, tests/e2e.mjs, material-reference-prices.mjs, migrations/material_reference_prices_v1_CANDIDATE.sql, .github/workflows/receipt-import-v1-20261206.yml, receipt-import.mjs, material-catalog-purchase.mjs, tests/receipt-import.test.mjs, tests/material-catalog-http.pg.e2e.mjs, server.mjs, public/services-bulk-import-view.mjs, public/app.js, material-catalog-native-policy.mjs, material-catalog-native-install.mjs, material-catalog-import.mjs, tests/material-catalog-native-install.pg.e2e.mjs, public/mat01-install.html, public/mat01-install-view.mjs]
+    paths: [public/estimate-pricebook.mjs, estimator-pricebook.mjs, tests/estimator-pricebook.test.mjs, tests/estimator-heating-pricebook.pg.e2e.mjs, migrations/estimator_heating_v1_CANDIDATE_TEST_ONLY.sql, estimate-combined-contract.mjs, tests/estimate-combined-contract.test.mjs, public/estimate-heating-view.mjs, tests/estimate-heating-view.test.mjs, public/estimate-heating-draft.mjs, tests/estimate-heating-draft.test.mjs, tests/estimator-navigation.test.mjs,tests/est-parity-ui-actions.test.mjs, tests/crm17d-legacy-result-parity.test.mjs, tests/crm18a-owner-pricing.test.mjs,scripts/mat01-standard-compiler.mjs, tests/material-catalog-import.pg.e2e.mjs, tests/e2e.mjs, material-reference-prices.mjs, migrations/material_reference_prices_v1_CANDIDATE.sql, .github/workflows/receipt-import-v1-20261206.yml, receipt-import.mjs, material-catalog-purchase.mjs, tests/receipt-import.test.mjs, tests/material-catalog-http.pg.e2e.mjs, server.mjs, public/services-bulk-import-view.mjs, public/app.js, material-catalog-native-policy.mjs, material-catalog-native-install.mjs, material-catalog-import.mjs, tests/material-catalog-native-install.pg.e2e.mjs, public/mat01-install.html, public/mat01-install-view.mjs]
 permissions:
   contents: read
 concurrency:
@@ -52,9 +52,10 @@ jobs:
           if(u.hostname!=='127.0.0.1'||u.pathname!=='/vbos_material_ci'||u.protocol!=='postgresql:')throw Error('DISPOSABLE_ONLY');
           const c=new pg.Client({connectionString:u.toString(),ssl:false});
           await c.connect();
-          try{await c.query('CREATE DATABASE vbos_mvp_ci');await c.query('CREATE DATABASE vbos_material_native_ci');}finally{await c.end();}
+          try{await c.query('CREATE DATABASE vbos_mvp_ci');await c.query('CREATE DATABASE vbos_material_native_ci');await c.query('CREATE DATABASE vbos_heating_ci');}finally{await c.end();}
           NODE
           npm run test:e2e
+          HEATING_TEST_DATABASE_URL=postgresql://postgres:synthetic_receipt_only@127.0.0.1:5432/vbos_heating_ci node tests/estimator-heating-pricebook.pg.e2e.mjs
           MAT01_NATIVE_TEST_DATABASE_URL=postgresql://postgres:synthetic_receipt_only@127.0.0.1:5432/vbos_material_native_ci node tests/material-catalog-native-install.pg.e2e.mjs
           # The former installer is retired; its HTTP slot now verifies reference-price import and route denial.
           # Existing signed transaction core changed: rerun only its exact PG test

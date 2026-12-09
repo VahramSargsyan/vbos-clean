@@ -1,6 +1,6 @@
 // Heating V1: independent read-only preview; no network requests or estimate writer.
 import {calculateHeatingDraft} from './estimate-heating-draft.mjs';
-import {pricebookProfile,resolveEstimatorUnitPrice} from './estimate-pricebook.mjs';
+import {pricebookProfile,pricebookRule,resolveEstimatorUnitPrice,HEATING_RATE_RULES} from './estimate-pricebook.mjs';
 const cards=[['BAXI','BAXI'],['SEC','Радиатор промежуточный'],['SECL','Радиатор последний'],['PS','Полотенцесушитель']];
 const option=(v,t)=>'<option value="'+v+'">'+t+'</option>';
 const select=(name,label,opts)=>'<label>'+label+'<select name="'+name+'">'+opts.map(x=>option(...x)).join('')+'</select></label>';
@@ -134,11 +134,22 @@ export function calculateCombinedHeating(s,c,tariff,includeMaterials=true,priceb
  const profile=pricebookProfile(pricebook,tariff);
  const groups=result.groups.map(g=>({...g,works:g.works.map(w=>{
   const base=w.rateAMD;
-  const resolved=w.key==='BAXI'?resolveEstimatorUnitPrice(pricebook,{actionType:'FIXTURE_INSTALL',cardKey:'BAXI',tariff,legacyEconomy:base,legacyPriceMode:'FIXED'}):null;
+  const action={SEC:'HEATING_RADIATOR',SECL:'HEATING_RADIATOR',PS:'HEATING_TOWEL',UNDERFLOOR:'HEATING_FLOOR',RISER:'HEATING_RISER'}[w.key];
+  const resolve=(actionType,legacyEconomy,cardKey='')=>resolveEstimatorUnitPrice(pricebook,{actionType,cardKey,tariff,legacyEconomy,legacyPriceMode:'HEATING_APPROVED_DRAFT_BASE'});
+  let resolved=w.key==='BAXI'?resolve('FIXTURE_INSTALL',base,'BAXI'):action?resolve(action,base):null;
+  if(w.key==='COLLECTOR'){
+   const extra=(base-25000)/5000;
+   const baseRule=pricebookRule(pricebook,'HEATING_COLLECTOR_BASE'),extraRule=pricebookRule(pricebook,'HEATING_COLLECTOR_EXTRA');
+   // Preserve prior whole-node rounding when neither relevant component has an owner rule.
+   if(baseRule?.economyBaseAMD!=null||(extra>0&&extraRule?.economyBaseAMD!=null)){
+    const fixed=resolve('HEATING_COLLECTOR_BASE',25000),perOutlet=resolve('HEATING_COLLECTOR_EXTRA',5000);
+    resolved={price:String(Number(fixed.price)+extra*Number(perOutlet.price)),origin:'OWNER_PRICEBOOK'};
+   }
+  }
   const rate=resolved?Number(resolved.price):profile.tariffCode==='ECONOM'?base:Math.round(base*profile.multiplier/profile.roundingStep)*profile.roundingStep;
   const totalAMD=Math.round(w.quantity*rate);
   if(!Number.isSafeInteger(rate)||rate<0||rate>1000000000||!Number.isSafeInteger(totalAMD))throw Error('HEATING_PRICE_INVALID');
-  return {...w,rateAMD:rate,totalAMD,economyBaseAMD:base,priceOrigin:resolved?.origin??'HEATING_APPROVED_DRAFT_BASE',profileRevision:profile.revision};
+  return {...w,rateAMD:rate,totalAMD,economyBaseAMD:base,priceOrigin:resolved?.configured===false&&w.key!=='BAXI'?'HEATING_APPROVED_DRAFT_BASE':resolved?.origin??'HEATING_APPROVED_DRAFT_BASE',profileRevision:profile.revision};
  })}));
  const laborAMD=groups.flatMap(g=>g.works).reduce((sum,w)=>sum+w.totalAMD,0);
  if(!Number.isSafeInteger(laborAMD))throw Error('HEATING_TOTAL_INVALID');
@@ -148,7 +159,7 @@ export function combinedHeatingResultMarkup(heat,p=null,priced=null,rawLines=[],
  if(heat?.status!=='DRAFT_ONLY'||heat.transferAllowed!==false)throw Error('HEATING_RESULT_INVALID');
  const pw=Number(priced?.totals?.laborKnownAMD??p?.laborReferenceAMD??0);
  const pm=Number(priced?.totals?.materialsKnownAMD??p?.materialsKnownAMD??p?.extraMaterialsAMD??0);
- return '<section class="plumbing-special-fields" aria-label="Общий предварительный итог"><h3>Единый расчёт · предварительно</h3><p>Работы сантехники: '+num(pw)+' AMD</p><p>Работы отопления: '+num(heat.laborAMD)+' AMD</p><p><strong>Всего известная стоимость работ: '+num(pw+heat.laborAMD)+' AMD</strong></p><p>Известная стоимость материалов сантехники: '+num(pm)+' AMD</p><p class="muted small">Это неполный итог, не окончательная смета. Общий профиль тарифа применён; BAXI использует существующую цену карточки, остальные работы — согласованные базовые нормы. Постоянное редактирование этих норм ещё не подключено.</p>'+heatingResultMarkup(heat)+(snapshot?consolidatedMaterialMarkup(heat,priced?.lines??rawLines,snapshot):'<p class="muted small">Единая ведомость пока не подтверждена.</p>')+(heat.materialsRequested===false?'<p>Материалы исключены по выбору.</p>':'')+'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p></section>';
+ return '<section class="plumbing-special-fields" aria-label="Общий предварительный итог"><h3>Единый расчёт · предварительно</h3><p>Работы сантехники: '+num(pw)+' AMD</p><p>Работы отопления: '+num(heat.laborAMD)+' AMD</p><p><strong>Всего известная стоимость работ: '+num(pw+heat.laborAMD)+' AMD</strong></p><p>Известная стоимость материалов сантехники: '+num(pm)+' AMD</p><p class="muted small">Это неполный итог, не окончательная смета. Общий профиль тарифа и настроенные расценки отопления применены. Если цена не настроена, используются согласованные базовые нормы.</p>'+heatingResultMarkup(heat)+(snapshot?consolidatedMaterialMarkup(heat,priced?.lines??rawLines,snapshot):'<p class="muted small">Единая ведомость пока не подтверждена.</p>')+(heat.materialsRequested===false?'<p>Материалы исключены по выбору.</p>':'')+'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p></section>';
 }
 
 /* Read-only combined material projection. Reconciled spelling candidates are pinned

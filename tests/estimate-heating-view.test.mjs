@@ -193,3 +193,16 @@ test('one quote editor covers both domains and shared materials, exact decimals 
  assert.match(markup,/Общая ведомость материалов/);assert.match(markup,/data-combined-reprice/);assert.match(markup,/Перенос и сохранение комбинированного расчёта ещё недоступны/);
  assert.doesNotMatch(markup,/data-pw-add|estimate_save/);
 });
+
+test('stored heating rules govern radiators, floor and collector components without changing the quote-local contract',()=>{
+ const s=readCombinedHeatingSelection(selectionForm({heatQty_BAXI:'0',heatQty_SEC:'1',heatQty_SECL:'1',heatQty_PS:'0',heatFloorMeters:'10',heatCollectors:'1'}));
+ const c=readCombinedHeatingConfig(cfgForm(s),s);c.collectors[0]='8';
+ const rule=(actionType,economyBaseAMD,standardFloorAMD=null)=>({scopeType:'GLOBAL_ACTION',actionType,cardKey:'',economyBaseAMD,standardFloorAMD,vipFloorAMD:null,revision:1});
+ const book={rules:[rule('HEATING_RADIATOR','12000'),rule('HEATING_FLOOR','800','1100'),rule('HEATING_COLLECTOR_BASE','26000'),rule('HEATING_COLLECTOR_EXTRA','6000')]};
+ const heat=calculateCombinedHeating(s,c,'STANDARD_PLUS',false,book),works=heat.groups.flatMap(g=>g.works);
+ assert.equal(works.find(w=>w.key==='SEC').rateAMD,15000);
+ assert.equal(works.find(w=>w.key==='SECL').rateAMD,15000);
+ assert.equal(works.find(w=>w.key==='UNDERFLOOR').rateAMD,1100);
+ assert.equal(works.find(w=>w.key==='COLLECTOR').rateAMD,55000);
+ assert.equal(heat.laborAMD,96000);assert.equal(heat.transferAllowed,false);
+});

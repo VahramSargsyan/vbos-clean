@@ -9,7 +9,16 @@ export const DEFAULT_TARIFF_PROFILES=Object.freeze({
  STANDARD_PLUS:Object.freeze({tariffCode:'STANDARD_PLUS',multiplier:1.25,roundingStep:1,revision:0}),
  VIP:Object.freeze({tariffCode:'VIP',multiplier:1.5,roundingStep:1,revision:0})
 });
-const ACTIONS=Object.freeze(['WATER','SEWER','CHASING','FIXTURE_INSTALL']);
+export const HEATING_RATE_RULES=Object.freeze([
+ Object.freeze({actionType:'HEATING_RADIATOR',title:'Отопление · радиатор, AMD/шт.',economy:10000}),
+ Object.freeze({actionType:'HEATING_TOWEL',title:'Отопление · полотенцесушитель, AMD/шт.',economy:10000}),
+ Object.freeze({actionType:'HEATING_FLOOR',title:'Отопление · тёплый пол, AMD/пог. м',economy:600}),
+ Object.freeze({actionType:'HEATING_RISER',title:'Отопление · стояк, пара труб на этаж',economy:20000}),
+ Object.freeze({actionType:'HEATING_COLLECTOR_BASE',title:'Отопление · коллектор (до 5 выходов)',economy:25000}),
+ Object.freeze({actionType:'HEATING_COLLECTOR_EXTRA',title:'Отопление · каждый выход сверх 5',economy:5000})
+]);
+export const isHeatingPriceAction=action=>HEATING_RATE_RULES.some(x=>x.actionType===action);
+const ACTIONS=Object.freeze(['WATER','SEWER','CHASING','FIXTURE_INSTALL',...HEATING_RATE_RULES.map(x=>x.actionType)]);
 export function pricebookProfile(book,tariff){
  const code=String(tariff||'').trim().toUpperCase();
  const fallback=DEFAULT_TARIFF_PROFILES[code];

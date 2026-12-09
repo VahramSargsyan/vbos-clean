@@ -167,3 +167,24 @@ test('one shared rate dropdown renders exactly one editor for every global actio
  state.saving=true;assert.match(render(),/data-est-price-card-select disabled/);
  state.selectedCardKey='missing';assert.match(render(),/value="GLOBAL:WATER" selected/);
 });
+
+test('heating price rules reuse owner pricing and reject wrong scope or hidden card before DB access',async()=>{
+ const {HEATING_RATE_RULES}=await import('../public/estimate-pricebook.mjs');
+ assert.equal(HEATING_RATE_RULES.length,6);
+ const rule={scopeType:'GLOBAL_ACTION',actionType:'HEATING_FLOOR',cardKey:'',economyBaseAMD:'800',standardFloorAMD:'1200',vipFloorAMD:null,revision:3};
+ assert.equal(resolveEstimatorUnitPrice({rules:[rule]},{actionType:'HEATING_FLOOR',tariff:'STANDARD_PLUS',legacyEconomy:600}).price,'1200');
+ const base={actionType:'HEATING_FLOOR',scopeType:'GLOBAL_ACTION',cardKey:'',economyBaseAMD:'800',revision:0};
+ const pool={connect:async()=>{throw Error('unexpected DB access');}};
+ for(const change of [{scopeType:'CARD_ACTION',cardKey:'WC'},{cardKey:'WC'},{economyBaseAMD:'-1'},{actionType:'HEATING_UNKNOWN'}]){
+  await assert.rejects(estimatorPricebookAction({pool,type:'estimator_price_save',p:{...base,...change},key:'synthetic',AppError:ApiError}),e=>e.status===400);
+ }
+});
+test('heating dropdown is visible only with migration capability and uses agreed defaults',async()=>{
+ const module=await import('../public/estimate-pricebook.mjs');
+ const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+ const a=ui.indexOf('function estimatorPricebookSnapshot(){'),b=ui.indexOf('async function estimatorSubmitPrice(',a);
+ const state={loaded:true,profiles:book.profiles,rules:[],module,selectedCardKey:'GLOBAL:HEATING_FLOOR',saving:false,heatingPricingReady:true};
+ const render=runInNewContext(ui.slice(a,b)+'\nestimatorPriceEditorMarkup;',{estimatorPriceState:state,plumbingUI:{module:{listPlumbingItems,estimatorLegacyEconomyPrice}},estimatorCardCatalog:()=>[],estimateAMD:String,esc:v=>String(v??'')});
+ const html=render();assert.match(html,/value="GLOBAL:HEATING_FLOOR" selected/);assert.match(html,/data-est-price-save="HEATING_FLOOR"/);assert.match(html,/Справка: 600/);
+ state.heatingPricingReady=false;assert.doesNotMatch(render(),/HEATING_FLOOR/);
+});

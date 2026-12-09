@@ -1160,7 +1160,7 @@ async function estimatorSubmitCard(type,payload){
 
 // EST-PRICES-01. Owner-wide Estimate pricebook is separate from owner-per-quote prices.
 var estimatorPriceState={loaded:false,loading:false,error:'',profiles:[],rules:[],
- module:null,selectedCardKey:'WC',requestKey:null,saving:false};
+ module:null,selectedCardKey:'WC',requestKey:null,saving:false,heatingPricingReady:false};
 function estimatorPricebookSnapshot(){
  return {profiles:estimatorPriceState.profiles,rules:estimatorPriceState.rules};
 }
@@ -1177,6 +1177,7 @@ async function loadEstimatorPricebook(force=false){
   estimatorPriceState.module=module;
   estimatorPriceState.profiles=response.profiles;
   estimatorPriceState.rules=response.rules;
+  estimatorPriceState.heatingPricingReady=response.heatingPricingReady===true;
   estimatorPriceState.loaded=true;
  }catch(error){
   estimatorPriceState.error=String(error?.message||error);
@@ -1193,14 +1194,15 @@ function estimatorPriceRule(actionType,cardKey=''){
 function estimatorPriceRowMarkup(actionType,cardKey,title){
  const scope=actionType==='FIXTURE_INSTALL'?'CARD_ACTION':'GLOBAL_ACTION';
  const rule=estimatorPriceRule(actionType,cardKey),book=estimatorPricebookSnapshot();
- const isCard=scope==='CARD_ACTION',ref=plumbingUI.module?.estimatorLegacyEconomyPrice(actionType,cardKey)??null;
- const bookModule=estimatorPriceState.module;
+ const isCard=scope==='CARD_ACTION',bookModule=estimatorPriceState.module;
+ const heatingRef=bookModule.HEATING_RATE_RULES?.find(x=>x.actionType===actionType)?.economy;
+ const ref=heatingRef??(cardKey==='BAXI'&&estimatorPriceState.heatingPricingReady?30000:plumbingUI.module?.estimatorLegacyEconomyPrice(actionType,cardKey)??null);
  const panel=(tariff)=>{
   const data=bookModule.resolveEstimatorUnitPrice(book,{actionType,cardKey,tariff,
    legacyEconomy:ref,legacyPriceMode:'NOT_CONFIGURED'});
   return data.price===null?'Не настроена':estimateAMD(data.price)+
    (data.floorEffective?' · минимум':'')+
-   (data.origin==='LEGACY_REFERENCE'?' · историческая':'');
+   (data.origin==='LEGACY_REFERENCE'?(heatingRef!==undefined?' · базовая норма':' · историческая'):'');
  };
  const val=(v)=>v===null||v===undefined?'':String(v);
  const makeInput=(name,label,value,placeholder='')=>'<label>'+esc(label)+
@@ -1241,8 +1243,9 @@ function estimatorPriceEditorMarkup(){
   {key:'GLOBAL:SEWER',actionType:'SEWER',cardKey:'',title:'Монтаж канализации · AMD/точка'},
   {key:'GLOBAL:CHASING',actionType:'CHASING',cardKey:'',title:'Штробление · AMD/м'},
   ...(plumbingUI.module?.listPlumbingItems(estimatorCardCatalog())||[]).map(x=>({
-   key:x.cardKey,actionType:'FIXTURE_INSTALL',cardKey:x.cardKey,title:'Установка: '+x.displayName
-  }))
+   key:x.cardKey,actionType:'FIXTURE_INSTALL',cardKey:x.cardKey,title:'Установка: '+(state.heatingPricingReady&&x.cardKey==='BAXI'?'BAXI':x.displayName)
+  })),
+  ...(state.heatingPricingReady?(state.module.HEATING_RATE_RULES||[]).map(x=>({key:'GLOBAL:'+x.actionType,actionType:x.actionType,cardKey:'',title:x.title})):[]
  ];
  const selected=options.find(x=>x.key===state.selectedCardKey)||options[0];
  state.selectedCardKey=selected.key;
@@ -1267,7 +1270,7 @@ async function estimatorSubmitPrice(type,payload){
   if(!result.saved)throw Error('Сервер не подтвердил сохранение цены.');
   estimatorPriceState.requestKey=null;
   estimatorPriceState.loaded=false;
-  plumbingWizard.preview=null;plumbingWizard.pricedResult=null;plumbingWizard.step=1;
+  plumbingWizard.preview=null;plumbingWizard.pricedResult=null;plumbingWizard.heatPreview=null;plumbingWizard.heatMaterialSnapshot=null;plumbingWizard.combinedQuotePrices={};plumbingWizard.step=1;
   await loadEstimatorPricebook(true);
   if(!estimatorPriceState.loaded)throw Error(estimatorPriceState.error||'Не удалось проверить сохранённый прайс.');
   message('Прайс сохранён в PostgreSQL. Новые расчёты будут учитывать изменение.');
