@@ -138,7 +138,7 @@ export async function resolveEstimateLineLinks(db,lines,previous,E,batches=[]){
    if(row.domain==='heating'||row.kind==='MATERIAL'){
     const {relink,...rest}=line;
     if(prior){
-     if(line.unit!==row.unit||relink||line.serviceId&&line.serviceId!==prior.service_id)bad(E,'Историческую единицу или связь менять нельзя.',409);
+     if(line.unit!==row.unit||row.kind==='MATERIAL'&&!row.manual&&line.description!==row.description||relink||line.serviceId&&line.serviceId!==prior.service_id)bad(E,'Историческое название материала, единицу или связь менять нельзя.',409);
      if(row.domain==='heating'&&(!prior.service_id||!prior.service_snapshot||prior.service_id!==row.serviceId))bad(E,'Историческая связь отопления повреждена.',409);
      out.push({...rest,actionCode:row.domain==='heating'?row.serviceSnapshot.actionCode:null,serviceId:prior.service_id||null,serviceSnapshot:prior.service_snapshot||null});
     }else{

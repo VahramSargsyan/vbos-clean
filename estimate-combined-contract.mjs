@@ -41,8 +41,14 @@ const heatingAction=key=>Object.hasOwn(heatingServices,key)?'HEATING_'+key:null;
 export function combinedSnapshotDigest(snapshot){return digest(snapshot);}
 export function validateCombinedSnapshot(snapshot,hash){
  inspectCombinedEstimateCandidate({status:'CANDIDATE_ONLY',transferAllowed:false,committed:false,snapshot,digest:hash});
- if(!['ECONOM','STANDARD_PLUS','VIP'].includes(snapshot.tariff)||!object(snapshot.heatingSelection)||!object(snapshot.heatingConfig)||typeof snapshot.includeMaterials!=='boolean'||snapshot.rows.length>50)fail('SNAPSHOT_SHAPE');
+ const addition=snapshot.origin==='CATALOG_ADDITION';
+ if(addition){
+  if(snapshot.tariff!==null||snapshot.includeMaterials!==true||snapshot.rows.length!==1||!object(snapshot.heatingSelection)||Object.keys(snapshot.heatingSelection).length||!object(snapshot.heatingConfig)||Object.keys(snapshot.heatingConfig).length)fail('CATALOG_ADDITION');
+  const row=snapshot.rows[0];
+  if(row.kind!=='MATERIAL'||row.domain!=='material'||row.manual!==false||row.catalogQuantity!==row.quantity||row.plumbingQuantity!=='0.000'||row.heatingQuantity!=='0.000'||row.unitPriceAMD!==null||row.totalAMD!==null)fail('CATALOG_ADDITION');
+ }else if(snapshot.origin!==undefined||!['ECONOM','STANDARD_PLUS','VIP'].includes(snapshot.tariff)||!object(snapshot.heatingSelection)||!object(snapshot.heatingConfig)||typeof snapshot.includeMaterials!=='boolean'||snapshot.rows.length>50)fail('SNAPSHOT_SHAPE');
  for(const row of snapshot.rows){
+  if(!addition&&row.catalogQuantity!==undefined)fail('CATALOG_ADDITION');
   if(row.kind==='WORK'&&row.domain==='heating'){
    const rule=heatingServices[row.cardKey];
    if(!rule||row.sourceAction!==heatingAction(row.cardKey)||row.unit!==rule.quoteUnit||!row.quoteKey.startsWith('H:'))fail('HEATING_ORIGIN');
@@ -82,7 +88,7 @@ export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourc
   return {actionCode:rule.action,serviceId:service.service_id,serviceSnapshot:{serviceId:service.service_id,serviceName:service.service_name,category:service.category,actionCode:service.action_code,defaultUnit:service.default_unit,source}};
  }
  if(row.kind==='MATERIAL'){
-  if(line.serviceId||line.relink||line.unit!==row.unit)bad('Единица или связь материала изменена.');
+  if(line.serviceId||line.relink||line.unit!==row.unit||!row.manual&&line.description!==row.description)bad('Название, единица или связь материала изменена.');
   if(!row.manual){
    const a=(await db.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1 FOR SHARE')).rows[0];
    if(a?.phase!=='CLEAN'||!(/^[a-f0-9]{64}$/.test(a.snapshot_sha256??''))||!(/^[a-f0-9]{64}$/.test(a.fence_receipt_sha256??'')))bad('Каталог материалов не подтверждён.',503);

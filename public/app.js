@@ -1497,18 +1497,29 @@ function estimateUsedBatches(editor){
  return (editor.calculationBatches||[]).filter(b=>used.has(b.id));
 }
 function estimateLinkSupported(line){return line.calculation&&['FIXTURE_INSTALL','WATER','SEWER'].includes(line.calculation.sourceAction);}
+function estimateCatalogPickerMarkup(editor){
+ const picker=estimateUI.materialPicker;
+ if(!picker||picker.editor!==editor)return '';
+ if(picker.loading)return '<p role="status">Загружаю каталог материалов…</p>';
+ return '<section class="card" aria-label="Добавить материал из каталога">'+
+  '<label>Материал<select name="estCatalogMaterial"><option value="">Выбери материал</option>'+picker.snapshot.items.filter(x=>typeof x.name==='string'&&x.name.length<=240&&typeof x.base_unit==='string'&&x.base_unit.length<=24).map(x=>'<option value="'+esc(x.material_id)+'">'+esc(x.name)+' · '+esc(x.base_unit)+' · '+esc(x.material_id)+'</option>').join('')+'</select></label>'+
+  '<label>Количество<input name="estCatalogQuantity" value="1" inputmode="decimal" maxlength="10"></label>'+
+  '<p class="muted small">Цена заполняется в смете. Стандартные рецепты не меняются.</p>'+
+  '<button type="button" data-estimate-catalog-confirm>Добавить выбранный материал</button><button type="button" data-estimate-catalog-cancel>Закрыть</button></section>';
+}
 function estimateLineContextMarkup(line,i,readonly=false){
  if(!line.calculation)return '';
  const c=line.calculation;
  return '<p class="muted small">Исходная карточка: '+esc(c.cardKey)+' · действие: '+esc(c.sourceAction)+
   (line.actionCode?' · '+esc(line.actionCode):'')+' · исходный объём '+esc(c.original.quantity)+' '+esc(c.original.unit)+'</p>'+
+  ((line.kind==='MATERIAL'&&line.calculation?.sourceAction==='COMBINED_MATERIAL'&&/^M:ID:MAT-\d{4}-\d{4,12}$/.test(line.calculation.quoteKey||''))?'<p class="small">Материал: '+esc(c.quoteKey.slice(5))+'</p>':'')+
   (line.serviceId?'<p class="small">Услуга: '+esc(line.serviceSnapshot?.serviceName||line.serviceId)+' · '+esc(line.serviceId)+'</p>':
    (estimateLinkSupported(line)?'<p class="muted small">Связь не установлена; название услуги не угадывается.</p>':''))+
   (!readonly&&estimateLinkSupported(line)?'<label>Услуга · точный SRV ID (необязательно)<input name="estService_'+i+'" maxlength="100" value="'+esc(line.serviceId||'')+'" placeholder="SRV-YYYY-NNNN"></label>'+
    '<label><input type="checkbox" name="estRelink_'+i+'"'+(line.relink?' checked':'')+'> Обновить связь из карточки при сохранении</label>':'');
 }
 function estimateBatchesMarkup(batches,readonly=false){
- return (batches||[]).map((b,i)=>'<details class="card"><summary>Исходный расчёт '+(i+1)+' · '+esc(b.inputSnapshot.tariff)+'</summary>'+
+ return (batches||[]).map((b,i)=>'<details class="card"><summary>Исходный расчёт '+(i+1)+' · '+esc(b.inputSnapshot.origin==='CATALOG_ADDITION'?'Дополнительный материал из каталога':b.inputSnapshot.tariff)+'</summary>'+
   '<p class="muted small">Снимок параметров на момент переноса. Изменение справочников не пересчитывает эту смету.</p>'+
   '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(b.inputSnapshot,null,2))+'</pre>'+
   (!readonly&&b.mode==='BATCH'?'<button type="button" data-estimate-restore-input="'+esc(b.id)+'">Открыть параметры для нового расчёта</button>':'')+'</details>').join('');
@@ -1577,10 +1588,10 @@ function estimateView(lead){
    '<p class="muted small">Для согласования нужен завершённый лид со связанным клиентом, его объектом и полностью оценённая смета. Сначала сохрани последние изменения сметы.</p>')+'</section>';
  const lineForms=editor.lines.map((line,i)=>
   '<div class="card"><strong>Позиция '+(i+1)+'</strong>'+estimateLineContextMarkup(line,i)+
-  '<label>Тип<select name="estKind_'+i+'"><option value="WORK"'+(line.kind==='WORK'?' selected':'')+'>Работа</option><option value="MATERIAL"'+(line.kind==='MATERIAL'?' selected':'')+'>Материал</option></select></label>'+
-  '<label>Наименование<input name="estDescription_'+i+'" maxlength="240" required value="'+esc(line.description)+'"></label>'+
+  '<label>Тип<select name="estKind_'+i+'"'+((line.kind==='MATERIAL'&&line.calculation?.sourceAction==='COMBINED_MATERIAL'&&/^M:ID:MAT-\d{4}-\d{4,12}$/.test(line.calculation.quoteKey||''))?' disabled':'')+'><option value="WORK"'+(line.kind==='WORK'?' selected':'')+'>Работа</option><option value="MATERIAL"'+(line.kind==='MATERIAL'?' selected':'')+'>Материал</option></select></label>'+
+  '<label>Наименование<input name="estDescription_'+i+'" maxlength="240" required'+((line.kind==='MATERIAL'&&line.calculation?.sourceAction==='COMBINED_MATERIAL'&&/^M:ID:MAT-\d{4}-\d{4,12}$/.test(line.calculation.quoteKey||''))?' readonly':'')+' value="'+esc(line.description)+'"></label>'+
   '<label>Количество<input type="text" inputmode="decimal" name="estQuantity_'+i+'" required value="'+esc(line.quantity)+'" placeholder="1 или 1.250"></label>'+
-  '<label>Единица<input name="estUnit_'+i+'" maxlength="24" required value="'+esc(line.unit)+'"></label>'+
+  '<label>Единица<input name="estUnit_'+i+'" maxlength="24" required'+((line.kind==='MATERIAL'&&line.calculation?.sourceAction==='COMBINED_MATERIAL'&&/^M:ID:MAT-\d{4}-\d{4,12}$/.test(line.calculation.quoteKey||''))?' readonly':'')+' value="'+esc(line.unit)+'"></label>'+
   '<label>Цена за единицу, AMD (можно оставить пустой)<input type="text" inputmode="numeric" name="estPrice_'+i+'" value="'+esc(line.unitPriceAMD??'')+'" placeholder="Не оценено"></label>'+
   '<button type="button" class="compact" data-estimate-remove="'+i+'">Удалить позицию из черновика</button></div>').join('');
  return '<section class="card"><h3>Внутренняя смета · черновик</h3>'+
@@ -1595,6 +1606,7 @@ function estimateView(lead){
   '<label>Примечание<textarea name="notes" maxlength="4000">'+esc(editor.notes)+'</textarea></label>'+
   lineForms+
   '<button type="button" data-estimate-add class="compact"'+(editor.lines.length>=50?' disabled':'')+'>+ Добавить работу или материал</button>'+
+  (typeof estimatorPriceState!=='undefined'&&estimatorPriceState.combinedEstimateReady?'<button type="button" data-estimate-catalog-open class="compact"'+(editor.lines.length>=50?' disabled':'')+'>+ Материал из каталога</button>'+estimateCatalogPickerMarkup(editor):'')+
   '<p class="muted small">Цена только вручную. При сохранении предыдущая версия остаётся в истории базы. НДС/скидки/оплата не рассчитываются.</p>'+
   '<button type="submit" class="primary wide">Сохранить изменения сметы</button></form></section>'+acceptPanel;
 }
@@ -4580,6 +4592,46 @@ $('#content').addEventListener('click',async e=>{
   estimateCaptureForm();const s=b.inputSnapshot;const w=plumbingNewWizard();
   for(const k of ['tariff','cards','config','includeMaterials','useFixedPrices','chasing','chasingMeters','chasingPrice','extraMaterials','extraMaterialsAmount','extraMaterialsNote'])if(Object.hasOwn(s,k))w[k]=JSON.parse(JSON.stringify(s[k]));
   plumbingWizard=w;plumbingDraftPanelOpen=true;estimatorSubtab='calculator';render();plumbingScrollToActiveStep();return;
+ }
+ const catalogOpen=e.target.closest('button[data-estimate-catalog-open]');
+ if(catalogOpen){
+  const editor=estimateUI.editor,estimate=estimateUI.result?.estimate;
+  if(!editor||estimate?.status!=='draft'||editor.lines.length>=50||!estimatorPriceState.combinedEstimateReady)return;
+  const picker={editor,loading:true,snapshot:null};
+  try{
+   estimateCaptureForm();estimateUI.materialPicker=picker;render();
+   const module=await import('/estimate-heating-view.mjs');
+   const snapshot=await module.loadCombinedMaterialSnapshot(api,{});
+   if(estimateUI.materialPicker!==picker||estimateUI.editor!==editor||estimateUI.result?.estimate!==estimate)return;
+   if(snapshot.authority!=='CLEAN')throw Error('Каталог материалов недоступен для записи.');
+   picker.snapshot=snapshot;picker.loading=false;
+   if($('#estimateDraftEditor')){estimateCaptureForm();render();}
+  }catch(err){if(estimateUI.materialPicker===picker&&estimateUI.editor===editor){estimateCaptureForm();estimateUI.materialPicker=null;render();message(String(err.message||err),true);}}
+  return;
+ }
+ if(e.target.closest('button[data-estimate-catalog-cancel]')){
+  estimateCaptureForm();estimateUI.materialPicker=null;render();return;
+ }
+ const catalogConfirm=e.target.closest('button[data-estimate-catalog-confirm]');
+ if(catalogConfirm){
+  try{
+   const picker=estimateUI.materialPicker,editor=estimateUI.editor,estimate=estimateUI.result?.estimate,form=$('#estimateDraftEditor');
+   if(catalogConfirm.disabled||!picker?.snapshot||picker.editor!==editor||estimate?.status!=='draft'||!form||!estimatorPriceState.combinedEstimateReady)return;
+   estimateCaptureForm();
+   const materialId=form.elements.namedItem('estCatalogMaterial').value,quantity=form.elements.namedItem('estCatalogQuantity').value;
+   const fingerprint=JSON.stringify({lines:editor.lines,batches:estimateUsedBatches(editor),title:editor.title,notes:editor.notes});
+   catalogConfirm.disabled=true;
+   try{
+    const projection=await import('/estimate-combined-projection.mjs');
+    const prepared=await projection.prepareCatalogMaterialAppend({materialId,quantity,snapshot:picker.snapshot,existingLines:editor.lines,usedBatches:estimateUsedBatches(editor)});
+    if(estimateUI.editor!==editor||estimateUI.result?.estimate!==estimate||estimateUI.materialPicker!==picker||form!==$('#estimateDraftEditor')||!estimatorPriceState.combinedEstimateReady)return;
+    estimateCaptureForm();
+    if(fingerprint!==JSON.stringify({lines:editor.lines,batches:estimateUsedBatches(editor),title:editor.title,notes:editor.notes})||materialId!==form.elements.namedItem('estCatalogMaterial').value||quantity!==form.elements.namedItem('estCatalogQuantity').value)throw Error('Данные изменились. Проверь и повтори добавление.');
+    editor.calculationBatches??=[];editor.calculationBatches.push(prepared.batch);editor.lines.push(...prepared.lines);
+    estimateUI.materialPicker=null;render();message('Материал добавлен в черновик. Укажи цену и сохрани смету.');
+   }finally{catalogConfirm.disabled=false;}
+  }catch(err){message(String(err.message||err).includes('MATERIAL_ALREADY_PRESENT')?'Этот материал уже есть в смете. Измени количество существующей строки.':String(err.message||err),true);}
+  return;
  }
  const addLine=e.target.closest('button[data-estimate-add]');
  if(addLine){

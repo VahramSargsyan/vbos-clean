@@ -197,6 +197,25 @@ try{
  const noVariant=mkRecipe([{cardKey:'BAXI',materials:[mat]}]);assert.equal((await req(recipePreview,{packet:noVariant})).body.rows[0].status,'conflict');
  const mismatchRecipe=mkRecipe([{cardKey:firstCard,materials:[{...mat,unit:'м'}]}]);assert.equal((await req(recipePreview,{packet:mismatchRecipe})).body.rows[0].status,'conflict');
  console.log('CARD_RECIPE_REAL_HTTP_PG17_AUTH_PREVIEW_ATOMIC_APPEND_REPLAY_ROLLBACK_PASS');
+ // Actual PG catalog identity validation for the new draft-material projection.
+ const {prepareCatalogMaterialAppend}=await import('../public/estimate-combined-projection.mjs');
+ const {verifyCombinedNewLineTx,validateCombinedSnapshot}=await import('../estimate-combined-contract.mjs');
+ const {webcrypto}=await import('node:crypto');
+ const catalogRead=await req('/api/estimator/materials?limit=100&status=active');
+ assert.equal(catalogRead.status,200);
+ const addition=await prepareCatalogMaterialAppend({materialId:mid,quantity:'2.125',snapshot:catalogRead.body},webcrypto);
+ const additionRow=addition.batch.inputSnapshot.rows[0],additionLine=addition.lines[0];
+ validateCombinedSnapshot(addition.batch.inputSnapshot,addition.batch.snapshotSha256);
+ class CatalogTestError extends Error{constructor(status,message){super(message);this.status=status;}}
+ await db.query('BEGIN');
+ try{
+  assert.equal((await verifyCombinedNewLineTx(db,additionRow,additionLine,CatalogTestError,async()=>{throw Error('Unexpected service read');})).serviceId,null);
+  await assert.rejects(()=>verifyCombinedNewLineTx(db,additionRow,{...additionLine,unit:'м'},CatalogTestError),e=>e.status===409);
+  await assert.rejects(()=>verifyCombinedNewLineTx(db,additionRow,{...additionLine,description:'Different material'},CatalogTestError),e=>e.status===409);
+  await db.query("UPDATE public.mvp_material_identities SET status='archived' WHERE material_id=$1",[mid]);
+  await assert.rejects(()=>verifyCombinedNewLineTx(db,additionRow,additionLine,CatalogTestError),e=>e.status===409);
+ }finally{await db.query('ROLLBACK');}
+ console.log('ESTIMATE_CATALOG_ADDITION_REAL_PG_ID_UNIT_NAME_ARCHIVE_PASS');
  // Synthetic fixture only: authority must block even replay and preview.
  await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
  assert.equal((await req(pp,{packet:p})).status,409);assert.equal((await req(cp,confirm)).status,409);

@@ -44,7 +44,7 @@ function validateLine(r){
  if(r.totalAMD!==(price===null?null:decimal(qty*BigInt(price))))fail('TOTAL_MISMATCH');
  if(r.kind==='MATERIAL'){
   if(r.materialId!==null&&!mat.test(r.materialId))fail('MATERIAL_ID');
-  if(milli(r.plumbingQuantity)+milli(r.heatingQuantity)!==qty)fail('MATERIAL_CONTRIBUTION');
+  if(milli(r.plumbingQuantity)+milli(r.heatingQuantity)+milli(r.catalogQuantity??'0')!==qty)fail('MATERIAL_CONTRIBUTION');
  }
 }
 function heatingLink(key,unit,services,bindings){
@@ -126,6 +126,9 @@ export async function prepareCombinedDraftAppend(input,usedBatches=[],cryptoProv
  const {snapshot,blockers}=buildCombinedSnapshot(input);
  const hard=blockers.filter(x=>x!=='UNPRICED_LINES');
  if(hard.length)fail(hard.join(', '));
+ return appendSnapshot(snapshot,usedBatches,cryptoProvider);
+}
+async function appendSnapshot(snapshot,usedBatches,cryptoProvider){
  if(!Array.isArray(usedBatches)||usedBatches.length>=50||!cryptoProvider?.subtle||typeof cryptoProvider.randomUUID!=='function')fail('TRANSFER_CONTEXT');
  const hash=await cryptoProvider.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(stable(snapshot))));
  const snapshotSha256=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
@@ -135,4 +138,25 @@ export async function prepareCombinedDraftAppend(input,usedBatches=[],cryptoProv
   ...(row.domain==='heating'?{serviceId:row.serviceId,serviceSnapshot:row.serviceSnapshot,actionCode:row.serviceSnapshot.actionCode}:{}),
   calculation:{batchId:batch.id,cardKey:row.kind==='MATERIAL'?'SPECIAL:COMBINED_MATERIAL':row.cardKey,sourceAction:row.sourceAction,quoteKey:row.quoteKey,original:{description:row.description,quantity:String(row.quantity),unit:row.unit,unitPriceAMD:row.unitPriceAMD,priceMode:row.priceMode??''}}}));
  return {batch,lines};
+}
+
+export function estimateCatalogMaterialId(line,batches=[]){
+ const c=line?.calculation;
+ if(line?.kind!=='MATERIAL'||c?.sourceAction!=='COMBINED_MATERIAL')return null;
+ const b=batches.find(x=>x.id===c.batchId&&x.mode==='COMBINED_V1');
+ const row=b?.inputSnapshot?.rows?.find(x=>x.quoteKey===c.quoteKey);
+ return row&&!row.manual&&mat.test(row.materialId??'')?row.materialId:null;
+}
+// Explicit individual addition; no artificial tariff or heating/plumbing volumes.
+export async function prepareCatalogMaterialAppend({materialId,quantity='1',snapshot,existingLines=[],usedBatches=[]},cryptoProvider=globalThis.crypto){
+ if(snapshot?.authority!=='CLEAN'||!Array.isArray(snapshot.items)||!Array.isArray(existingLines)||!Array.isArray(usedBatches)||!mat.test(materialId??''))fail('CATALOG_AUTHORITY');
+ const found=snapshot.items.filter(x=>x.material_id===materialId);
+ if(found.length!==1||found[0].status!=='active')fail('MATERIAL_ID_REQUIRED');
+ if(existingLines.some(l=>estimateCatalogMaterialId(l,usedBatches)===materialId))fail('MATERIAL_ALREADY_PRESENT');
+ if(existingLines.length>=50)fail('ESTIMATE_LINE_LIMIT');
+ const item=found[0],q=decimal(milli(String(quantity).replace(',','.')));
+ const row={kind:'MATERIAL',domain:'material',sourceAction:'COMBINED_MATERIAL',quoteKey:'M:ID:'+materialId,materialId,description:item.name,unit:item.base_unit,quantity:q,plumbingQuantity:'0.000',heatingQuantity:'0.000',catalogQuantity:q,unitPriceAMD:null,totalAMD:null,manual:false,ownerOverride:true,priceConflict:false};
+ validateLine(row);
+ const addition=stable({version:COMBINED_ESTIMATE_VERSION,origin:'CATALOG_ADDITION',tariff:null,heatingSelection:{},heatingConfig:{},includeMaterials:true,rows:[row],totals:{laborAMD:'0.000',materialsAMD:'0.000',totalAMD:'0.000',unpriced:1},blockers:['UNPRICED_LINES']});
+ return appendSnapshot(addition,usedBatches,cryptoProvider);
 }

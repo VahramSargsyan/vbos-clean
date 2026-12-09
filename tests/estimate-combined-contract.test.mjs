@@ -154,3 +154,23 @@ test('collector quote includes all six confirmed starting materials and resolves
  validateCombinedSnapshot(quote.batch.inputSnapshot,quote.batch.snapshotSha256);
  await assert.rejects(()=>prepareCombinedDraftAppend({...input,heat,services:[svc],materialSnapshot:{items:items.slice(1),prices}},[],webcrypto),/MATERIAL_ID_REQUIRED/);
 });
+
+import {prepareCatalogMaterialAppend,estimateCatalogMaterialId} from '../public/estimate-combined-projection.mjs';
+test('catalog addition has independent origin, blank price, exact canonical ID and no fake heating quantities',async()=>{
+ const materialId='MAT-2099-9021',snapshot={authority:'CLEAN',items:[{material_id:materialId,name:'Синтетический фитинг',base_unit:'шт',status:'active'}]};
+ const args={materialId,quantity:'2,125',snapshot};
+ const {batch,lines}=await prepareCatalogMaterialAppend(args,webcrypto);
+ const row=batch.inputSnapshot.rows[0];
+ assert.equal(batch.inputSnapshot.origin,'CATALOG_ADDITION');
+ assert.equal(batch.inputSnapshot.tariff,null);assert.equal(row.catalogQuantity,'2.125');
+ assert.equal(row.heatingQuantity,'0.000');assert.equal(row.plumbingQuantity,'0.000');
+ assert.equal(lines[0].unitPriceAMD,null);assert.equal(estimateCatalogMaterialId(lines[0],[batch]),materialId);
+ assert.equal(batch.snapshotSha256,combinedSnapshotDigest(batch.inputSnapshot));
+ validateCombinedSnapshot(batch.inputSnapshot,batch.snapshotSha256);
+ await assert.rejects(()=>prepareCatalogMaterialAppend({...args,existingLines:lines,usedBatches:[batch]},webcrypto),/MATERIAL_ALREADY_PRESENT/);
+ await assert.rejects(()=>prepareCatalogMaterialAppend({...args,snapshot:{...snapshot,authority:'BLOCKED'}},webcrypto),/CATALOG_AUTHORITY/);
+ await assert.rejects(()=>prepareCatalogMaterialAppend({...args,snapshot:{...snapshot,items:[]}},webcrypto),/MATERIAL_ID_REQUIRED/);
+ await assert.rejects(()=>prepareCatalogMaterialAppend({...args,quantity:'0'},webcrypto),/QUANTITY_LIMIT/);
+ const forged=structuredClone(batch.inputSnapshot);forged.rows[0].heatingQuantity='2.125';forged.rows[0].catalogQuantity='0.000';
+ assert.throws(()=>validateCombinedSnapshot(forged,combinedSnapshotDigest(forged)),/CATALOG_ADDITION/);
+});
