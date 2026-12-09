@@ -88,7 +88,7 @@ export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelectio
  // Persist only selected source inputs/line origins, not the entire catalog.
  const snapshot=stable({version:COMBINED_ESTIMATE_VERSION,tariff,heatingSelection,heatingConfig,includeMaterials,tariffProfile:heat.tariffProfile,
   plumbingInputs:plumbingInput===null?null:{cards:plumbingInput.cards??[],chasing:plumbingInput.chasing??false,chasingMeters:plumbingInput.chasingMeters??null,chasingPrice:plumbingInput.chasingPrice??null,extraMaterials:plumbingInput.extraMaterials??false,extraMaterialsAmount:plumbingInput.extraMaterialsAmount??null,extraMaterialsNote:plumbingInput.extraMaterialsNote??null,applyFixedReferencePrices:plumbingInput.applyFixedReferencePrices??false,sourcePackageSha256:plumbing.sourcePackageSha256},
-  quotePrices,rows,totals:{laborAMD:quote.knownLaborAMD,materialsAMD:quote.knownMaterialsAMD,totalAMD:quote.knownTotalAMD,unpriced:quote.unpriced},blockers});
+  recipeRevisions:heat.recipeRevisions??[],quotePrices,rows,totals:{laborAMD:quote.knownLaborAMD,materialsAMD:quote.knownMaterialsAMD,totalAMD:quote.knownTotalAMD,unpriced:quote.unpriced},blockers});
  const serialized=JSON.stringify(snapshot);
  if(serialized.length>120000)fail('SNAPSHOT_LIMIT');
  return {snapshot,blockers};

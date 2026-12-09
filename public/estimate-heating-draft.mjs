@@ -51,18 +51,54 @@ function deviceRecipe(row){
 export function collectorDraftMaterials(){
  return [m(pipe(32),6,'м'),m('Американка 32×32 ППР–ВР гайковая',2),m('Бачок 32',2),m('Вентиль ППР 32',2),m(elbow(32,90),11),m('Тройник 32×32×32',2)];
 }
+// Separate, immutable recipe keys for each editable full node variant.
+// These are recipe identities, not new service IDs or selectable extra appliances.
+export function heatingRecipeKey(row){
+ if(row.cardKey==='COLLECTOR')return 'HEAT_COLLECTOR';
+ if(!['BAXI','SEC','SECL','PS'].includes(row.cardKey))fail('CARD_NOT_SUPPORTED');
+ const valves=options(row.valves,['ppr','metal']),mount=options(row.mount,['external','hidden']);
+ const pos=row.cardKey==='PS'?'_'+options(row.position,['last','middle']).toUpperCase():'';
+ return 'HEAT_'+row.cardKey+'_'+valves.toUpperCase()+'_'+mount.toUpperCase()+pos;
+}
+const recipeVariants=[];
+for(const cardKey of ['BAXI','SEC','SECL','PS'])for(const valves of ['ppr','metal'])for(const mount of ['external','hidden'])for(const position of cardKey==='PS'?['last','middle']:['last']){
+ const row={cardKey,valves,mount,position};
+ const label=({BAXI:'BAXI',SEC:'Радиатор SEC',SECL:'Радиатор SECL',PS:'Полотенцесушитель'})[cardKey]+' · '+(valves==='ppr'?'ППР':'металл')+' · '+(mount==='external'?'наружный':'скрытый')+(cardKey==='PS'?' · '+(position==='last'?'последний':'промежуточный'):'');
+ recipeVariants.push({key:heatingRecipeKey(row),label,row});
+}
+recipeVariants.push({key:'HEAT_COLLECTOR',label:'Коллектор · стандарт',row:{cardKey:'COLLECTOR'}});
+export function heatingRecipeDefinitions(){
+ return recipeVariants.map(v=>({cardKey:v.key,displayName:v.label,category:'HEATING',unit:'шт',sourceType:'SYSTEM',status:'active',supportsWater:false,supportsSewer:false,supportsInstall:true,waterPoints:0,sewerPoints:0,notes:'Комплект на один узел. Трассы вводятся отдельно.',recipeMode:'SOURCE',revision:0,materialStatus:'READY',materials:(v.row.cardKey==='COLLECTOR'?collectorDraftMaterials():deviceRecipe(v.row)).map(x=>({...x,section:''}))}));
+}
 export function calculateHeatingDraft(input={}){
- const factor=factors[options(input.tariff,Object.keys(factors))],groups=[],totals=new Map();
+ const factor=factors[options(input.tariff,Object.keys(factors))],groups=[],totals=new Map(),revisions=new Map(),overlays=new Map();
+ const allowed=new Set(recipeVariants.map(x=>x.key));
+ for(const r of array(input.heatingRecipes,21)){
+  if(!allowed.has(r?.cardKey)||overlays.has(r.cardKey)||r.status!=='active'||!Number.isInteger(r.revision)||r.revision<0||!['SOURCE','OWNER_OVERRIDE'].includes(r.recipeMode))fail('RECIPE_INVALID');
+  overlays.set(r.cardKey,r);
+ }
+ function recipeFor(row){
+  const cardKey=heatingRecipeKey(row),r=overlays.get(cardKey);
+  revisions.set(cardKey,{cardKey,revision:r?.revision??0,recipeMode:r?.recipeMode??'SOURCE'});
+  if(r?.recipeMode!=='OWNER_OVERRIDE')return row.cardKey==='COLLECTOR'?collectorDraftMaterials():deviceRecipe(row);
+  return array(r.materials,100).map(x=>{
+   if(typeof x?.name!=='string'||!x.name.trim()||x.name.length>120||typeof x.unit!=='string'||!x.unit.trim()||x.unit.length>30)fail('RECIPE_MATERIAL');
+   const q=mm(x.quantity);if(q<=0)fail('RECIPE_QUANTITY');
+   const materialId=x.canonicalMaterialId??x.materialId??null;
+   if(materialId!==null&&!/^MAT-\d{4}-\d{4,12}$/.test(materialId))fail('RECIPE_MATERIAL_ID');
+   return {...m(x.name,q/1000,x.unit),...(materialId?{materialId}:{})};
+  });
+ }
  const work=(key,quantity,unit,rate)=>({key,quantity,unit,rateAMD:rate*factor,totalAMD:Math.round(quantity*rate*factor)});
  function add(key,materials,works=[]){
   groups.push({key,materials,works});
   for(const x of materials){
-   const id=JSON.stringify([x.name,x.unit]),old=totals.get(id);
+   const id=JSON.stringify([x.name,x.unit,x.materialId??null]),old=totals.get(id);
    totals.set(id,{...x,quantity:Math.round(((old?.quantity??0)+x.quantity)*1000)/1000});
   }
  }
  for(const row of array(input.devices)){
-  const quantity=integer(row.quantity,50,1),recipe=deviceRecipe(row);
+  const quantity=integer(row.quantity,50,1),recipe=recipeFor(row);
   add(row.cardKey,recipe.map(x=>({...x,quantity:Math.round(x.quantity*quantity*1000)/1000})),[work(row.cardKey,quantity,'шт',row.cardKey==='BAXI'?30000:10000)]);
  }
  let hiddenMm=0;
@@ -90,10 +126,10 @@ export function calculateHeatingDraft(input={}){
  if(risers)add('RISER',[],[work('RISER',risers,'пара труб на этаж',20000)]);
  for(const row of array(input.collectors)){
   const outlets=integer(row.outlets,100,1);
-  add('COLLECTOR',collectorDraftMaterials(),[work('COLLECTOR',1,'узел',25000+Math.max(0,outlets-5)*5000)]);
+  add('COLLECTOR',recipeFor({cardKey:'COLLECTOR'}),[work('COLLECTOR',1,'узел',25000+Math.max(0,outlets-5)*5000)]);
  }
  const laborAMD=groups.flatMap(x=>x.works).reduce((s,x)=>s+x.totalAMD,0);
  const unresolved=['CATALOG_ID_AND_UNIT_MAPPING','CANONICAL_PRICEBOOK_AND_SERVICE_MAPPING','BAXI_ADAPTER_AND_METAL_VALVE_THREAD','SEC_EXTERNAL_NODE_FIXINGS_NOT_SPECIFIED'];
  // BAXI retains its own agreed diameter recipe; combined system exceptions remain owner-editable.
- return {status:'DRAFT_ONLY',committed:false,transferAllowed:false,tariff:input.tariff,groups,materials:[...totals.values()],laborAMD,unresolved};
+ return {status:'DRAFT_ONLY',committed:false,transferAllowed:false,tariff:input.tariff,groups,materials:[...totals.values()],laborAMD,recipeRevisions:[...revisions.values()],unresolved};
 }

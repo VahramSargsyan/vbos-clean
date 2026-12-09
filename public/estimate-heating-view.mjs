@@ -23,7 +23,7 @@ export function heatingDraftMarkup(){
  '<div data-heat-list="route"></div><button type="button" data-heat-add="route">+ Участок</button>'+
  '<h3>Тёплый пол и стояки</h3><div class="grid">'+input('floorMeters','Тёплый пол, пог. м','0',true)+input('risers','Стояки, пар труб на этаж','0')+'</div>'+
  '<h3>Коллекторы</h3><div data-heat-list="collector"></div><button type="button" data-heat-add="collector">+ Коллектор</button>'+
- '<p class="muted small">Для коллектора пока рассчитываются только работы.</p>'+
+ '<p class="muted small">Для каждого коллектора рассчитывается стандартный комплект материалов.</p>'+
  '<button type="submit" class="primary wide">Рассчитать отопление</button></form><div data-heat-result aria-live="polite"></div></details>';
 }
 function value(root,name){
@@ -122,14 +122,14 @@ export function readCombinedHeatingConfig(form,s){
  return {devices,routes,collectors};
 }
 function strictHeatCount(v){if(!/^\d{1,5}$/.test(String(v)))throw Error('Неверное количество отопления.');return Number(v);}
-export function calculateCombinedHeating(s,c,tariff,includeMaterials=true,pricebook=null){
+export function calculateCombinedHeating(s,c,tariff,includeMaterials=true,pricebook=null,heatingRecipes=[]){
  if(!hasCombinedHeating(s))return null;
  if(!Object.hasOwn(heatTariffs,tariff))throw Error('Неверный общий тариф.');
  const devices=deviceKeys(s).map(({code,key})=>({cardKey:code,quantity:1,...c.devices[key]}));
  const routes=heatRoutes.map(({key,diameter,mount})=>{const r=c.routes[key];return {diameter,mount,meters:r.meters,corners90:strictHeatCount(r.corners90),corners45:strictHeatCount(r.corners45),beams:strictHeatCount(r.beams)};});
  const collectors=c.collectors.map(outlets=>({outlets:strictHeatCount(outlets)}));
  // Calculate approved Economy norms once, then reuse the canonical common tariff profile.
- const result=calculateHeatingDraft({tariff:'ECONOM',devices,routes,collectors,floorMeters:s.floorMeters,risers:s.risers});
+ const result=calculateHeatingDraft({tariff:'ECONOM',devices,routes,collectors,floorMeters:s.floorMeters,risers:s.risers,heatingRecipes});
  if(!result.groups.length)throw Error('Укажи объём отопления или длину магистралей.');
  const profile=pricebookProfile(pricebook,tariff);
  const groups=result.groups.map(g=>({...g,works:g.works.map(w=>{
@@ -201,6 +201,7 @@ export function consolidateCombinedMaterials(heat,plumbingLines,snapshot){
   const key=materialKey(x.name,x.base_unit),list=names.get(key)||[];list.push(x);names.set(key,list);
  }
  function findHeat(x){
+  if(x.materialId){const item=index.get(x.materialId);return item?.base_unit===x.unit&&item.name===x.name?item:null;}
   const mapped=heatingCandidates.find(([name,,,unit])=>x.name===name&&x.unit===unit);
   if(mapped){
    const [,id,name,unit]=mapped,candidate=index.get('MAT-2026-'+id);

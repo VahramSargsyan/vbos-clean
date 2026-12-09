@@ -3249,6 +3249,7 @@ try{
   const old=(await database.query('SELECT * FROM public.mvp_estimate_lines ORDER BY id')).rows;
   const oldVersions=(await database.query('SELECT * FROM public.mvp_estimate_versions ORDER BY estimate_id,revision')).rows;
   await database.query(readFileSync(new URL('../migrations/0036_estimator_pricebook_TEST_ONLY.sql',import.meta.url),'utf8'));
+  await database.query(readFileSync(new URL('../migrations/0035_estimator_card_editor_TEST_ONLY.sql',import.meta.url),'utf8'));
   const migration=readFileSync(new URL('../migrations/estimator_heating_v1_CANDIDATE_TEST_ONLY.sql',import.meta.url),'utf8');
   for(let i=0;i<2;i++)await database.query(migration);
   assert.deepEqual((await database.query('SELECT * FROM public.mvp_estimate_lines ORDER BY id')).rows,old);
@@ -3292,6 +3293,29 @@ try{
   await database.query("UPDATE public.mvp_services_catalog SET status='active' WHERE service_id='SRV-2026-0063'");
   console.log('COMBINED_ESTIMATE_REAL_HTTP_PG_GATE_MIXED_SAVE_REOPEN_REPLAY_HISTORY_PASS');
   console.log('COMBINED_ESTIMATE_MANUAL_MATERIAL_ADD_QUANTITY_REMOVE_HISTORY_PASS');
+  const catalog=await request('/api/estimator/cards',undefined,cookie);
+  assert.equal(catalog.status,200,catalog.body.error);
+  assert.equal(catalog.body.heatingRecipesReady,true);
+  assert.equal(catalog.body.heatingRecipes.length,21);
+  assert.ok(catalog.body.items.every(x=>!x.cardKey.startsWith('HEAT_')));
+  const base=catalog.body.heatingRecipes.find(x=>x.cardKey==='HEAT_COLLECTOR');
+  const recipe={cardKey:base.cardKey,revision:base.revision,displayName:base.displayName,category:base.category,unit:base.unit,supportsWater:false,supportsSewer:false,supportsInstall:true,waterPoints:0,sewerPoints:0,notes:base.notes,recipeMode:'OWNER_OVERRIDE',materials:[{name:'Труба 32',unit:'м',quantity:'8.000',section:''}],requestKey:randomUUID()};
+  const recipeSave=p=>request('/api/action',{type:'estimator_card_save',payload:p},cookie);
+  assert.equal((await request('/api/action',{type:'estimator_card_save',payload:recipe})).status,401);
+  const savedRecipe=await recipeSave(recipe);assert.equal(savedRecipe.status,200,savedRecipe.body.error);
+  assert.equal((await recipeSave(recipe)).body.deduplicated,true);
+  assert.equal((await recipeSave({...recipe,requestKey:randomUUID()})).status,409);
+  const afterRecipe=await request('/api/estimator/cards',undefined,cookie);
+  assert.equal(afterRecipe.body.heatingRecipes.find(x=>x.cardKey===base.cardKey).materials[0].quantity,'8.000');
+  const {calculateHeatingDraft}=await import('../public/estimate-heating-draft.mjs');
+  assert.equal(calculateHeatingDraft({tariff:'ECONOM',collectors:[{outlets:8}],heatingRecipes:afterRecipe.body.heatingRecipes}).materials[0].quantity,8);
+  assert.equal(calculateHeatingDraft({tariff:'ECONOM',collectors:[{outlets:8}]}).materials[0].quantity,6);
+  const reset=await request('/api/action',{type:'estimator_card_reset',payload:{cardKey:base.cardKey,revision:savedRecipe.body.revision,requestKey:randomUUID()}},cookie);
+  assert.equal(reset.status,200,reset.body.error);
+  const restored=await request('/api/estimator/cards',undefined,cookie);
+  assert.equal(restored.body.heatingRecipes.find(x=>x.cardKey===base.cardKey).materials.length,6);
+  assert.deepEqual((await request('/api/estimates?leadId='+lead.id,undefined,cookie)).body.calculationBatches,[JSON.parse(JSON.stringify(batch))]);
+  console.log('HEATING_RECIPE_EXISTING_WRITER_HTTP_PG_EDIT_REPLAY_RESET_HISTORY_PASS');
  }
 
  // CRM26A — immutable old Google LeadTransfers archive. Fake source rows, disposable PostgreSQL only.

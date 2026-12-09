@@ -36,3 +36,15 @@ DO $$ BEGIN
   RAISE EXCEPTION 'HEATING_ESTIMATE_SCHEMA_MISMATCH';
  END IF;
 END $$;
+
+-- HEATING_RECIPE_PART_3: extend existing card identity vocabulary only; no rows or writer added.
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.mvp_estimator_cards'::regclass AND conname='estimator_card_key_contract') THEN
+  ALTER TABLE public.mvp_estimator_cards ADD CONSTRAINT estimator_card_key_heating_v1 CHECK(
+   (source_type='SYSTEM' AND card_key IN ('WC','WASH','SH','SH+','BATH','JAC','KIT','WM','BAXI','INSTALL','WMETER','I-HG','HEAT_BAXI_PPR_EXTERNAL','HEAT_BAXI_PPR_HIDDEN','HEAT_BAXI_METAL_EXTERNAL','HEAT_BAXI_METAL_HIDDEN','HEAT_SEC_PPR_EXTERNAL','HEAT_SEC_PPR_HIDDEN','HEAT_SEC_METAL_EXTERNAL','HEAT_SEC_METAL_HIDDEN','HEAT_SECL_PPR_EXTERNAL','HEAT_SECL_PPR_HIDDEN','HEAT_SECL_METAL_EXTERNAL','HEAT_SECL_METAL_HIDDEN','HEAT_PS_PPR_EXTERNAL_LAST','HEAT_PS_PPR_EXTERNAL_MIDDLE','HEAT_PS_PPR_HIDDEN_LAST','HEAT_PS_PPR_HIDDEN_MIDDLE','HEAT_PS_METAL_EXTERNAL_LAST','HEAT_PS_METAL_EXTERNAL_MIDDLE','HEAT_PS_METAL_HIDDEN_LAST','HEAT_PS_METAL_HIDDEN_MIDDLE','HEAT_COLLECTOR'))
+   OR (source_type='USER' AND card_key ~ '^USR:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'));
+  ALTER TABLE public.mvp_estimator_cards DROP CONSTRAINT estimator_card_key_contract;
+ ELSIF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.mvp_estimator_cards'::regclass AND conname='estimator_card_key_heating_v1' AND convalidated) THEN
+  RAISE EXCEPTION 'HEATING_RECIPE_SCHEMA_MISMATCH';
+ END IF;
+END $$;

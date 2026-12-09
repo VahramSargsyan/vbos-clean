@@ -63,3 +63,21 @@ test('collector standard BOM is fixed per node, not per outlet; BAXI and extra r
  assert.equal(quantity(mixed,'Бачок 32'),4);
  assert.equal(quantity(mixed,'Вентиль ППР 32'),4);
 });
+
+import {heatingRecipeDefinitions,heatingRecipeKey} from '../public/estimate-heating-draft.mjs';
+test('21 independent immutable heating recipe identities, owner override does not mutate another variant',()=>{
+ const defs=heatingRecipeDefinitions();
+ assert.equal(defs.length,21);assert.equal(new Set(defs.map(x=>x.cardKey)).size,21);
+ const key=heatingRecipeKey(device('SEC','ppr','external'));
+ const base=defs.find(x=>x.cardKey===key);
+ const override={...base,revision:1,recipeMode:'OWNER_OVERRIDE',materials:[{name:'Труба Ø20',unit:'м',quantity:'2.500',materialId:'MAT-2026-0005'}]};
+ const r=calc({devices:[device('SEC','ppr','external',{quantity:2}),device('SEC','ppr','hidden')],heatingRecipes:[override]});
+ assert.equal(r.materials.find(x=>x.materialId==='MAT-2026-0005').quantity,5);
+ assert.equal(quantity(r,'Труба 20'),1.2);
+ assert.equal(r.laborAMD,30000);
+ assert.equal(r.recipeRevisions.find(x=>x.cardKey===key).revision,1);
+ assert.equal(calc({devices:[device('SEC')]}).materials.find(x=>x.name==='Труба 20').quantity,1.2);
+ const empty=calc({collectors:[{outlets:8}],heatingRecipes:[{...defs.find(x=>x.cardKey==='HEAT_COLLECTOR'),recipeMode:'OWNER_OVERRIDE',revision:1,materials:[]}]});
+ assert.equal(empty.materials.length,0);assert.equal(empty.laborAMD,40000);
+ assert.throws(()=>calc({heatingRecipes:[{...override,cardKey:'WC'}]}),/RECIPE_INVALID/);
+});

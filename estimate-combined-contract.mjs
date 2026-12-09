@@ -10,10 +10,10 @@ const digest=x=>createHash('sha256').update(JSON.stringify(stable(x))).digest('h
 // Builds a detached candidate only. The real transaction must independently verify
 // catalog authority, current bindings and the revision. Never accept this object
 // as a direct estimate_save request. No generated/guessed canonical identities.
-export function prepareCombinedEstimateCandidate({tariff,heatingSelection,heatingConfig,plumbingInput=null,includeMaterials=true,pricebook=null,materialSnapshot=null,quotePrices={},services=[],newServiceBindings={},existingLineCount=0}={}){
+export function prepareCombinedEstimateCandidate({tariff,heatingSelection,heatingConfig,plumbingInput=null,includeMaterials=true,pricebook=null,materialSnapshot=null,quotePrices={},services=[],newServiceBindings={},existingLineCount=0,heatingRecipes=[]}={}){
  if(!['ECONOM','STANDARD_PLUS','VIP'].includes(tariff)||typeof includeMaterials!=='boolean'||!Array.isArray(services)||!object(newServiceBindings)||Object.keys(newServiceBindings).some(k=>!['UNDERFLOOR','RISER'].includes(k))||!Number.isInteger(existingLineCount)||existingLineCount<0||existingLineCount>50)fail('INPUT');
  if(plumbingInput!==null&&(!object(plumbingInput)||plumbingInput.tariff!==tariff||plumbingInput.includeMaterials!==includeMaterials))fail('SHARED_INPUT');
- const heat=calculateCombinedHeating(heatingSelection,heatingConfig,tariff,includeMaterials,pricebook);
+ const heat=calculateCombinedHeating(heatingSelection,heatingConfig,tariff,includeMaterials,pricebook,heatingRecipes);
  if(!heat)fail('HEATING_REQUIRED');
  const plumbing=plumbingInput===null?null:calculatePlumbingEstimateBatch({...plumbingInput,pricebook});
  const {snapshot,blockers}=buildCombinedSnapshot({heat,plumbing,tariff,heatingSelection,heatingConfig,plumbingInput,includeMaterials,materialSnapshot,quotePrices,services,newServiceBindings,existingLineCount});

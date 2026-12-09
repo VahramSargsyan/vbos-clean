@@ -3,7 +3,12 @@ import {materialReferenceQuotePrices} from './material-reference-prices.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {listPlumbingItems,plumbingStandardForCard,calculatePlumbingEstimate} from './public/estimate-plumbing.mjs';
 
+import {heatingRecipeDefinitions} from './public/estimate-heating-draft.mjs';
 const SYSTEM=new Map(listPlumbingItems().map(x=>[x.cardKey,x]));
+const HEAT_SYSTEM=new Map(heatingRecipeDefinitions().map(x=>[x.cardKey,x]));
+async function heatingRecipeReady(db){
+ return (await db.query("SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.mvp_estimator_cards') AND conname='estimator_card_key_heating_v1' AND convalidated")).rows.length===1;
+}
 const validId=/^USR:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const fail=(AppError,status,message)=>{throw new AppError(status,message);};
 const trimmed=(value,max,label,AppError,required=true)=>{
@@ -124,6 +129,7 @@ async function validateLinkedRecipe(db,materials,AppError){
 export async function estimatorCardsRead({pool,AppError,referencePricing=false}){
  try{
   const rows=(await pool.query('SELECT * FROM public.mvp_estimator_cards ORDER BY source_type,display_name,card_key LIMIT 500')).rows;
+  const heatingRecipesReady=await heatingRecipeReady(pool);
   const allSystemRows=new Map(rows.filter(x=>x.source_type==='SYSTEM').map(x=>[x.card_key,x]));
   const overlays=new Map(rows.filter(x=>x.source_type==='SYSTEM'&&x.status==='active').map(x=>[x.card_key,x]));
   const systems=[...SYSTEM.keys()].map(key=>{
@@ -135,7 +141,13 @@ export async function estimatorCardsRead({pool,AppError,referencePricing=false})
   });
   const users=rows.filter(x=>x.source_type==='USER').map(x=>({...projected(x),
    materialStatus:x.materials.length?'READY':'NOT_CONFIGURED'}));
-  return {ready:true,version:'EST_CARDS_01',items:await materialSourceMetadata(pool,systems.concat(users),AppError),...(referencePricing?{materialQuotePrices:await materialReferenceQuotePrices({pool,AppError})}:{})};
+  const heatingRecipes=heatingRecipesReady?[...HEAT_SYSTEM.values()].map(base=>{
+   const row=overlays.get(base.cardKey);
+   if(!row)return {...base,revision:allSystemRows.get(base.cardKey)?.revision??0};
+   const p=projected(row);
+   return {...p,hasOverride:true,materials:p.recipeMode==='SOURCE'?base.materials:p.materials,materialStatus:'READY'};
+  }):[];
+  return {ready:true,version:'EST_CARDS_01',heatingRecipesReady,heatingRecipes:await materialSourceMetadata(pool,heatingRecipes,AppError),items:await materialSourceMetadata(pool,systems.concat(users),AppError),...(referencePricing?{materialQuotePrices:await materialReferenceQuotePrices({pool,AppError})}:{})};
  }catch(e){
   if(e.code==='42P01'||e.code==='42703')fail(AppError,503,'Редактор карточек ещё не установлен в TEST PostgreSQL.');
   throw e;
@@ -147,14 +159,15 @@ export async function estimatorCardAction({pool,type,p,key,AppError,transactionC
   fail(AppError,404,'Неизвестная операция карточки.');
  const inputKey=String(p?.cardKey||'').trim();
  const cardKey=/^USR:/i.test(inputKey)?'USR:'+inputKey.slice(4).toLowerCase():inputKey.toUpperCase();
- if(cardKey&&(!SYSTEM.has(cardKey)&&!validId.test(cardKey)))fail(AppError,400,'Карточка не найдена.');
+ if(cardKey&&(!SYSTEM.has(cardKey)&&!HEAT_SYSTEM.has(cardKey)&&!validId.test(cardKey)))fail(AppError,400,'Карточка не найдена.');
  if(!cardKey&&type!=='estimator_card_save')fail(AppError,400,'Выбери карточку.');
  if(cardKey===' '||cardKey.length>64)fail(AppError,400,'Код карточки неверен.');
  const revision=p?.revision;
  if(cardKey&&(!Number.isInteger(Number(revision))||Number(revision)<0||Number(revision)>2147483647))
   fail(AppError,400,'Версия карточки неверна.');
  const definition=type==='estimator_card_save'?normalizeEstimatorCardDefinition(p,{AppError}):null;
- const isSystem=SYSTEM.has(cardKey);
+ const heatBase=HEAT_SYSTEM.get(cardKey),isSystem=SYSTEM.has(cardKey)||!!heatBase;
+ if(heatBase&&definition&&['displayName','category','unit','supportsWater','supportsSewer','supportsInstall','waterPoints','sewerPoints'].some(k=>definition[k]!==heatBase[k]))fail(AppError,400,'Код, название и тип комплектации отопления неизменны.');
  const normalized={type,cardKey,revision:cardKey?Number(revision):null,definition};
  if(type==='estimator_card_save'&&isSystem&&definition.recipeMode==='SOURCE'){
   // SOURCE means preserving the immutable, built-in source recipe.
@@ -163,6 +176,7 @@ export async function estimatorCardAction({pool,type,p,key,AppError,transactionC
  const digest=hash(normalized),client=transactionClient??await pool.connect();
  try{
   if(!transactionClient)await client.query('BEGIN');
+  if(heatBase&&!await heatingRecipeReady(client))fail(AppError,503,'Редактирование рецептов отопления ещё не установлено.');
   const claim=await client.query('INSERT INTO public.mvp_estimator_card_requests(request_key,action,payload_sha256) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING request_key',
    [key,type,digest]);
   if(!claim.rowCount){
@@ -186,6 +200,10 @@ export async function estimatorCardAction({pool,type,p,key,AppError,transactionC
   let stored;
   if(type==='estimator_card_save'){
    await validateLinkedRecipe(client,definition.materials,AppError);
+   if(heatBase)for(const m of definition.materials.filter(x=>x.materialId)){
+    const row=(await client.query("SELECT name FROM public.mvp_material_identities WHERE material_id=$1 AND is_canonical AND status='active' FOR SHARE",[m.materialId])).rows[0];
+    if(row?.name!==m.name)fail(AppError,409,'Название рецепта должно точно совпадать с активным материалом по ID.');
+   }
    // Old unlinked recipes remain supported; linked metadata is never implicitly stripped.
    if(current?.recipe_mode==='OWNER_OVERRIDE'&&definition.recipeMode==='OWNER_OVERRIDE'){
     const next=new Map(definition.materials.filter(m=>m.sourceLineId).map(m=>[m.sourceLineId,m]));
@@ -196,7 +214,7 @@ export async function estimatorCardAction({pool,type,p,key,AppError,transactionC
    const existing=await client.query('SELECT card_key,category,display_name FROM public.mvp_estimator_cards WHERE status=$1 AND category=$2 AND lower(display_name)=lower($3) AND card_key<>$4 LIMIT 1',
     ['active',definition.category,definition.displayName,cardKey]);
    if(existing.rowCount)fail(AppError,409,'Уже есть карточка с таким названием и категорией.');
-   const clashes=[...SYSTEM].some(([k,v])=>k!==cardKey&&v.category===definition.category&&
+   const clashes=[...SYSTEM,...HEAT_SYSTEM].some(([k,v])=>k!==cardKey&&v.category===definition.category&&
     v.displayName.toLocaleLowerCase('ru')===definition.displayName.toLocaleLowerCase('ru'));
    if(clashes)fail(AppError,409,'Название совпадает с системной карточкой.');
    if(cardKey){

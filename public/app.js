@@ -1052,7 +1052,7 @@ function materialEstimatorMarkup(){
  if(s.editor&&s.forms)return s.forms.ownerFormsMarkup(s);
  return (!s.detail?'<div id="materialBulkMount"></div><div id="materialPriceMount"></div>':'')+(s.module?s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>');
 }
-var estimatorCardState={loaded:false,loading:false,error:'',items:[],editor:null,requestKey:null,saving:false};
+var estimatorCardState={loaded:false,loading:false,error:'',items:[],heatingRecipes:[],editor:null,requestKey:null,saving:false};
 function estimatorCardCatalog(){return estimatorCardState.loaded?estimatorCardState.items:[];}
 async function loadEstimatorCards(force=false){
  if(estimatorCardState.loading||(!force&&estimatorCardState.loaded))return;
@@ -1062,7 +1062,7 @@ async function loadEstimatorCards(force=false){
   if(!response?.ready||!Array.isArray(response.items)||response.items.length<12||
      response.items.some(x=>!x||typeof x.cardKey!=='string'||typeof x.displayName!=='string'))
    throw Error('Ответ каталога карточек не подтверждён.');
-  estimatorCardState.items=response.items;estimatorCardState.loaded=true;
+  estimatorCardState.items=response.items;estimatorCardState.heatingRecipes=response.heatingRecipesReady===true&&Array.isArray(response.heatingRecipes)?response.heatingRecipes:[];estimatorCardState.loaded=true;
  }catch(error){estimatorCardState.error=String(error.message||error);}
  finally{
   estimatorCardState.loading=false;
@@ -1070,7 +1070,7 @@ async function loadEstimatorCards(force=false){
  }
 }
 function estimatorStartEditor(cardKey=''){
- const source=cardKey?estimatorCardState.items.find(c=>c.cardKey===cardKey):null;
+ const source=cardKey?[...estimatorCardState.items,...(estimatorCardState.heatingRecipes||[])].find(c=>c.cardKey===cardKey):null;
  if(cardKey&&!source){message('Карточка не найдена. Обнови список.',true);return;}
  if(source?.status==='archived'){message('Архивная карточка доступна только для просмотра.',true);return;}
  estimatorCardState.requestKey=null;
@@ -1094,8 +1094,10 @@ function estimatorCaptureCardEditor(){
  editor.sewerPoints=form.elements.namedItem('sewerPoints')?.value||'0';
  editor.notes=form.elements.namedItem('notes')?.value||'';
  editor.recipeMode=editor.sourceType==='SYSTEM'?(form.elements.namedItem('recipeMode')?.value||'SOURCE'):'OWNER_OVERRIDE';
+ const heatRecipe=editor.cardKey.startsWith('HEAT_');
  editor.materials=(editor.materials||[]).map((row,i)=>({
-  ...(row.materialId?{materialId:row.materialId}:{}),...(row.sourceLineId?{sourceLineId:row.sourceLineId}:{}),
+  ...((heatRecipe?(form.elements.namedItem('heatMaterialId_'+i)?.value??row.materialId??'').trim():row.materialId)?{materialId:heatRecipe?(form.elements.namedItem('heatMaterialId_'+i)?.value??row.materialId??'').trim():row.materialId}:{}),
+  ...(row.sourceLineId?{sourceLineId:row.sourceLineId}:heatRecipe&&form.elements.namedItem('heatMaterialId_'+i)?.value.trim()?{sourceLineId:'OWNER:'+crypto.randomUUID()}:{}),
   name:form.elements.namedItem('materialName_'+i)?.value||'',
   quantity:form.elements.namedItem('materialQty_'+i)?.value||'',
   unit:form.elements.namedItem('materialUnit_'+i)?.value||'шт',
@@ -1106,14 +1108,14 @@ function estimatorCaptureCardEditor(){
 function estimatorCardEditorMarkup(){
  const d=estimatorCardState.editor;
  if(!d)return '';
- const isSystem=d.sourceType==='SYSTEM';
+ const isSystem=d.sourceType==='SYSTEM',heatRecipe=d.cardKey.startsWith('HEAT_');
  const field=(name,title,value,other='')=>'<label>'+esc(title)+'<input name="'+name+'" '+other+' value="'+esc(value??'')+'"></label>';
  const check=(name,title,flag)=>'<label class="plumbing-choice"><input type="checkbox" name="'+name+'"'+(flag?' checked':'')+'>'+title+'</label>';
  const materialsLocked=isSystem&&d.recipeMode==='SOURCE';
  const matRows=(d.materials||[]).map((m,i)=>
   '<article class="estimator-material-edit">'+
    field('materialName_'+i,'Материал',m.name,'maxlength="120"'+(materialsLocked?' disabled':''))+
-   (m.materialId?'<p class="muted small">ID материала: '+esc(m.materialId)+'</p>':'')+
+   (heatRecipe?field('heatMaterialId_'+i,'Точный ID материала (если подтверждён)',m.materialId||'','maxlength="40"'+(materialsLocked?' disabled':'')):m.materialId?'<p class="muted small">ID материала: '+esc(m.materialId)+'</p>':'')+
    '<div class="grid">'+field('materialQty_'+i,'Количество на прибор',m.quantity,'inputmode="decimal"'+(materialsLocked?' disabled':''))+
    field('materialUnit_'+i,'Единица',m.unit,'maxlength="30"'+(materialsLocked?' disabled':''))+'</div>'+
    field('materialSection_'+i,'Раздел',m.section,'maxlength="80"'+(materialsLocked?' disabled':''))+
@@ -1123,9 +1125,9 @@ function estimatorCardEditorMarkup(){
   '<h2>'+(d.cardKey?'Изменить карточку':'Новая карточка')+'</h2>'+
   (isSystem?'<p class="muted">Системный код '+esc(d.cardKey)+' сохраняется. Изменения записываются отдельной настройкой владельца.</p>':'')+
   '<form id="estimatorCardForm" class="grid">'+
-   field('displayName','Название',d.displayName,'maxlength="120" required')+
-   field('category','Категория (например SANITARY)',d.category,'maxlength="40"')+
-   field('unit','Единица прибора',d.unit,'maxlength="30"')+
+   field('displayName','Название',d.displayName,'maxlength="120" required'+(heatRecipe?' readonly':''))+
+   field('category','Категория (например SANITARY)',d.category,'maxlength="40"'+(heatRecipe?' readonly':''))+
+   field('unit','Единица прибора',d.unit,'maxlength="30"'+(heatRecipe?' readonly':''))+
    '<div class="wide estimator-card-actions">'+check('supportsWater','Монтаж воды',d.supportsWater)+
     check('supportsSewer','Монтаж канализации',d.supportsSewer)+
     check('supportsInstall','Установка прибора',d.supportsInstall)+'</div>'+
@@ -1453,7 +1455,7 @@ function estimatorView(){
    (state.error?'<p class="error" role="alert">'+esc(state.error)+'</p>':'')+
    (state.loading?'<p class="muted">Загружаю карточки…</p>':'')+
    (state.loaded?'<button type="button" class="primary" data-estimator-card-new>+ Новый прибор</button>':'')+
-   '<div class="estimator-card-grid">'+cards+'</div></section>'+
+   '<div class="estimator-card-grid">'+cards+'</div></section>'+((state.heatingRecipes||[]).length?'<section class="card"><h2>Отопление · комплектации</h2><p class="muted">Каждая комплектация редактируется отдельно. Изменения действуют только для новых расчётов.</p><div class="estimator-card-grid">'+state.heatingRecipes.map(x=>'<article class="estimator-source-card"><div><h3>'+esc(x.displayName)+'</h3><p>Материалов: '+x.materials.length+' · версия '+x.revision+'</p></div><button type="button" data-estimator-card-edit="'+esc(x.cardKey)+'">Редактировать</button>'+(x.hasOverride?'<button type="button" data-estimator-card-reset="'+esc(x.cardKey)+'">Вернуть системные значения</button>':'')+'</article>').join('')+'</div></section>':'')+
    (state.editor?estimatorCardEditorMarkup():'')+estimatorBridgeMarkup();
  }
  const lead=estimateUI.leadId?(data.leads||[]).find(x=>x.id===estimateUI.leadId):null;
@@ -4322,7 +4324,7 @@ $('#content').addEventListener('click',async e=>{
   }
   const cardReset=e.target.closest('button[data-estimator-card-reset]');
   if(cardReset){
-   const d=estimatorCardState.items.find(x=>x.cardKey===cardReset.dataset.estimatorCardReset);
+   const d=[...estimatorCardState.items,...(estimatorCardState.heatingRecipes||[])].find(x=>x.cardKey===cardReset.dataset.estimatorCardReset);
    if(!d||d.sourceType!=='SYSTEM'||!d.hasOverride)return;
    if(!window.confirm('Вернуть исходные настройки системной карточки? Старые сметы не изменятся.'))return;
    await estimatorSubmitCard('estimator_card_reset',{cardKey:d.cardKey,revision:d.revision});return;
@@ -4413,11 +4415,13 @@ $('#content').addEventListener('click',async e=>{
    if(!estimatorPriceState.loaded)throw Error('Общий прайс ещё не загружен. Открой «Цены» и проверь подключение.');
    if(!Object.keys(w.cards).length&&!w.chasing&&!w.extraMaterials){
     plumbingCaptureConfig();
-    const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot());
-    if(!heat)throw Error('Выбери работы.');
-    button.disabled=true;let snapshot=null;
-    try{if(heat.materials.length){const fresh=await api('/api/estimator/cards?materialPrices=1');if(!fresh?.ready)throw Error('Справочник материалов не подтверждён.');snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}}finally{button.disabled=false;}
+    button.disabled=true;let snapshot=null,fresh=null;
+    try{if(w.includeMaterials){fresh=await api('/api/estimator/cards?materialPrices=1');if(!fresh?.ready)throw Error('Справочник материалов не подтверждён.');snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}}finally{button.disabled=false;}
     if(w!==plumbingWizard||w.step!==2||form!==$('#pwConfig'))return;
+    plumbingCaptureConfig();
+    if(w.includeMaterials&&!fresh)throw Error('Повтори расчёт с материалами.');
+    const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot(),fresh?.heatingRecipes??[]);
+    if(!heat)throw Error('Выбери работы.');
     w.heatMaterialSnapshot=snapshot;w.combinedQuotePrices={};
     estimateCaptureForm();w.preview=null;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();plumbingScrollToActiveStep();return;
    }
@@ -4426,7 +4430,7 @@ $('#content').addEventListener('click',async e=>{
    try{fresh=await api('/api/estimator/cards?materialPrices=1');if(fresh?.ready&&plumbingUI.module.hasCombinedHeating?.(w.heatSelection)&&form?.querySelector('[name=pwMaterials]')?.checked)snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}finally{button.disabled=false;}
    if(w!==plumbingWizard||w.step!==2||form!==$('#pwConfig'))return;
    if(!fresh?.ready||!Array.isArray(fresh.items)||!fresh.materialQuotePrices)throw Error('Справочник материалов не подтверждён.');
-   estimatorCardState.items=fresh.items;estimatorCardState.loaded=true;
+   estimatorCardState.items=fresh.items;estimatorCardState.heatingRecipes=fresh.heatingRecipes??[];estimatorCardState.loaded=true;
    plumbingCaptureConfig();
    const cards=Object.entries(w.cards).map(([cardKey,r])=>({
     cardKey,quantity:r.quantity,...w.config[cardKey]
@@ -4438,7 +4442,7 @@ $('#content').addEventListener('click',async e=>{
     extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote,
     includeMaterials:w.includeMaterials,applyFixedReferencePrices:w.useFixedPrices
    });
-   const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot())??null;
+   const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot(),fresh.heatingRecipes??[])??null;
    w.heatMaterialSnapshot=heat?snapshot:null;w.combinedQuotePrices={};
    estimateCaptureForm();w.preview=result;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();
    message('');plumbingScrollToActiveStep();
