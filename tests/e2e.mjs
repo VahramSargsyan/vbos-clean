@@ -4031,6 +4031,26 @@ try{
   console.log('CRM_WON_ORDER_WIZARD_PG_ATOMIC_OBJECT_ORDER_FOREIGN_PARENT_REPLAY_ROLLBACK_PLAN_PASS');
  }
 
+ // Exact heating service packet; after other tests so new catalog entries cannot influence fixtures.
+ {
+ const packet=JSON.parse(readFileSync(new URL('../docs/product/heating-v1/services-create-candidate.json',import.meta.url),'utf8'));
+ assert.equal(packet.rows.length,2);
+ const pp='/api/masters/services/import/preview',cp='/api/masters/services/import/confirm';
+ const serviceRows=async()=>(await database.query('SELECT * FROM public.mvp_services_catalog ORDER BY service_id')).rows;
+ const old=await serviceRows();
+ const pv=await request(pp,{packet},cookie);assert.equal(pv.status,200,pv.body.error);
+ assert.deepEqual(pv.body.rows.map(x=>x.status),['new','new']);
+ assert.deepEqual(await serviceRows(),old);
+ const confirm={packet,previewDigest:pv.body.previewDigest,selected:[0,1]};
+ const saved=await request(cp,confirm,cookie);assert.equal(saved.status,200,saved.body.error);assert.equal(saved.body.receipt.count,2);
+ const rows=await serviceRows(),byId=new Map(rows.map(x=>[x.service_id,x]));
+ assert.equal(rows.length,old.length+2);
+ for(const x of old)assert.deepEqual(byId.get(x.service_id),x);
+ for(const x of packet.rows)assert.equal(rows.filter(y=>y.service_name===x.serviceName&&y.category===x.category&&y.default_unit===x.defaultUnit&&y.action_code===x.actionCode&&y.status==='active').length,1,x.serviceName);
+ assert.deepEqual((await request(cp,confirm,cookie)).body,saved.body);
+ assert.deepEqual(await serviceRows(),rows);
+ console.log('HEATING_EXACT_SERVICE_PACKET_2_HTTP_PG_IMPORT_REPLAY_LEGACY_PARITY_PASS');
+ }
  console.log('DISPOSABLE_REAL_POSTGRES_AUTH_HTTP_E2E_PASS');
 }finally{
  if(server){server.kill('SIGTERM');await sleep(150);}

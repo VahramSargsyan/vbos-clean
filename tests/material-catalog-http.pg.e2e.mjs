@@ -270,6 +270,25 @@ try{
  console.log('ESTIMATE_CATALOG_ADDITION_REAL_HTTP_PG_SAVE_REOPEN_EDIT_REMOVE_HISTORY_PASS');
  }
 
+ // Exact public create-only heating packet; all writes stay in disposable PG17.
+ {
+ const heatingPacket=JSON.parse(readFileSync(new URL('../docs/product/heating-v1/materials-create-candidate.json',import.meta.url),'utf8'));
+ assert.equal(heatingPacket.rows.length,22);
+ const identityRows=async()=>(await db.query('SELECT * FROM public.mvp_material_identities ORDER BY material_id')).rows;
+ const old=await identityRows();
+ const pv=await req(pp,{packet:heatingPacket});assert.equal(pv.status,200,pv.body.error);
+ assert.equal(pv.body.counts.new,22,JSON.stringify(pv.body.rows));
+ assert.deepEqual(await identityRows(),old);
+ const confirm={packet:heatingPacket,previewDigest:pv.body.previewDigest,selected:heatingPacket.rows.map((_,i)=>i)};
+ const saved=await req(cp,confirm);assert.equal(saved.status,200,saved.body.error);assert.equal(saved.body.receipt.count,22);
+ const rows=await identityRows(),byId=new Map(rows.map(x=>[x.material_id,x]));
+ assert.equal(rows.length,old.length+22);
+ for(const x of old)assert.deepEqual(byId.get(x.material_id),x);
+ for(const x of heatingPacket.rows){const hits=rows.filter(y=>y.name===x.name&&y.base_unit===x.baseUnit&&y.status==='active');assert.equal(hits.length,1,x.name);}
+ assert.deepEqual((await req(cp,confirm)).body,saved.body);
+ assert.deepEqual(await identityRows(),rows);
+ console.log('HEATING_EXACT_MATERIAL_PACKET_22_HTTP_PG_IMPORT_REPLAY_LEGACY_PARITY_PASS');
+ }
  // Synthetic fixture only: authority must block even replay and preview.
  await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
  assert.equal((await req(pp,{packet:p})).status,409);assert.equal((await req(cp,confirm)).status,409);
