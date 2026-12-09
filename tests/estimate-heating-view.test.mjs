@@ -117,7 +117,7 @@ test('actual result markup permits ordinary draft transfer but blocks combined, 
 import {consolidateCombinedMaterials,loadCombinedMaterialSnapshot} from '../public/estimate-heating-view.mjs';
 test('combined materials merge only verified canonical ID and unit; unknown and ambiguous remain separate',()=>{
  const mat=(id,name,unit)=>({material_id:'MAT-2026-'+id,name,base_unit:unit,status:'active'});
- const items=[mat('0005','Труба Ø20','м'),mat('0019','Угольник Ø20 90°','шт'),mat('0020','Вентиль ППР 25','шт')];
+ const items=[mat('0005','Труба Ø20','м'),mat('0019','Угольник Ø20 90°','шт'),mat('0020','Вентиль Ø25','шт')];
  const prices={'MAT-2026-0005':{unit:'м',priceAMD:'500'},'MAT-2026-0019':{unit:'шт',priceAMD:'50'}};
  const heat={materials:[{name:'Труба 20',unit:'м',quantity:13.2},{name:'Угольник 20×20 90°',unit:'шт',quantity:18},{name:'Вентиль ППР 25',unit:'шт',quantity:2}]};
  const plumbing=[{kind:'MATERIAL',sourceAction:'NODE_CARD_MATERIAL',description:'Унитаз · Труба Ø20',materialId:'MAT-2026-0005',unit:'м',quantity:'0.500',unitPriceAMD:'500'},{kind:'MATERIAL',sourceAction:'NODE_CARD_MATERIAL',description:'Труба Ø20',unit:'м',quantity:'1.000',unitPriceAMD:''}];
@@ -205,4 +205,18 @@ test('stored heating rules govern radiators, floor and collector components with
  assert.equal(works.find(w=>w.key==='UNDERFLOOR').rateAMD,1100);
  assert.equal(works.find(w=>w.key==='COLLECTOR').rateAMD,55000);
  assert.equal(heat.laborAMD,96000);assert.equal(heat.transferAllowed,false);
+});
+
+ test('separate owner-approved PPR valves bind only exact unique catalog name and unit',()=>{
+ const item=(id,name,base_unit='шт')=>({material_id:'MAT-2099-'+id,name,base_unit,status:'active'});
+ const h={materials:[{name:'Вентиль ППР 20',unit:'шт',quantity:2},{name:'Вентиль ППР 25',unit:'шт',quantity:3}]};
+ const generic=[item('9001','Вентиль Ø20'),item('9002','Вентиль Ø25')];
+ const exact=[item('9003','Вентиль ППР 20'),item('9004','Вентиль ППР 25')];
+ assert.equal(consolidateCombinedMaterials(h,[],{items:generic,prices:{}}).unresolved,2);
+ const result=consolidateCombinedMaterials(h,[],{items:[...generic,...exact],prices:{}});
+ assert.equal(result.unresolved,0);assert.equal(result.unpriced,2);
+ assert.equal(result.items.find(x=>x.materialId==='MAT-2099-9003').quantity,'2.000');
+ assert.equal(result.items.find(x=>x.materialId==='MAT-2099-9004').quantity,'3.000');
+ assert.equal(consolidateCombinedMaterials(h,[],{items:[...exact,item('9005','Вентиль ППР 25')],prices:{}}).unresolved,1);
+ assert.equal(consolidateCombinedMaterials(h,[],{items:[exact[0],item('9004','Вентиль ППР 25','м')],prices:{}}).unresolved,1);
 });

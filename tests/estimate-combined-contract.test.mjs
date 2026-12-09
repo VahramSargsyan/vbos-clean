@@ -128,10 +128,10 @@ test('candidate catalog packets are create-only, distinct, with exact expected u
  const s=read('docs/product/heating-v1/services-create-candidate.json'),m=read('docs/product/heating-v1/materials-create-candidate.json');
  assert.match(packageDigest(s,E),/^[a-f0-9]{64}$/);
  assert.match(packageDigest(m,E,'materials.create'),/^[a-f0-9]{64}$/);
- assert.equal(s.rows.length,2);assert.equal(m.rows.length,16);
+ assert.equal(s.rows.length,2);assert.equal(m.rows.length,18);
  for(const x of s.rows){const r=servicePayload(x,E);assert.equal(r.serviceId,'');assert.equal(r.revision,null);}
  assert.deepEqual(s.rows.map(x=>x.defaultUnit),['meter','item']);
- assert.equal(new Set(m.rows.map(x=>JSON.stringify([x.name,x.baseUnit]))).size,16);
+ assert.equal(new Set(m.rows.map(x=>JSON.stringify([x.name,x.baseUnit]))).size,18);
  assert.ok(m.rows.every(x=>x.evidenceRef&&!Object.hasOwn(x,'materialId')));
 });
 

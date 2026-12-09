@@ -81,6 +81,16 @@
       "name": "Тройник 32×32×32",
       "baseUnit": "шт",
       "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48"
+    },
+    {
+      "name": "Вентиль ППР 20",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7544599124"
+    },
+    {
+      "name": "Вентиль ППР 25",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7544599124"
     }
   ]
 }
