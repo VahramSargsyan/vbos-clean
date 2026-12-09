@@ -197,6 +197,39 @@ try{
  const noVariant=mkRecipe([{cardKey:'BAXI',materials:[mat]}]);assert.equal((await req(recipePreview,{packet:noVariant})).body.rows[0].status,'conflict');
  const mismatchRecipe=mkRecipe([{cardKey:firstCard,materials:[{...mat,unit:'м'}]}]);assert.equal((await req(recipePreview,{packet:mismatchRecipe})).body.rows[0].status,'conflict');
  console.log('CARD_RECIPE_REAL_HTTP_PG17_AUTH_PREVIEW_ATOMIC_APPEND_REPLAY_ROLLBACK_PASS');
+ // Create several native cards in the same existing JSON importer, not a parallel writer.
+ const bulkCard=(displayName,quantity)=>({displayName,category:'SANITARY',unit:'шт',supportsInstall:true,materials:[{...mat,quantity}]});
+ const cardPacket={version:1,operation:'cards.create',rows:[bulkCard('Synthetic bulk card A','2'),bulkCard('Synthetic bulk card B','3')]};
+ const allCards=async()=> (await db.query('SELECT * FROM public.mvp_estimator_cards ORDER BY card_key')).rows;
+ const beforeBulkCards=await allCards();
+ const cardReceipts=async()=> (await db.query('SELECT count(*)::int n FROM public.mvp_estimator_card_requests')).rows[0].n;
+ const beforeBulkReceipts=await cardReceipts();
+ assert.equal((await req(recipePreview,{packet:cardPacket},false)).status,401);
+ assert.equal((await req(recipePreview,{packet:cardPacket},true,'https://example.invalid')).status,403);
+ const cv=await req(recipePreview,{packet:cardPacket});assert.equal(cv.status,200,cv.body.error);assert.equal(cv.body.counts.new,2);
+ assert.deepEqual(await allCards(),beforeBulkCards);assert.equal(await cardReceipts(),beforeBulkReceipts);
+ const cr={packet:cardPacket,selected:[0,1],previewDigest:cv.body.previewDigest};
+ assert.equal((await req(recipeConfirm,{...cr,previewDigest:'0'.repeat(64)})).status,409);
+ await db.query("ALTER TABLE public.mvp_estimator_cards ADD CONSTRAINT synthetic_create_card_failure CHECK(display_name <> 'Synthetic bulk card B') NOT VALID");
+ try{assert.ok((await req(recipeConfirm,cr)).status>=400);assert.deepEqual(await allCards(),beforeBulkCards);assert.equal(await cardReceipts(),beforeBulkReceipts);}
+ finally{await db.query('ALTER TABLE public.mvp_estimator_cards DROP CONSTRAINT synthetic_create_card_failure');}
+ const cs=await req(recipeConfirm,cr);assert.equal(cs.status,200,cs.body.error);assert.equal(cs.body.receipt.kind,'cards_bulk_v1');assert.equal(cs.body.receipt.count,2);
+ const newKeys=cs.body.receipt.inserted.map(x=>x.entityId);assert.equal(new Set(newKeys).size,2);for(const key of newKeys)assert.match(key,/^USR:[0-9a-f-]{36}$/);
+ const afterBulkCards=await allCards();
+ assert.deepEqual(afterBulkCards.filter(x=>!newKeys.includes(x.card_key)),beforeBulkCards);assert.equal(await cardReceipts(),beforeBulkReceipts+2);
+ for(const [i,key] of newKeys.entries()){const row=afterBulkCards.find(x=>x.card_key===key);assert.equal(row.materials[0].materialId,mid);assert.equal(row.materials[0].quantity,i?'3.000':'2.000');}
+ assert.deepEqual((await req(recipePreview,{packet:cardPacket})).body,cs.body);assert.deepEqual((await req(recipeConfirm,cr)).body,cs.body);assert.deepEqual(await allCards(),afterBulkCards);
+ assert.equal((await req(recipeConfirm,{...cr,selected:[0]})).status,409);
+ const changedCardPacket={...cardPacket,rows:[bulkCard('Synthetic bulk card A','4')]};
+ assert.equal((await req(recipePreview,{packet:changedCardPacket})).body.rows[0].status,'conflict');
+ const importedCatalog=await req('/api/estimator/cards');assert.equal(importedCatalog.status,200);
+ const calculator=await import('../public/estimate-material-pricing.mjs');
+ const newCode=newKeys[0].toUpperCase();
+ assert.ok(calculator.listPlumbingItems(importedCatalog.body.items).some(x=>x.cardKey===newCode));
+ const bulkCalc=calculator.calculatePlumbingEstimateBatch({tariff:'ECONOM',cards:[{cardKey:newCode,quantity:2,install:true,installPrice:'1000'}],cardCatalog:importedCatalog.body.items,includeMaterials:true,applyFixedReferencePrices:false});
+ assert.equal(bulkCalc.lines.find(x=>x.kind==='MATERIAL'&&x.unit==='шт').quantity,'4.000');
+ console.log('CARD_CREATE_BULK_REAL_HTTP_PG17_PREVIEW_ATOMIC_REPLAY_CALCULATOR_PASS');
+
  // Actual PG catalog identity validation for the new draft-material projection.
  const {prepareCatalogMaterialAppend}=await import('../public/estimate-combined-projection.mjs');
  const {verifyCombinedNewLineTx,validateCombinedSnapshot}=await import('../estimate-combined-contract.mjs');

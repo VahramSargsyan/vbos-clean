@@ -1,22 +1,22 @@
 // Native controls and textContent: imported values are never HTML.
 export function mountBulkImport(root,{save,onImported,isAllowed,domain='services',initialPacket=null,onBusy=()=>{}}){
  if(domain==='receipts')return mountReceipt(root,{save,onImported,isAllowed,initialPacket,onBusy});
- const recipes=domain==='recipes',material=domain==='materials',prices=domain==='prices';const endpoint=recipes?'/api/estimator/cards/recipes/import':prices?'/api/estimator/material-prices/import':material?'/api/estimator/materials/import':'/api/masters/services/import',kind=recipes?'card_recipes_bulk_v1':prices?'material_prices_bulk_v1':material?'materials_bulk_v1':'services_bulk_v1';
+ const creating=domain==='cards',recipes=domain==='recipes'||creating,material=domain==='materials',prices=domain==='prices';const endpoint=recipes?'/api/estimator/cards/recipes/import':prices?'/api/estimator/material-prices/import':material?'/api/estimator/materials/import':'/api/masters/services/import',kind=creating?'cards_bulk_v1':recipes?'card_recipes_bulk_v1':prices?'material_prices_bulk_v1':material?'materials_bulk_v1':'services_bulk_v1';
  const el=(tag,text,parent=root)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;parent.append(x);return x;};
- const box=el(initialPacket?'section':'details');if(prices)box.className='material-price-import';el(initialPacket?'h3':'summary',recipes?'Материалы карточек (JSON)':prices?'Загрузить цены материалов (JSON)':material?'Массовый импорт материалов (JSON)':'Массовый импорт услуг (JSON)',box);
- const file=initialPacket?null:el('input',undefined,box);if(file){file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label',recipes?'Файл рецептов карточек':prices?'Файл цен материалов':material?'Файл импорта материалов':'Файл импорта услуг');}
+ const box=el(initialPacket?'section':'details');if(prices)box.className='material-price-import';el(initialPacket?'h3':'summary',creating?'Массовый импорт карточек (JSON)':recipes?'Материалы карточек (JSON)':prices?'Загрузить цены материалов (JSON)':material?'Массовый импорт материалов (JSON)':'Массовый импорт услуг (JSON)',box);
+ const file=initialPacket?null:el('input',undefined,box);if(file){file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label',creating?'Файл новых карточек':recipes?'Файл рецептов карточек':prices?'Файл цен материалов':material?'Файл импорта материалов':'Файл импорта услуг');}
  const check=el('button','Проверить файл / результат',box);check.type='button';
- const status=el('p',recipes?'Добавляются только выбранные новые позиции. Старые нормы сохраняются.':prices?'Проверь новые и изменённые цены. Запись только после подтверждения.':material?'Только новые материалы. Действующие записи не изменяются.':'Только новые услуги.',box);status.setAttribute('role','status');
+ const status=el('p',creating?'Создаются только выбранные новые карточки с материалами. Старые карточки не изменяются.':recipes?'Добавляются только выбранные новые позиции. Старые нормы сохраняются.':prices?'Проверь новые и изменённые цены. Запись только после подтверждения.':material?'Только новые материалы. Действующие записи не изменяются.':'Только новые услуги.',box);status.setAttribute('role','status');
  if(prices){const help=el('details',undefined,box);help.className='material-price-format';el('summary','Формат файла JSON',help);el('p','До 100 строк за раз. Название + единица определяют запись; цена в AMD. Повтор файла не создаёт дублей.',help);el('pre',JSON.stringify({version:1,operation:'material_prices.upsert',rows:[{name:'Труба PEX 16',unit:'м',priceAMD:'500'}]},null,2),help);}
  const output=el('div',undefined,box);
- const confirm=el('button',recipes?'Добавить материалы в выбранные карточки':prices?'Сохранить выбранные цены':material?'Подтвердить выбранные новые материалы':'Подтвердить выбранные новые услуги',box);confirm.type='button';confirm.className='primary';
+ const confirm=el('button',creating?'Создать выбранные карточки':recipes?'Добавить материалы в выбранные карточки':prices?'Сохранить выбранные цены':material?'Подтвердить выбранные новые материалы':'Подтвердить выбранные новые услуги',box);confirm.type='button';confirm.className='primary';
  let packet=initialPacket,preview=null,busy=false,dead=false,allowed=false,uncertain=false,checks=[];
  function buttons(){onBusy(busy);if(file)file.disabled=busy||!allowed;check.disabled=busy||!allowed;confirm.disabled=busy||!allowed||uncertain||!preview||!checks.some(x=>x.checked);}
  function render(data){
   output.replaceChildren();checks=[];preview=null;
   if(data?.state==='imported'&&data.receipt?.kind===kind){
    uncertain=false;el('p','Сохранено: '+data.receipt.count,output);
-   for(const x of data.receipt.inserted)el('p',x.entityId+' — '+(recipes?x.data.name+' · добавлено '+x.data.added:prices?x.data.name+' · '+x.data.unit+' · '+(x.beforeAMD===null?'новая':x.beforeAMD+' →')+' '+x.data.priceAMD+' AMD':material?x.data.name+' · алиасы: '+x.data.aliases+' · характеристики: '+x.data.attributes:x.data.serviceName),output);
+   for(const x of data.receipt.inserted)el('p',x.entityId+' — '+(creating?x.data.name+' · создано, материалов: '+x.data.added:recipes?x.data.name+' · добавлено '+x.data.added:prices?x.data.name+' · '+x.data.unit+' · '+(x.beforeAMD===null?'новая':x.beforeAMD+' →')+' '+x.data.priceAMD+' AMD':material?x.data.name+' · алиасы: '+x.data.aliases+' · характеристики: '+x.data.attributes:x.data.serviceName),output);
    el('small','Receipt: '+data.receipt.packageDigest,output);status.textContent='Запись подтверждена сервером.';return;
   }
   if(data?.state!=='preview'||!Array.isArray(data.rows)||!data.counts)throw Error('Ответ проверки не распознан.');
@@ -37,7 +37,7 @@ export function mountBulkImport(root,{save,onImported,isAllowed,domain='services
    }
    el('p',row.message+(row.matches?.length?' — '+row.matches.join(', '):''),card);
   }
-  status.textContent=recipes?'Проверь каждую карточку и нормы. Существующие позиции не изменяются.':prices?'Новые цены выбраны. Изменения существующих цен отметь отдельно.':material?'Проверь материалы, характеристики и алиасы. Исключи ненужные строки.':'Проверь группу и исключи ненужные строки. Изменений существующих услуг нет.';
+  status.textContent=creating?'Проверь новые карточки, работы и нормы. Выбери нужные карточки для создания.':recipes?'Проверь каждую карточку и нормы. Существующие позиции не изменяются.':prices?'Новые цены выбраны. Изменения существующих цен отметь отдельно.':material?'Проверь материалы, характеристики и алиасы. Исключи ненужные строки.':'Проверь группу и исключи ненужные строки. Изменений существующих услуг нет.';
  }
  async function verify(){
   if(busy||dead||!allowed||!isAllowed())return;busy=true;buttons();
@@ -153,7 +153,7 @@ export function mountMaterialPriceList(root,{load,save,isAllowed,externalImport=
 // A single entry point; exact operation routing only. The original preview and confirmation remain the only write path.
 export function materialImportDomain(packet){
  if(!packet||typeof packet!=='object'||Array.isArray(packet)||packet.version!==1||!Array.isArray(packet.rows)||!packet.rows.length||packet.rows.length>100||Object.keys(packet).some(k=>!['version','operation','rows'].includes(k)))throw Error('Неверный формат пакета JSON.');
- switch(packet.operation){case 'materials.create':return 'materials';case 'material_prices.upsert':return 'prices';case 'receipts.import':return 'receipts';case 'card_recipes.append':return 'recipes';default:throw Error('Неизвестный тип операции JSON.');}
+ switch(packet.operation){case 'materials.create':return 'materials';case 'material_prices.upsert':return 'prices';case 'receipts.import':return 'receipts';case 'card_recipes.append':return 'recipes';case 'cards.create':return 'cards';default:throw Error('Неизвестный тип операции JSON.');}
 }
 export function mountUniversalMaterialImport(root,{save,onImported,isAllowed}){
  const add=(tag,t,parent=root)=>{const x=document.createElement(tag);if(t!==undefined)x.textContent=t;parent.append(x);return x;};
@@ -167,7 +167,7 @@ export function mountUniversalMaterialImport(root,{save,onImported,isAllowed}){
  file.addEventListener('change',async()=>{
   if(dead||busy)return;const ticket=++generation;panel?.unmount();panel=null;domain=null;target.replaceChildren();
   try{const f=file.files?.[0];if(!f||f.size>131072)throw Error('Выбери JSON до 128 КиБ.');const packet=JSON.parse(await f.text());if(dead||ticket!==generation)return;domain=materialImportDomain(packet);
-   const label={materials:'Новые материалы',prices:'Цены материалов',receipts:'Закупочный чек',recipes:'Материалы карточек'}[domain];status.textContent='Распознано: '+label+'. Проверь файл перед сохранением.';
+   const label={materials:'Новые материалы',prices:'Цены материалов',receipts:'Закупочный чек',recipes:'Материалы карточек',cards:'Новые карточки приборов'}[domain];status.textContent='Распознано: '+label+'. Проверь файл перед сохранением.';
    panel=mountBulkImport(target,{domain,initialPacket:packet,save,isAllowed:()=>!dead&&isAllowed(domain),onImported:()=>onImported(domain),onBusy:v=>{busy=v;file.disabled=v;}});refresh();
   }catch(e){if(!dead&&ticket===generation)status.textContent=String(e.message||e);}
  });

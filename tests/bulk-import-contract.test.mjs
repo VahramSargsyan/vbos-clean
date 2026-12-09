@@ -43,9 +43,9 @@ test('price importer separates the action and keeps format help collapsed behind
 });
 
 
-test('universal import dispatches only three exact operations and rejects unrecognized drafts',async()=>{
+test('universal import dispatches exact operations including new cards and rejects unrecognized drafts',async()=>{
  const {materialImportDomain}=await import('../public/services-bulk-import-view.mjs');
- for(const [operation,domain] of [['materials.create','materials'],['material_prices.upsert','prices'],['receipts.import','receipts']])assert.equal(materialImportDomain({version:1,operation,rows:[{}]}),domain);
+ for(const [operation,domain] of [['materials.create','materials'],['material_prices.upsert','prices'],['receipts.import','receipts'],['card_recipes.append','recipes'],['cards.create','cards']])assert.equal(materialImportDomain({version:1,operation,rows:[{}]}),domain);
  for(const p of [{rows:[{}]}, {version:1,operation:'services.create',rows:[{}]}, {version:2,operation:'materials.create',rows:[{}]}, {version:1,operation:'material_prices.upsert',rows:[]}])assert.throws(()=>materialImportDomain(p));
 });
 
@@ -59,10 +59,26 @@ test('universal picker invokes only matching preview and never confirms automati
   const root=new Node('div'),calls=[];const panel=mountUniversalMaterialImport(root,{save:async(path,body)=>{calls.push({path,body});throw Error('synthetic preview stop');},onImported:()=>assert.fail('unexpected write'),isAllowed:()=>true});
   const [toggle,body]=root.children;assert.equal(toggle.textContent,'Загрузить JSON');assert.equal(body.hidden,true);toggle.listeners.click();assert.equal(body.hidden,false);
   const [file,status,target]=body.children;
-  for(const [operation,path] of [['materials.create','/api/estimator/materials/import/preview'],['material_prices.upsert','/api/estimator/material-prices/import/preview'],['receipts.import','/api/estimator/materials/receipts/import/preview']]){
+  for(const [operation,path] of [['materials.create','/api/estimator/materials/import/preview'],['material_prices.upsert','/api/estimator/material-prices/import/preview'],['receipts.import','/api/estimator/materials/receipts/import/preview'],['card_recipes.append','/api/estimator/cards/recipes/import/preview'],['cards.create','/api/estimator/cards/recipes/import/preview']]){
    const packet={version:1,operation,rows:[{}]};file.files=[{size:100,text:async()=>JSON.stringify(packet)}];await file.listeners.change();assert.equal(target.children.length,1);assert.equal(target.children[0].children.filter(x=>x.type==='file').length,0);
    const check=target.children[0].children.find(x=>x.textContent==='Проверить файл / результат');assert.ok(check);check.listeners.click();await Promise.resolve();await Promise.resolve();assert.equal(calls.at(-1).path,path);assert.deepEqual(calls.at(-1).body.packet,packet);assert.equal(file.disabled,false);
   }
-  file.files=[{size:10,text:async()=>JSON.stringify({operation:'finance.write'})}];await file.listeners.change();assert.equal(target.children.length,0);assert.equal(calls.length,3);panel.unmount();
+  file.files=[{size:10,text:async()=>JSON.stringify({operation:'finance.write'})}];await file.listeners.change();assert.equal(target.children.length,0);assert.equal(calls.length,5);panel.unmount();
  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
+
+test('create-only card packet reuses exact material bindings and never overwrites a card',async()=>{
+ const {planCardRecipes}=await import('../card-recipe-bulk-import.mjs');
+ const id='MAT-2026-0001';
+ const snapshot={cards:[{cardKey:'WC',displayName:'Existing fixture',category:'SANITARY',status:'active'}],materials:[{material_id:id,name:'Synthetic fitting',base_unit:'шт',status:'active',redirect_to:null}],aliases:[],storedCount:0};
+ const m={name:'Synthetic fitting',unit:'шт',quantity:'2',materialId:id};
+ const card=(displayName,extra={})=>({displayName,category:'SANITARY',unit:'шт',supportsInstall:true,materials:[m],...extra});
+ const pack=rows=>({version:1,operation:'cards.create',rows});
+ const good=planCardRecipes(pack([card('New fixture A'),card('New fixture B')]),snapshot,E);
+ assert.equal(good.counts.new,2);assert.equal(good.plans[0].cardKey,undefined);assert.equal(good.plans[0].recipeMode,'OWNER_OVERRIDE');assert.equal(good.plans[0].materials[0].materialId,id);assert.equal(good.plans[0].materials[0].quantity,'2.000');
+ assert.equal(planCardRecipes(pack([card('Existing fixture')]),snapshot,E).rows[0].status,'conflict');
+ assert.equal(planCardRecipes(pack([card('New fixture A'),card(' new  fixture a ')]),snapshot,E).counts.conflict,2);
+ assert.equal(planCardRecipes(pack([card('New fixture A',{cardKey:'WC'})]),snapshot,E).rows[0].status,'invalid');
+ assert.equal(planCardRecipes(pack([card('New fixture A',{materials:[{...m,unit:'м'}]})]),snapshot,E).rows[0].status,'conflict');
+ assert.equal(planCardRecipes(pack([card('New fixture A')]),{...snapshot,storedCount:500},E).rows[0].status,'conflict');
 });
