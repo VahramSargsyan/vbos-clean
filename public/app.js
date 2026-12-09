@@ -726,6 +726,7 @@ function plumbingWizardMarkup(){
    '<input type="text" inputmode="decimal" aria-label="Длина штробления, м" data-pw-qty="SPECIAL:CHASING" name="pwChasingMeters" maxlength="9" value="'+esc(String(w.chasingMeters||'1').replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'').replace('.',','))+'"'+(w.chasing?'':' disabled')+'>'+
    '<button type="button" data-pw-delta="1" aria-label="Увеличить длину на метр"'+(!w.chasing||Number(w.chasingMeters)>=10000?' disabled':'')+'>+</button></div></div></article>';
   return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Выбери все услуги и количество</h2>'+note+
+   (typeof tab!=='undefined'&&tab==='estimator'&&typeof estimatorCardState!=='undefined'?'<div class="actions"><button type="button" class="primary" data-estimator-quick-card'+(estimatorCardState.loading||estimatorCardState.saving?' disabled':'')+'>+ Добавить прибор</button></div>'+ (estimatorCardState.error?'<p class="error" role="status">'+esc(estimatorCardState.error)+'</p>':''):'')+
    '<form id="pwSelect"><div class="grid"><label>Поиск<input type="search" data-pw-search placeholder="Найти работу или прибор"></label>'+
    '<label>Общий тариф<select name="pwTariff">'+
     [['ECONOM','Economy'],['STANDARD_PLUS','Standard+'],['VIP','VIP']].map(p=>
@@ -1032,8 +1033,35 @@ function materialEstimatorMarkup(){
  if(s.editor&&s.forms)return s.forms.ownerFormsMarkup(s);
  return (!s.detail?'<div id="materialBulkMount"></div><div id="materialPriceMount"></div>':'')+(s.module?s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>');
 }
-var estimatorCardState={loaded:false,loading:false,error:'',items:[],editor:null,requestKey:null,saving:false};
+var estimatorCardState={loaded:false,loading:false,error:'',items:[],editor:null,requestKey:null,saving:false,returnToCalculator:false};
 function estimatorCardCatalog(){return estimatorCardState.loaded?estimatorCardState.items:[];}
+async function estimatorOpenQuickCard(){
+ if(estimatorCardState.saving||estimatorCardState.loading||tab!=='estimator'||estimatorSubtab!=='calculator')return;
+ try{
+  estimatorSaveVisibleWizard();
+  if(!estimatorCardState.loaded){await loadEstimatorCards(true);if(tab!=='estimator'||estimatorSubtab!=='calculator')return;}
+  if(!estimatorCardState.loaded)throw Error(estimatorCardState.error||'Каталог карточек недоступен.');
+  estimatorBridgePanel=null;estimatorSubtab='cards';estimatorStartEditor('',true);
+ }catch(error){message(String(error.message||error),true);}
+}
+function estimatorUseCardInCalculator(cardKey){
+ const code=String(cardKey||'').toUpperCase();
+ if(!plumbingUI.module?.listPlumbingItems(estimatorCardCatalog()).some(x=>x.cardKey===code))return false;
+ if(estimateUI.result?.estimate?.status==='accepted'){message('Согласованную смету нельзя редактировать. Выбери другой лид.',true);return false;}
+ const isNew=!Object.hasOwn(plumbingWizard.cards,code);
+ plumbingWizard.cards[code]??={quantity:'1'};
+ plumbingWizard.step=1;plumbingWizard.preview=null;plumbingWizard.pricedResult=null;
+ // Work quote keys are positional. Do not apply old totals to changed selection.
+ if(isNew)plumbingWizard.quotePrices={};
+ estimatorSubtab='calculator';render();plumbingScrollToActiveStep();return true;
+}
+function estimatorCancelCardEditor(){
+ if(estimatorCardState.saving)return;
+ const back=estimatorCardState.returnToCalculator;
+ estimatorCardState.editor=null;estimatorCardState.requestKey=null;estimatorCardState.returnToCalculator=false;
+ if(back)estimatorSubtab='calculator';
+ render();if(back)plumbingScrollToActiveStep();
+}
 async function loadEstimatorCards(force=false){
  if(estimatorCardState.loading||(!force&&estimatorCardState.loaded))return;
  estimatorCardState.loading=true;estimatorCardState.error='';
@@ -1047,13 +1075,17 @@ async function loadEstimatorCards(force=false){
  finally{
   estimatorCardState.loading=false;
   if(tab==='estimator'&&estimatorSubtab==='cards')render();
+  else if(tab==='estimator'&&estimatorSubtab==='calculator'&&plumbingWizard.step===1){
+   try{estimatorSaveVisibleWizard();render();}catch(error){message(String(error.message||error),true);}
+  }
  }
 }
-function estimatorStartEditor(cardKey=''){
+function estimatorStartEditor(cardKey='',returnToCalculator=false){
  const source=cardKey?estimatorCardState.items.find(c=>c.cardKey===cardKey):null;
  if(cardKey&&!source){message('Карточка не найдена. Обнови список.',true);return;}
  if(source?.status==='archived'){message('Архивная карточка доступна только для просмотра.',true);return;}
  estimatorCardState.requestKey=null;
+ estimatorCardState.returnToCalculator=returnToCalculator;
  estimatorCardState.editor=source?{...source,materials:(source.materials||[]).map(x=>({...x}))}:
   {cardKey:'',revision:0,sourceType:'USER',status:'active',displayName:'',category:'OTHER',
    unit:'шт',supportsWater:false,supportsSewer:false,supportsInstall:true,
@@ -1131,10 +1163,17 @@ async function estimatorSubmitCard(type,payload){
  try{
   const out=await api('/api/action',{type,payload:{...payload,requestKey:key}});
   if(!out.saved)throw Error('Сервер не подтвердил изменение карточки.');
-  estimatorCardState.requestKey=null;estimatorCardState.editor=null;
+  const back=estimatorCardState.returnToCalculator&&type==='estimator_card_save'&&!payload.cardKey;
+  estimatorCardState.requestKey=null;estimatorCardState.editor=null;estimatorCardState.returnToCalculator=false;
   estimatorCardState.loaded=false;
   await loadEstimatorCards(true);
-  if(tab==='estimator'){render();message('Карточка сохранена в PostgreSQL.');}
+  if(tab==='estimator'){
+   if(back&&estimatorSubtab==='cards'&&estimatorCardState.loaded&&estimatorUseCardInCalculator(out.cardKey)){
+    message('Прибор сохранён и добавлен в расчёт. Проверь цены новых позиций.');
+   }else{
+    render();message(estimatorCardState.loaded?'Карточка сохранена в PostgreSQL.':'Карточка сохранена. Не удалось обновить каталог; повтори чтение, не создавай её заново.',!estimatorCardState.loaded);
+   }
+  }
  }catch(error){message('Карточка не сохранена: '+String(error.message||error)+'. Проверь запись перед повтором.',true);}
  finally{estimatorCardState.saving=false;}
 }
@@ -1419,7 +1458,7 @@ function estimatorView(){
   }).join('');
   return head+'<section class="card" aria-label="Карточки приборов"><h2>Карточки</h2>'+
    '<p class="muted">Системные карточки старого Estimator сохраняют код. Мои карточки и материалы можно редактировать отдельно.</p>'+
-   (state.error?'<p class="error" role="alert">'+esc(state.error)+'</p>':'')+
+   (state.error?'<p class="error" role="alert">'+esc(state.error)+'</p><button type="button" data-estimator-card-retry>Повторить загрузку карточек</button>':'')+
    (state.loading?'<p class="muted">Загружаю карточки…</p>':'')+
    (state.loaded?'<button type="button" class="primary" data-estimator-card-new>+ Новый прибор</button>':'')+
    '<div class="estimator-card-grid">'+cards+'</div></section>'+
@@ -4235,12 +4274,12 @@ $('#content').addEventListener('click',async e=>{
    if(bridgeArchive&&!confirm('Архивировать связь? Сохранённые сметы останутся прежними.'))return;
    await submitEstimatorBridge(action,serviceId);return;
   }
+  if(e.target.closest('button[data-estimator-quick-card]')){await estimatorOpenQuickCard();return;}
+  if(e.target.closest('button[data-estimator-card-retry]')){await loadEstimatorCards(true);return;}
   if(e.target.closest('button[data-estimator-card-new]')){estimatorBridgePanel=null;estimatorStartEditor();return;}
   const cardEdit=e.target.closest('button[data-estimator-card-edit]');
   if(cardEdit){estimatorBridgePanel=null;estimatorStartEditor(cardEdit.dataset.estimatorCardEdit);return;}
-  if(e.target.closest('button[data-estimator-card-cancel]')){
-   estimatorCardState.editor=null;estimatorCardState.requestKey=null;render();return;
-  }
+  if(e.target.closest('button[data-estimator-card-cancel]')){estimatorCancelCardEditor();return;}
   if(e.target.closest('button[data-estimator-material-add]')){
    try{
     const draft=estimatorCaptureCardEditor();
@@ -4311,14 +4350,7 @@ $('#content').addEventListener('click',async e=>{
  }
  const estimatorCard=e.target.closest('button[data-estimator-use-card]');
  if(estimatorCard){
-  const code=String(estimatorCard.dataset.estimatorUseCard||'').toUpperCase();
-  if(!plumbingUI.module?.listPlumbingItems(estimatorCardCatalog()).some(x=>x.cardKey===code))return;
-  if(estimateUI.result?.estimate?.status==='accepted'){
-   message('Согласованную смету нельзя редактировать. Выбери другой лид.',true);return;
-  }
-  plumbingWizard.cards[code]??={quantity:'1'};
-  plumbingWizard.step=1;plumbingWizard.preview=null;plumbingWizard.pricedResult=null;
-  estimatorSubtab='calculator';render();plumbingScrollToActiveStep();return;
+  estimatorUseCardInCalculator(estimatorCard.dataset.estimatorUseCard);return;
  }
  const estimatorBack=e.target.closest('button[data-estimate-back]');
  if(estimatorBack){
@@ -4390,7 +4422,7 @@ $('#content').addEventListener('click',async e=>{
  if(e.target.closest('button[data-pw-add]')){
   try{
    const estimate=estimateUI.result?.estimate,editor=estimateUI.editor;
-   if(!estimateWorkspaceOpen||!estimate||estimate.status!=='draft'||!editor)
+   if((tab!=='estimator'&&!estimateWorkspaceOpen)||!estimate||estimate.status!=='draft'||!editor)
     throw Error('Доступен только активный черновик.');
    const result=plumbingWizard.step===3?plumbingWizard.preview:null;
    if(!result?.lines?.length)throw Error('Нет подтверждённого результата расчёта.');
@@ -4401,7 +4433,7 @@ $('#content').addEventListener('click',async e=>{
    estimateAppendCalculated(editor,verified.lines,result,'BATCH',{tariff:w.tariff,cards:w.cards,config:w.config,
     includeMaterials:w.includeMaterials,useFixedPrices:w.useFixedPrices,chasing:w.chasing,chasingMeters:w.chasingMeters,chasingPrice:w.chasingPrice,
     extraMaterials:w.extraMaterials,extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote,
-    quotePrices:w.quotePrices,cardRevisions:estimatorCardCatalog().filter(c=>Object.hasOwn(w.cards,c.cardKey)).map(c=>({cardKey:c.cardKey,revision:c.revision}))});
+    quotePrices:w.quotePrices,cardRevisions:estimatorCardCatalog().filter(c=>Object.hasOwn(w.cards,c.cardKey.toUpperCase())).map(c=>({cardKey:c.cardKey,revision:c.revision}))});
    plumbingWizard=plumbingNewWizard();
    plumbingDraftPanelOpen=true;
    render();

@@ -235,3 +235,36 @@ test('material session reset detaches old catalog data and pending forms',()=>{
  assert.equal(result.cleared,true);assert.equal(result.bridge,true);
  assert.match(app,/if\(s!==materialCatalogUI\)return;/);
 });
+
+test('quick card reuses owner editor and returns selected read-back card without losing existing selections',async()=>{
+ const source=extract('var estimatorCardState=','function estimatorCaptureCardEditor(){');
+ const submit=extract('async function estimatorSubmitCard(type,payload){','var estimatorPriceState=');
+ const key='USR:deac0000-0000-4000-8000-000000000123';
+ const item={cardKey:key,sourceType:'USER',status:'active',displayName:'Новый прибор',category:'OTHER',revision:1,materials:[]};
+ const systems=listPlumbingItems().map(x=>({...x,sourceType:'SYSTEM',status:'active'}));
+ let calls=[],saved=0,rendered=0,scrolled=0,failRead=false;
+ const wizard={step:1,cards:{WC:{quantity:'3'}},config:{WC:{install:true}},preview:{old:true},pricedResult:{old:true},quotePrices:{'W:0':'9000'}};
+ const ctx={tab:'estimator',estimatorSubtab:'calculator',estimatorBridgePanel:null,plumbingWizard:wizard,plumbingUI:{module:moduleRef},estimateUI:{result:{estimate:{status:'draft'}}},
+  crypto:{randomUUID:()=> '00000000-0000-4000-8000-000000000001'},
+  $:()=>null,render:()=>rendered++,message:(...x)=>calls.push(x),plumbingScrollToActiveStep:()=>scrolled++,estimatorSaveVisibleWizard:()=>saved++,
+  api:async(path,body)=>{calls.push([path,body]);if(path==='/api/action')return {saved:true,cardKey:key};if(failRead)throw Error('read failed');return {ready:true,items:systems.concat(item)};}};
+ const ctrl=runInNewContext(source+submit+';({state:estimatorCardState,load:loadEstimatorCards,open:estimatorOpenQuickCard,cancel:estimatorCancelCardEditor,submit:estimatorSubmitCard})',ctx);
+ await ctrl.load();assert.equal(ctrl.state.loaded,true);assert.ok(rendered>0);
+ await ctrl.open();assert.equal(ctx.estimatorSubtab,'cards');assert.equal(ctrl.state.editor.sourceType,'USER');assert.equal(ctrl.state.returnToCalculator,true);
+ ctrl.cancel();assert.equal(ctx.estimatorSubtab,'calculator');assert.equal(wizard.cards.WC.quantity,'3');assert.equal(wizard.quotePrices['W:0'],'9000');
+ await ctrl.open();await ctrl.submit('estimator_card_save',{cardKey:'',displayName:item.displayName});
+ assert.equal(ctx.estimatorSubtab,'calculator');assert.equal(wizard.cards[key.toUpperCase()].quantity,'1');assert.equal(wizard.cards.WC.quantity,'3');assert.equal(wizard.config.WC.install,true);assert.equal(wizard.preview,null);assert.equal(Object.keys(wizard.quotePrices).length,0);assert.equal(ctrl.state.editor,null);
+ assert.ok(calls.some(x=>x[0]==='/api/action'&&x[1].type==='estimator_card_save'));assert.ok(saved>=3&&scrolled>=2);
+ await ctrl.open();failRead=true;await ctrl.submit('estimator_card_save',{cardKey:'',displayName:'Second'});
+ assert.equal(ctrl.state.loaded,false);assert.equal(ctx.estimatorSubtab,'cards');assert.equal(ctrl.state.editor,null);
+ assert.ok(calls.some(x=>String(x[0]).includes('Карточка сохранена. Не удалось обновить')));
+});
+test('quick card control is on estimator step one; draft transfer does not require CRM workspace flag',()=>{
+ const source=extract('function plumbingWizardMarkup(){','function plumbingCaptureSelection(){');
+ const state={step:1,cards:{},config:{},tariff:'ECONOM',includeMaterials:true,chasing:false,chasingMeters:'1',extraMaterials:false};
+ const ctx={tab:'estimator',plumbingUI:{module:moduleRef},plumbingWizard:state,estimatorCardState:{loaded:true,loading:false,saving:false},esc};
+ assert.match(runInNewContext(source+';plumbingWizardMarkup()',ctx),/data-estimator-quick-card[^>]*>\+ Добавить прибор/);
+ ctx.tab='crm';assert.doesNotMatch(runInNewContext(source+';plumbingWizardMarkup()',ctx),/data-estimator-quick-card/);
+ assert.match(app,/\(tab!=='estimator'&&!estimateWorkspaceOpen\)\|\|!estimate\|\|estimate\.status!=='draft'\|\|!editor/);
+ assert.match(app,/Object\.hasOwn\(w\.cards,c\.cardKey\.toUpperCase\(\)\)/);
+});
