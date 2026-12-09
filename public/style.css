@@ -773,3 +773,19 @@ html[data-theme] #pwSelect .estimator-selection-note>summary,#pwSelect .estimato
 #pwSelect [data-pw-next]{margin:6px 0 0;min-height:44px}
 #pwSelect [data-pw-domain-panel][hidden]{display:none!important}
 @media(max-width:360px){#pwSelect .plumbing-pick-meters .plumbing-pick-row{flex-wrap:nowrap}#pwSelect .plumbing-pick-meters .plumbing-qty-stepper{margin-left:0}#pwSelect .plumbing-pick-row strong{font-size:12px}}
+
+/* Estimator final UX: same field alignment, one system configuration, compact diameters. */
+html[data-theme] #pwSelect .estimator-heating-list .plumbing-qty-stepper input,#pwSelect .estimator-heating-list .plumbing-qty-stepper input{width:64px;min-width:0;max-width:64px;height:44px;min-height:44px;box-sizing:border-box;padding:0 2px;margin:0;text-align:center;font-size:16px}
+[data-plumbing-wizard] .actions{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+html[data-theme] [data-plumbing-wizard] .actions>button,[data-plumbing-wizard] .actions>button,[data-plumbing-wizard] button[data-pw-next],[data-plumbing-wizard] button[data-combined-reprice]{width:100%;min-height:44px;margin:0;box-sizing:border-box}
+.heating-system-config{margin:10px 0;min-width:0}
+.heating-system-config h3{margin:10px 0 6px;font-size:16px}
+.heating-system-config .muted{margin:5px 0;font-size:12px}
+.heating-common,.heating-config-block{display:grid;gap:3px;min-width:0}
+.heating-config-block{border:1px solid var(--hairline,#d9e0e7);border-radius:9px;padding:7px 9px;margin:4px 0}
+.heating-config-block h4,.heating-config-block h5{margin:1px 0 4px;font-size:14px}
+.heating-route-grid{display:grid;gap:3px;grid-template-columns:minmax(0,1fr)}
+html[data-theme] #pwConfig .heating-system-config label,#pwConfig .heating-system-config label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0;min-width:0;font-size:13px;line-height:1.25}
+html[data-theme] #pwConfig .heating-system-config input,#pwConfig .heating-system-config input{flex:0 0 80px;width:80px;max-width:80px;min-width:0;height:38px;min-height:38px;margin:0;padding:4px 5px;text-align:right;box-sizing:border-box}
+html[data-theme] #pwConfig .heating-system-config select,#pwConfig .heating-system-config select{flex:0 0 136px;width:136px;max-width:55%;min-width:0;min-height:40px;margin:0;padding:5px;box-sizing:border-box}
+.heating-legacy-route{display:grid;gap:3px}

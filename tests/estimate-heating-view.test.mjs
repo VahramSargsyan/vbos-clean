@@ -238,16 +238,47 @@ test('stored heating rules govern radiators, floor and collector components with
  assert.equal(changed.unresolved,4);
  });
 
-test('compact selection preserves all eight positions, original input names and linear-meter value',()=>{
+test('compact selection preserves seven equipment positions, original quantity names and linear-meter value',()=>{
  const s=readCombinedHeatingSelection(selectionForm({heatQty_BAXI:'1',heatFloorMeters:'75,5',heatRisers:'2',heatCollectors:'1'}));
  const html=combinedHeatingSelectionMarkup(s);
  assert.equal((html.match(/data-heat-row-pick=/g)||[]).length,7);
  assert.equal((html.match(/data-heat-pick /g)||[]).length,7);
- for(const field of ['heatQty_BAXI','heatQty_SEC','heatQty_SECL','heatQty_PS','heatCollectors','heatRoutes','heatFloorMeters','heatRisers'])assert.ok(html.includes('name="'+field+'"'),field);
+ for(const field of ['heatQty_BAXI','heatQty_SEC','heatQty_SECL','heatQty_PS','heatCollectors','heatFloorMeters','heatRisers'])assert.ok(html.includes('name="'+field+'"'),field);
  assert.match(html,/name="heatFloorMeters"[^>]*value="75.5"/);
- assert.match(html,/Трубы отопления/);
- assert.match(html,/метраж на следующем этапе/);
+ assert.doesNotMatch(html,/Трубы отопления|name="heatRoutes"/);
  assert.match(html,/Радиатор — последняя точка/);
  assert.match(html,/data-heat-code="COLLECTOR"/);
  assert.match(html,/data-heat-code="FLOOR"/);
+});
+
+test('common heating form preserves canonical device/route schema, three diameters and decimal lengths',()=>{
+ const s=readCombinedHeatingSelection(selectionForm({heatQty_BAXI:'1',heatQty_SEC:'2',heatQty_SECL:'1',heatQty_PS:'2',heatFloorMeters:'75,5',heatCollectors:'1'}));
+ const values={heatSystemValves:'metal',heatSystemMount:'hidden',hp_PS_0:'last',hp_PS_1:'middle',hc_0:'7'};
+ for(const d of [20,25,32])Object.assign(values,{['hl_'+d]:'12,5',['h90_'+d]:'2',['h45_'+d]:'3',['hb_'+d]:'1'});
+ const c=readCombinedHeatingConfig(fields(values),s);
+ assert.equal(Object.keys(c.routes).length,6);
+ assert.ok(Object.values(c.devices).every(x=>x.valves==='metal'&&x.mount==='hidden'));
+ assert.equal(c.devices.PS_1.position,'middle');
+ assert.equal(c.collectors[0],'7');
+ for(const d of [20,25,32]){assert.equal(c.routes[d+'_hidden'].meters,'12.5');assert.equal(c.routes[d+'_external'].meters,'0');}
+ const html=combinedHeatingConfigMarkup(s,c);
+ assert.equal((html.match(/data-heating-diameter=/g)||[]).length,3);
+ assert.equal((html.match(/name="heatSystemMount"/g)||[]).length,1);
+ assert.equal((html.match(/name="heatSystemValves"/g)||[]).length,1);
+ assert.doesNotMatch(html,/name="h[vm]_/);
+ assert.ok(calculateCombinedHeating(s,c,'ECONOM').materials.length>0);
+});
+test('historical mixed mount and individual valves retain their exact independent input keys',()=>{
+ const s=readCombinedHeatingSelection(selectionForm()),c=readCombinedHeatingConfig(cfgForm(s),s);
+ c.routes['20_external']={meters:'4',corners90:'2',corners45:'1',beams:'0'};
+ c.routes['20_hidden']={meters:'3',corners90:'0',corners45:'1',beams:'1'};
+ const html=combinedHeatingConfigMarkup(s,c);
+ assert.match(html,/data-heating-legacy/);
+ assert.equal((html.match(/data-heating-diameter=/g)||[]).length,3);
+ assert.match(html,/name="hl_20_external"[^>]*value="4"/);
+ assert.match(html,/name="hl_20_hidden"[^>]*value="3"/);
+ assert.match(html,/name="hv_SEC_1"[^>]*><option value="ppr">ППР<\/option><option value="metal" selected/);
+ const v={};for(const [k,x] of Object.entries(c.devices)){v['hv_'+k]=x.valves;v['hm_'+k]=x.mount;v['hp_'+k]=x.position??'last';}
+ for(const [k,x] of Object.entries(c.routes))Object.assign(v,{['hl_'+k]:x.meters,['h90_'+k]:x.corners90,['h45_'+k]:x.corners45,['hb_'+k]:x.beams});
+ assert.deepEqual(readCombinedHeatingConfig(fields(v),s),c);
 });

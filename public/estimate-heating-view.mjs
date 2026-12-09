@@ -86,7 +86,7 @@ const choice=(n,l,options,current)=>'<label>'+esc(l)+'<select name="'+n+'">'+opt
 export function combinedHeatingSelectionMarkup(s=defaultHeat()){
  const row=(code,name,unit,fieldName,value,max,decimal=false)=>{
   const v=value??0,selected=Number(String(v).replace(',','.'))>0;
-  return '<article class="plumbing-pick plumbing-pick-compact'+(decimal?' plumbing-pick-meters':'')+'" data-heat-row-pick="'+code+'"><div class="plumbing-pick-row">'+
+  return '<article class="plumbing-pick plumbing-pick-compact'+(decimal?' estimator-floor-pick':'')+'" data-heat-row-pick="'+code+'"><div class="plumbing-pick-row">'+
    '<label class="plumbing-choice"><input type="checkbox" data-heat-pick aria-label="Выбрать: '+esc(name)+'"'+(selected?' checked':'')+'><span class="estimator-pick-name"><strong>'+esc(name)+'</strong><small>'+esc(unit)+'</small></span></label>'+
    '<div class="plumbing-qty-stepper" role="group" aria-label="Количество: '+esc(name)+'">'+
    '<button type="button" data-heat-step="-1" data-heat-code="'+code+'" aria-label="Уменьшить: '+esc(name)+'">−</button>'+
@@ -95,8 +95,7 @@ export function combinedHeatingSelectionMarkup(s=defaultHeat()){
  };
  const names={BAXI:'Газовый котёл (BAXI)',SEC:'Радиатор настенный',SECL:'Радиатор — последняя точка',PS:'Полотенцесушитель'};
  const devices=cards.map(([code])=>row(code,names[code],'шт','heatQty_'+code,s.counts?.[code],50)).join('');
- const route='<article class="plumbing-pick plumbing-pick-compact estimator-route-pick"><div class="plumbing-pick-row"><label class="plumbing-choice"><input type="checkbox" name="heatRoutes"'+(s.routes?' checked':'')+'><span class="estimator-pick-name"><strong>Трубы отопления</strong><small>м · метраж на следующем этапе</small></span></label></div></article>';
- return '<div class="plumbing-pick-grid estimator-heating-list">'+devices+row('COLLECTOR','Коллектор','шт','heatCollectors',s.collectors,100)+route+row('FLOOR','Тёплый пол','пог. м','heatFloorMeters',s.floorMeters,10000,true)+row('RISER','Стояки отопления','пара труб / этаж','heatRisers',s.risers,100)+'</div>';
+ return '<div class="plumbing-pick-grid estimator-heating-list">'+devices+row('COLLECTOR','Коллектор','шт','heatCollectors',s.collectors,100)+row('FLOOR','Тёплый пол','пог. м','heatFloorMeters',s.floorMeters,10000,true)+row('RISER','Стояки отопления','пара труб / этаж','heatRisers',s.risers,100)+'</div>';
 }
 function heatCount(root,n,max){
  const v=value(root,n);
@@ -108,27 +107,52 @@ export function readCombinedHeatingSelection(form){
  if(Object.values(counts).reduce((a,b)=>a+b,0)>100)throw Error('Не более 100 приборов отопления.');
  const floorMeters=value(form,'heatFloorMeters').replace(',','.');
  if(!/^\d{1,5}(?:\.\d{1,3})?$/.test(floorMeters)||Number(floorMeters)>10000)throw Error('Тёплый пол: метраж от 0 до 10 000 м.');
- return {counts,floorMeters,risers:heatCount(form,'heatRisers',100),collectors:heatCount(form,'heatCollectors',100),routes:form.querySelector('[name="heatRoutes"]')?.checked===true};
+ return {counts,floorMeters,risers:heatCount(form,'heatRisers',100),collectors:heatCount(form,'heatCollectors',100),routes:false};
 }
 export function hasCombinedHeating(s){return !!s&&(Object.values(s.counts??{}).some(n=>Number(n)>0)||Number(s.floorMeters)>0||Number(s.risers)>0||Number(s.collectors)>0||s.routes===true);}
 export function combinedSelectionCount(s){return Object.values(s?.counts??{}).reduce((a,b)=>a+(Number(b)||0),0)+(Number(s?.collectors)||0);}
 function deviceKeys(s){return cards.flatMap(([code,name])=>Array.from({length:Number(s.counts?.[code]??0)},(_,i)=>({code,name,index:i,key:code+'_'+i})));}
+// Presentation adapter only. The canonical six route keys and per-device records are unchanged.
+const routeFields=['meters','corners90','corners45','beams'];
+const routeEntered=r=>routeFields.some(k=>String(r?.[k]??'0').trim()!==''&&Number(String(r?.[k]??'0').replace(',','.'))!==0);
+const zeroRoute=()=>({meters:'0',corners90:'0',corners45:'0',beams:'0'});
+function heatingFormDefaults(s,c){
+ const existing=deviceKeys(s).map(({key})=>c.devices?.[key]).filter(Boolean);
+ const occupied=heatRoutes.filter(({key})=>routeEntered(c.routes?.[key]));
+ const valveTypes=new Set(existing.map(x=>x.valves).filter(Boolean));
+ const mountTypes=new Set([...existing.map(x=>x.mount),...occupied.map(x=>x.mount)].filter(Boolean));
+ return {valves:[...valveTypes][0]??'ppr',mount:[...mountTypes][0]??'external',mixed:valveTypes.size>1||mountTypes.size>1};
+}
 export function combinedHeatingConfigMarkup(s,c={}){
- const devices=deviceKeys(s).map(({code,name,index,key})=>{
+ s=s??defaultHeat();
+ const common=heatingFormDefaults(s,c);
+ const legacy=common.mixed;
+ const devices=deviceKeys(s).filter(({code})=>legacy||code==='PS').map(({code,name,index,key})=>{
   const p=c.devices?.[key]??{};
-  return '<article class="plumbing-pick"><h3>'+esc(name)+' · '+(index+1)+'</h3><div class="grid">'+choice('hv_'+key,'Вентили',valves,p.valves??'ppr')+choice('hm_'+key,'Монтаж',mounts,p.mount??'external')+(code==='PS'?choice('hp_'+key,'Положение',[['last','Последний'],['middle','Промежуточный']],p.position??'last'):'')+'</div></article>';
+  return '<article class="heating-config-block"><h4>'+esc(name)+' · '+(index+1)+'</h4>'+
+   (legacy?choice('hv_'+key,'Вентили',valves,p.valves??common.valves)+choice('hm_'+key,'Монтаж',mounts,p.mount??common.mount):'')+
+   (code==='PS'?choice('hp_'+key,'Положение',[['last','Последний'],['middle','Промежуточный']],p.position??'last'):'')+'</article>';
  }).join('');
- const routes=heatRoutes.map(({diameter,mount,key})=>{
-  const p=c.routes?.[key]??{};
-  return '<article class="plumbing-pick"><h3>Ø'+diameter+' · '+(mount==='external'?'наружный':'скрытый')+'</h3><div class="grid">'+field('hl_'+key,'Фактическая длина труб, м',p.meters,true)+field('h90_'+key,'Повороты 90°',p.corners90)+field('h45_'+key,'Повороты 45°',p.corners45)+field('hb_'+key,'Обходы балок на трубах',p.beams)+'</div></article>';
+ const routeInputs=(key,p)=>field('hl_'+key,'Фактическая длина труб, м',p?.meters,true)+field('h90_'+key,'Повороты 90°',p?.corners90)+field('h45_'+key,'Повороты 45°',p?.corners45)+field('hb_'+key,'Обходы балок',p?.beams);
+ const routes=[20,25,32].map(diameter=>{
+  const body=legacy?mounts.map(([mount,label])=>'<div class="heating-legacy-route"><h5>'+label+'</h5>'+routeInputs(diameter+'_'+mount,c.routes?.[diameter+'_'+mount])+'</div>').join(''):routeInputs(String(diameter),c.routes?.[diameter+'_'+common.mount]);
+  return '<article class="heating-config-block" data-heating-diameter="'+diameter+'"><h4>Ø'+diameter+'</h4>'+body+'</article>';
  }).join('');
- const collectors=Array.from({length:Number(s.collectors??0)},(_,i)=>'<article class="plumbing-pick"><h3>Коллектор '+(i+1)+'</h3>'+field('hc_'+i,'Количество выходов',c.collectors?.[i]??'5')+'</article>').join('');
- return '<h3>Отопление · комплектация</h3><div class="plumbing-pick-grid">'+devices+'</div>'+collectors+'<details'+(s.routes||heatRoutes.some(({key})=>Number(c.routes?.[key]?.meters)>0)?' open':'')+'><summary><strong>Магистрали по диаметрам</strong></summary><p class="muted small">Фактические длины каждой трубы без длин из рецептов приборов. Обход пары труб — 2 обхода, его повороты повторно не вводить.</p><div class="plumbing-pick-grid">'+routes+'</div></details><p class="muted small">Тёплый пол: '+esc(s.floorMeters)+' м · стояки: '+esc(s.risers)+' пар. Коллекторы: стандартный комплект на каждый узел. Указывай отдельно только дополнительную длину трасс, без 6 м трубы из комплекта каждого коллектора. BAXI сохраняет собственный рецепт; исключения корректируются в черновике.</p>';
+ const collectors=Array.from({length:Number(s.collectors??0)},(_,i)=>'<article class="heating-config-block"><h4>Коллектор '+(i+1)+'</h4>'+field('hc_'+i,'Количество выходов',c.collectors?.[i]??'5')+'</article>').join('');
+ const parameters=legacy?'<p class="muted small" data-heating-legacy>Сохранённые индивидуальные варианты: исходные вентили и монтаж сохранены без автоматического объединения.</p>':'<div class="heating-common">'+choice('heatSystemValves','Вентили',valves,common.valves)+choice('heatSystemMount','Монтаж',mounts,common.mount)+'</div>';
+ return '<section class="heating-system-config" data-heating-config><h3>Отопление · комплектация</h3>'+parameters+devices+collectors+'<h3>Магистрали по диаметрам</h3><p class="muted small">Фактические длины каждой трубы без длин из рецептов приборов. Обход пары труб — 2 обхода, его повороты повторно не вводить.</p><div class="heating-route-grid">'+routes+'</div><p class="muted small">Тёплый пол: '+esc(s.floorMeters)+' м · стояки: '+esc(s.risers)+' пар. Коллекторы: стандартный комплект на каждый узел. Указывай отдельно только дополнительную длину трасс, без 6 м трубы из комплекта каждого коллектора. BAXI сохраняет собственный рецепт; исключения корректируются в черновике.</p></section>';
 }
 export function readCombinedHeatingConfig(form,s){
+ s=s??defaultHeat();
  const devices={},routes={},collectors=[];
- for(const {code,key} of deviceKeys(s))devices[key]={valves:value(form,'hv_'+key),mount:value(form,'hm_'+key),...(code==='PS'?{position:value(form,'hp_'+key)}:{})};
- for(const {key} of heatRoutes)routes[key]={meters:value(form,'hl_'+key),corners90:value(form,'h90_'+key),corners45:value(form,'h45_'+key),beams:value(form,'hb_'+key)};
+ const common=form.querySelector('[name="heatSystemMount"]');
+ const mount=common?value(form,'heatSystemMount'):null,valve=common?value(form,'heatSystemValves'):null;
+ if(common&&(!mounts.some(([v])=>v===mount)||!valves.some(([v])=>v===valve)))throw Error('Неверные общие параметры отопления.');
+ for(const {code,key} of deviceKeys(s))devices[key]={valves:common?valve:value(form,'hv_'+key),mount:common?mount:value(form,'hm_'+key),...(code==='PS'?{position:value(form,'hp_'+key)}:{})};
+ for(const {key,diameter,mount:routeMount} of heatRoutes){
+  const suffix=common?String(diameter):key;
+  routes[key]=common&&routeMount!==mount?zeroRoute():{meters:value(form,'hl_'+suffix).replace(',','.'),corners90:value(form,'h90_'+suffix),corners45:value(form,'h45_'+suffix),beams:value(form,'hb_'+suffix)};
+ }
  for(let i=0;i<Number(s.collectors??0);i++)collectors.push(value(form,'hc_'+i));
  return {devices,routes,collectors};
 }

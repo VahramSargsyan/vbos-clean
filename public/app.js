@@ -764,7 +764,7 @@ function plumbingWizardMarkup(){
    '<form id="pwConfig"><div class="plumbing-pick-grid">'+list+'</div>'+
    (w.extraMaterials?'<div class="plumbing-special-fields"><h3>Доп. материалы</h3><label>Сумма, AMD<input name="pwExtraAmount" type="text" inputmode="numeric" value="'+esc(w.extraMaterialsAmount)+'" required></label>'+
     '<label>Что входит (необязательно)<textarea name="pwExtraNote" maxlength="180">'+esc(w.extraMaterialsNote)+'</textarea></label></div>':'')+
-   (combined&&mod.hasCombinedHeating(w.heatSelection)?mod.combinedHeatingConfigMarkup(w.heatSelection,w.heatConfig):'')+
+   (combined?mod.combinedHeatingConfigMarkup(w.heatSelection,w.heatConfig):'')+
    check('pwMaterials','Добавить материалы по готовым карточкам',w.includeMaterials)+
    check('pwFixed','Подставить проверенные цены общего прайса и старые фиксированные (исторические цены «от» останутся пустыми)',w.useFixedPrices)+
    '<p class="error" role="alert" data-pw-error hidden></p>'+
@@ -880,7 +880,8 @@ function plumbingCaptureSelection(){
  }
  const extraMaterials=f.querySelector('[name=pwExtraMaterials]')?.checked===true;
  const mod=plumbingUI.module,heat=mod?.readCombinedHeatingSelection?.(f)??null;
- if(!Object.keys(cards).length&&!chasing&&!extraMaterials&&!mod?.hasCombinedHeating?.(heat))throw Error('Выбери сантехнику, отопление, штробление или доп. материалы.');
+ if(heat)heat.routes=Object.values(plumbingWizard.heatConfig?.routes??{}).some(r=>Object.values(r).some(v=>String(v).trim()!==''&&Number(String(v).replace(',','.'))!==0));
+ if(!Object.keys(cards).length&&!chasing&&!extraMaterials&&!mod?.hasCombinedHeating?.(heat)&&!(heat&&plumbingWizard.domain==='heating'))throw Error('Выбери сантехнику, отопление, штробление или доп. материалы.');
  plumbingWizard.heatSelection=heat;plumbingWizard.heatPreview=null;
  plumbingWizard.cards=cards;plumbingWizard.tariff=f.querySelector('[name=pwTariff]').value;
  plumbingWizard.chasing=chasing;plumbingWizard.extraMaterials=extraMaterials;plumbingWizard.preview=null;
@@ -903,7 +904,10 @@ function plumbingCaptureConfig(){
  plumbingWizard.extraMaterialsAmount=f.querySelector('[name=pwExtraAmount]')?.value??'0';
  plumbingWizard.extraMaterialsNote=f.querySelector('[name=pwExtraNote]')?.value??'';
  const mod=plumbingUI.module;
- if(mod?.hasCombinedHeating?.(plumbingWizard.heatSelection))plumbingWizard.heatConfig=mod.readCombinedHeatingConfig(f,plumbingWizard.heatSelection);
+ if(mod?.readCombinedHeatingConfig&&f.querySelector('[data-heating-config]')){
+  plumbingWizard.heatConfig=mod.readCombinedHeatingConfig(f,plumbingWizard.heatSelection);
+  if(plumbingWizard.heatSelection)plumbingWizard.heatSelection.routes=Object.values(plumbingWizard.heatConfig.routes).some(r=>Object.values(r).some(v=>String(v).trim()!==''&&Number(String(v).replace(',','.'))!==0));
+ }
 }
 function plumbingWorkspace(lead){
  return '<div class="crm-detail-page" data-estimate-workspace="'+esc(lead.id)+'">'+
@@ -1335,7 +1339,7 @@ function estimatorSaveVisibleWizard(){
   const anyCard=[...form.querySelectorAll('[data-pw-pick]')].some(node=>node.checked);
   const anySpecial=form.querySelector('[name=pwChasing]')?.checked||form.querySelector('[name=pwExtraMaterials]')?.checked;
   const heat=plumbingUI.module?.readCombinedHeatingSelection?.(form);
-  if(anyCard||anySpecial||plumbingUI.module?.hasCombinedHeating?.(heat))plumbingCaptureSelection();
+  if(anyCard||anySpecial||plumbingUI.module?.hasCombinedHeating?.(heat)||Object.values(plumbingWizard.heatConfig?.routes??{}).some(r=>Object.values(r).some(v=>Number(v)>0)))plumbingCaptureSelection();
   else{
    plumbingWizard.cards={};plumbingWizard.tariff=form.querySelector('[name=pwTariff]').value;
    plumbingWizard.chasing=false;plumbingWizard.extraMaterials=false;plumbingWizard.heatSelection=heat??null;plumbingWizard.heatPreview=null;
@@ -4476,7 +4480,7 @@ $('#content').addEventListener('click',async e=>{
     w.heatMaterialSnapshot=snapshot;w.combinedQuotePrices={};
     estimateCaptureForm();w.preview=null;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();plumbingScrollToActiveStep();return;
    }
-   if(button.disabled)return;button.disabled=true;let fresh;
+   if(button.disabled)return;plumbingCaptureConfig();button.disabled=true;let fresh;
    let snapshot=null;
    try{fresh=await api('/api/estimator/cards?materialPrices=1');if(fresh?.ready&&plumbingUI.module.hasCombinedHeating?.(w.heatSelection)&&form?.querySelector('[name=pwMaterials]')?.checked)snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}finally{button.disabled=false;}
    if(w!==plumbingWizard||w.step!==2||form!==$('#pwConfig'))return;
