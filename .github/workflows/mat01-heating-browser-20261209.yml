@@ -328,7 +328,7 @@ jobs:
             await ctx.addCookies([{name:cookie.slice(0,sep),value:cookie.slice(sep+1),url:base}]);
             const page=await ctx.newPage();page.setDefaultTimeout(15000);
             const errors=[];page.on('pageerror',err=>errors.push(String(err)));
-            async function nav(){await page.goto(base,{waitUntil:'domcontentloaded'});await page.locator('#menuToggle').waitFor({state:'visible'});await page.locator('#menuToggle').click();await page.locator('[data-tab="estimator"]').click();await page.locator('[data-pw-domain="heating"]').waitFor({state:'visible'});}
+            async function nav(){await page.goto(base,{waitUntil:'domcontentloaded'});await page.locator('#menuToggle').waitFor({state:'visible'});await page.locator('#menuToggle').click();const toolsGroup=page.locator('details.nav-group').filter({has:page.locator('summary').getByText('Инструменты',{exact:true})});if(!await toolsGroup.evaluate(x=>x.open))await toolsGroup.locator('summary').click();await page.locator('[data-tab="estimator"]').click();await page.locator('[data-pw-domain="heating"]').waitFor({state:'visible'});}
             await nav();
             await page.locator('[data-estimator-subtab="cards"]').click();
             await page.waitForFunction(()=>document.querySelectorAll('[data-estimator-card-edit^="HEAT_"]').length===21);
@@ -371,7 +371,7 @@ jobs:
             assert.ok(actual.body.lines.some(x=>x.calculation?.sourceAction==='HEATING_SEC'));
             await nav();await page.locator('#estimatorLeadId').selectOption(leadId);await page.locator('[data-estimator-bind]').click();
             await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
-            await page.locator('details.plumbing-draft-expander > summary').click();
+            const exp=page.locator('details.plumbing-draft-expander');await exp.waitFor({state:'visible'});if(!await exp.evaluate(x=>x.open))await exp.locator('summary').click();
             await page.locator('#estimateDraftEditor').waitFor({state:'visible'});
             const reopened=await request('/api/estimates?leadId='+leadId);
             assert.deepEqual(reopened.body.lines,actual.body.lines);assert.equal(reopened.body.totals.knownTotalAMD,actual.body.totals.knownTotalAMD);
