@@ -21,7 +21,7 @@ export function createDraftProcessor({pool,config,release,permit,normalizeCard,c
    if(!ident||ident.db!==DB||ident.role!==RUNTIME||ident.login!==RUNTIME||ident.lane!==LANE||ident.installation!==config.installation)stop('TARGET_FENCE');
    if(!inWindow(new Date(ident.now).getTime()))stop('WINDOW_CLOSED');
    // Preserve independent owner pilot. No legacy grant or owner-intent activation.
-   const pilot=(await c.query('SELECT (armed_at IS NOT NULL AND admission_until>clock_timestamp() AND closed_at IS NULL) AS open FROM ai01_crm.owner_pilot WHERE singleton FOR SHARE')).rows[0];
+   const pilot=(await c.query('SELECT (armed_at IS NOT NULL AND admission_until>clock_timestamp() AND closed_at IS NULL) AS open FROM ai01_crm.owner_pilot WHERE singleton')).rows[0];
    if(!pilot||pilot.open)stop('OWNER_PILOT_CONFLICT');
    const row=(await c.query(`SELECT request_key::text,submitted_by::text,payload,created_at FROM ${TABLE} WHERE state='pending' ORDER BY created_at,request_key LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0];
    if(!row){await c.query('COMMIT');return {status:'IDLE'};}
