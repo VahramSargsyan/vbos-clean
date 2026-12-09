@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 11b67411e4c4bbaf3d7180fade2e6dcd6b010519
+          ref: a5b0cee461b7ffbc00c97949d05880f5101e6552
           path: candidate
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -38,7 +38,7 @@ jobs:
           PG_DOCKER_ID: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "11b67411e4c4bbaf3d7180fade2e6dcd6b010519"
+          test "$(git rev-parse HEAD)" = "a5b0cee461b7ffbc00c97949d05880f5101e6552"
           npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.51.1
           npx --no-install playwright install chromium
           cat > tests/mat01-compatible-recovery-probe.mjs <<'RECOVERY_JS'
@@ -330,6 +330,25 @@ jobs:
             const errors=[];page.on('pageerror',err=>errors.push(String(err)));
             async function nav(){await page.goto(base,{waitUntil:'domcontentloaded'});await page.locator('#menuToggle').waitFor({state:'visible'});await page.locator('#menuToggle').click();const toolsGroup=page.locator('details.nav-group').filter({has:page.locator('summary').getByText('Инструменты',{exact:true})});if(!await toolsGroup.evaluate(x=>x.open))await toolsGroup.locator('summary').click();await page.locator('[data-tab="estimator"]').click();await page.locator('[data-pw-domain="heating"]').waitFor({state:'visible'});}
             await nav();
+            assert.equal(await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open),false);
+            await page.locator('[data-pw-domain="heating"]').click();
+            const tabs=await page.locator('.estimator-domain-tabs').boundingBox();
+            assert.ok(tabs&&tabs.y+tabs.height<=844,'domain tabs below initial mobile viewport');
+            assert.equal(await page.locator('[data-pw-domain="heating"]').getAttribute('aria-pressed'),'true');
+            assert.equal(await page.locator('.estimator-heating-list article').count(),8);
+            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'horizontal overflow');
+            const sec=page.locator('[name="heatQty_SEC"]'),secPick=page.locator('[data-heat-row-pick="SEC"] [data-heat-pick]');
+            await secPick.check();assert.equal(await sec.inputValue(),'1');
+            await page.locator('[data-heat-code="SEC"][data-heat-step="1"]').click();assert.equal(await sec.inputValue(),'2');
+            await secPick.uncheck();assert.equal(await sec.inputValue(),'0');
+            const floor=page.locator('[name="heatFloorMeters"]');
+            await floor.fill('75,5');assert.ok(await page.locator('[data-heat-row-pick="FLOOR"] [data-heat-pick]').isChecked());
+            await page.locator('[data-heat-code="FLOOR"][data-heat-step="1"]').click();assert.equal(await floor.inputValue(),'76.5');
+            await page.locator('[data-heat-row-pick="FLOOR"] [data-heat-pick]').uncheck();
+            await page.locator('[data-heat-code="COLLECTOR"][data-heat-step="1"]').click();
+            assert.equal(await page.locator('[name="heatCollectors"]').inputValue(),'1');
+            await page.locator('[data-heat-row-pick="COLLECTOR"] [data-heat-pick]').uncheck();
+            console.log('BROWSER_COMPACT_HEATING_8_ROWS_CHECKBOX_STEPPER_MOBILE_NO_OVERFLOW_PASS');
             await page.locator('[data-estimator-subtab="cards"]').click();
             await page.waitForFunction(()=>document.querySelectorAll('[data-estimator-card-edit^="HEAT_"]').length===21);
             await page.locator('[data-estimator-card-edit="HEAT_COLLECTOR"]').click();
@@ -341,7 +360,7 @@ jobs:
             assert.ok((await page.locator('[data-est-price-card-select] option').allTextContents()).some(x=>/отоплен|радиатор|коллектор/i.test(x)));
             console.log('BROWSER_HEATING_PRICE_EDITOR_VISIBLE_PASS');
             await page.locator('[data-estimator-subtab="calculator"]').click();
-            await page.locator('#estimatorLeadId').selectOption(leadId);
+            if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);
             await page.locator('[data-estimator-bind]').click();
             await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
             await page.locator('[data-pw-pick="WC"]').check();
@@ -370,7 +389,7 @@ jobs:
             assert.equal(actual.status,200);assert.ok(actual.body.calculationBatches.some(x=>x.mode==='COMBINED_V1'));
             assert.ok(actual.body.lines.some(x=>x.calculation?.sourceAction==='HEATING_SEC'));
             console.log('BROWSER_REAL_MIXED_SAVE_PASS totals='+actual.body.totals.knownTotalAMD);
-            await nav();await page.locator('#estimatorLeadId').selectOption(leadId);await page.locator('[data-estimator-bind]').click();
+            await nav();if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);await page.locator('[data-estimator-bind]').click();
             await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
             const exp=page.locator('details.plumbing-draft-expander');await exp.waitFor({state:'visible'});if(!await exp.evaluate(x=>x.open))await exp.locator(':scope > summary').click();
             await page.locator('#estimateDraftEditor').waitFor({state:'visible'});
@@ -382,4 +401,4 @@ jobs:
           }finally{await stop();await db.end().catch(()=>{});}
           RECOVERY_JS
           node tests/mat01-compatible-recovery-probe.mjs
-          echo "HEATING_BROWSER_EXACT_SHA=11b67411e4c4bbaf3d7180fade2e6dcd6b010519"
+          echo "HEATING_BROWSER_EXACT_SHA=a5b0cee461b7ffbc00c97949d05880f5101e6552"
