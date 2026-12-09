@@ -216,25 +216,13 @@ try{
   await assert.rejects(()=>verifyCombinedNewLineTx(db,additionRow,additionLine,CatalogTestError),e=>e.status===409);
  }finally{await db.query('ROLLBACK');}
  console.log('ESTIMATE_CATALOG_ADDITION_REAL_PG_ID_UNIT_NAME_ARCHIVE_PASS');
-
+ {
  // Full estimate HTTP persistence, using the same disposable catalog fixture.
  // Service schema is a structural fixture only (no service links or MS2 seed in this case).
  // Do not relax or invoke the protected real MS2 installation gate.
  const fixtureSql=name=>readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8');
  await db.query(fixtureSql('0012_services_masterprices_REFERENCE_TEST_ONLY.sql'));
- const serviceFixtureDDL=fixtureSql('ms2_services_catalog_CANDIDATE_TEST_ONLY.sql').split('DO $seed
- // Synthetic fixture only: authority must block even replay and preview.
- await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
- assert.equal((await req(pp,{packet:p})).status,409);assert.equal((await req(cp,confirm)).status,409);
- assert.equal((await req(rp,{packet})).status,409);
- assert.equal((await req(recipePreview,{packet:recipes})).status,409);
- assert.equal((await req(recipeConfirm,request)).status,409);
- assert.equal((await req(rc,{packet,previewDigest:pv.body.previewDigest})).status,409);
- console.log('BULK_MATERIALS_REAL_HTTP_PG17_ATOMIC_ALIAS_SPEC_REPLAY_DRIFT_ROLLBACK_AUTHORITY_PASS');
-
- console.log('MAT01_REAL_LOCAL_HTTP_AUTH_ORIGIN_CATALOG_PURCHASE_PROPOSAL_PASS');
-}finally{if(server)server.kill();await db.end();}
-);
+ const serviceFixtureDDL=fixtureSql('ms2_services_catalog_CANDIDATE_TEST_ONLY.sql').split('DO $seed$');
  assert.equal(serviceFixtureDDL.length,2);
  await db.query(serviceFixtureDDL[0]);
  await db.query(fixtureSql('0016_crm05a_manual_estimate_drafts_TEST_ONLY.sql'));
@@ -280,6 +268,7 @@ try{
  assert.equal(history.lines.find(l=>l.lineKey===additionLine.lineKey).unitPriceAMD,'100');
  assert.equal((await readEstimate()).body.lines.length,1);
  console.log('ESTIMATE_CATALOG_ADDITION_REAL_HTTP_PG_SAVE_REOPEN_EDIT_REMOVE_HISTORY_PASS');
+ }
 
  // Synthetic fixture only: authority must block even replay and preview.
  await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
