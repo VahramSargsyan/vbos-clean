@@ -171,6 +171,7 @@ const files = {
  '/native-close-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/native-order-close-view.mjs',import.meta.url))],
  '/a1.js': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/a1.js',import.meta.url))],
  '/estimate-heating-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-heating-view.mjs',import.meta.url))],
+ '/estimate-combined-projection.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-combined-projection.mjs',import.meta.url))],
  '/estimate-heating-draft.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-heating-draft.mjs',import.meta.url))],
  '/style.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/style.css',import.meta.url))],
  '/manifest.webmanifest': ['application/manifest+json; charset=utf-8',readFileSync(new URL('./public/manifest.webmanifest',import.meta.url))],

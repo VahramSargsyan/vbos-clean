@@ -59,3 +59,34 @@ test('archive and mismatched unit never produce a validated heating link',()=>{
   assert.equal(p.snapshot.rows[0].serviceId,null);assert.ok(p.blockers.includes('HEATING_SERVICE_REQUIRED'));
  }
 });
+
+import {webcrypto} from 'node:crypto';
+import {calculateCombinedHeating} from '../public/estimate-heating-view.mjs';
+import {calculatePlumbingEstimateBatch} from '../public/estimate-material-pricing.mjs';
+import {prepareCombinedDraftAppend,readCombinedServices} from '../public/estimate-combined-projection.mjs';
+import {combinedSnapshotDigest,validateCombinedSnapshot} from '../estimate-combined-contract.mjs';
+test('browser transfer shares exact server snapshot digest and preserves displayed quote',async()=>{
+ const input=fixture(),heat=calculateCombinedHeating(input.heatingSelection,input.heatingConfig,input.tariff,false);
+ const plumbingInput={tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,water:false,sewer:false,install:true,installPrice:'10000'}],includeMaterials:false};
+ const plumbing=calculatePlumbingEstimateBatch(plumbingInput);
+ const combined={...input,heat,plumbing,plumbingInput,quotePrices:{'P:0':'12000'}};
+ const out=await prepareCombinedDraftAppend(combined,[],webcrypto);
+ const expected=prepareCombinedEstimateCandidate({...input,plumbingInput,quotePrices:combined.quotePrices});
+ assert.equal(out.batch.snapshotSha256,expected.digest);
+ assert.equal(out.batch.snapshotSha256,combinedSnapshotDigest(out.batch.inputSnapshot));
+ assert.equal(out.batch.inputSnapshot.totals.totalAMD,'82000.000');
+ assert.equal(out.lines.length,4);
+ assert.equal(out.lines.filter(l=>l.serviceId==='SRV-2026-0063').length,2);
+ assert.equal(out.lines[0].calculation.quoteKey,'P:0');
+ validateCombinedSnapshot(out.batch.inputSnapshot,out.batch.snapshotSha256);
+ assert.equal(plumbing.lines[0].unitPriceAMD,'10000');
+ await assert.rejects(()=>prepareCombinedDraftAppend({...combined,services:[]},[],webcrypto),/HEATING_SERVICE_REQUIRED/);
+ await assert.rejects(()=>prepareCombinedDraftAppend({...combined,existingLineCount:50},[],webcrypto),/ESTIMATE_LINE_LIMIT/);
+});
+test('service reads require CLEAN authority and bounded nonrepeating pages',async()=>{
+ const row={serviceId:'SRV-2026-0063',serviceName:'Монтаж радиатора отопления',defaultUnit:'item',actionCode:'MOUNT',status:'active'};
+ const result=await readCombinedServices(async()=>({authority:'CLEAN',writeEnabled:true,items:[row],hasMore:false,nextCursor:null}));
+ assert.equal(result[0].service_id,row.serviceId);
+ await assert.rejects(()=>readCombinedServices(async()=>({authority:'LEGACY',writeEnabled:false,items:[row],hasMore:false,nextCursor:null})),/SERVICE_AUTHORITY/);
+ await assert.rejects(()=>readCombinedServices(async()=>({authority:'CLEAN',writeEnabled:true,items:[row],hasMore:true,nextCursor:'same'})),/SERVICE_PAGE/);
+});

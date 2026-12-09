@@ -36,11 +36,12 @@ async function heatingPricingReady(db){
 }
 export async function estimatorPricebookRead({pool,AppError}){
  try{
-  const [p,r,heatingReady]=await Promise.all([
+  const [p,r,heatingReady,combinedGate]=await Promise.all([
    pool.query('SELECT tariff_code,multiplier,rounding_step,revision FROM public.mvp_estimator_tariff_profiles'),
-   pool.query('SELECT scope_type,action_type,card_key,economy_base_amd,standard_floor_amd,vip_floor_amd,revision FROM public.mvp_estimator_price_rules ORDER BY scope_type,action_type,card_key LIMIT 1000'),heatingPricingReady(pool)
+   pool.query('SELECT scope_type,action_type,card_key,economy_base_amd,standard_floor_amd,vip_floor_amd,revision FROM public.mvp_estimator_price_rules ORDER BY scope_type,action_type,card_key LIMIT 1000'),heatingPricingReady(pool),
+   pool.query("SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.mvp_estimate_lines') AND conname='mvp_estimate_line_context_heating_v1' AND convalidated")
   ]);
-  return {ready:true,version:'EST_PRICES_01',heatingPricingReady:heatingReady,
+  return {ready:true,version:'EST_PRICES_01',heatingPricingReady:heatingReady,combinedEstimateReady:heatingReady&&combinedGate.rows.length===1,
    profiles:Object.values(DEFAULT_TARIFF_PROFILES).map(x=>{
     const stored=p.rows.find(y=>y.tariff_code===x.tariffCode);
     return stored?readProfile(stored):{...x};

@@ -773,10 +773,12 @@ function plumbingWizardMarkup(){
  if(heat&&typeof mod.combinedQuoteEditorMarkup==='function'){
   const existing=estimateUI.editor?.lines?.length||0,rows=mod.combinedQuoteRows(heat,result?.lines??[],w.heatMaterialSnapshot??null);
   const cap=existing+rows.works.length+rows.materials.length>50;
-  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{})+
+  const ready=typeof estimatorPriceState!=='undefined'&&estimatorPriceState.combinedEstimateReady===true&&typeof estimateWorkspaceOpen!=='undefined'&&estimateWorkspaceOpen&&estimateUI.result?.estimate?.status==='draft'&&!!estimateUI.editor;
+  const canTransfer=ready&&!cap&&!rows.unresolved&&rows.works.length+rows.materials.length>0;
+  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{},ready)+
    (cap?'<p class="error">Лимит 50 строк сохранённой сметы будет превышен.</p>':'')+
    '<p class="error" role="alert" data-pw-error hidden></p><div class="actions"><button type="button" data-pw-edit>← Изменить действия</button>'+
-   (result?'<button type="button" data-pw-add disabled aria-disabled="true">Добавить все позиции в черновик</button>':'')+
+   (ready?'<button type="button" class="primary" data-combined-add'+(canTransfer?'':' disabled aria-disabled="true"')+'>Добавить все позиции в черновик</button>':result?'<button type="button" data-pw-add disabled aria-disabled="true">Добавить все позиции в черновик</button>':'')+
    '<button type="button" data-pw-new>Новый расчёт</button></div></section>';
  }
  if(!result&&heat&&combined)return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedHeatingResultMarkup(heat,null,null,[],w.heatMaterialSnapshot)+'<p class="error" role="alert" data-pw-error hidden></p><div class="actions"><button type="button" data-pw-edit>← Изменить действия</button><button type="button" data-pw-new>Новый расчёт</button></div></section>';
@@ -1160,7 +1162,7 @@ async function estimatorSubmitCard(type,payload){
 
 // EST-PRICES-01. Owner-wide Estimate pricebook is separate from owner-per-quote prices.
 var estimatorPriceState={loaded:false,loading:false,error:'',profiles:[],rules:[],
- module:null,selectedCardKey:'WC',requestKey:null,saving:false,heatingPricingReady:false};
+ module:null,selectedCardKey:'WC',requestKey:null,saving:false,heatingPricingReady:false,combinedEstimateReady:false};
 function estimatorPricebookSnapshot(){
  return {profiles:estimatorPriceState.profiles,rules:estimatorPriceState.rules};
 }
@@ -1178,6 +1180,7 @@ async function loadEstimatorPricebook(force=false){
   estimatorPriceState.profiles=response.profiles;
   estimatorPriceState.rules=response.rules;
   estimatorPriceState.heatingPricingReady=response.heatingPricingReady===true;
+  estimatorPriceState.combinedEstimateReady=response.combinedEstimateReady===true;
   estimatorPriceState.loaded=true;
  }catch(error){
   estimatorPriceState.error=String(error?.message||error);
@@ -4467,6 +4470,37 @@ $('#content').addEventListener('click',async e=>{
    message('');render();
    $('#pwPriceEditor')?.scrollIntoView({block:'start',behavior:'auto'});
   }catch(err){plumbingPriceError(err);}
+  return;
+ }
+ const combinedAdd=e.target.closest('button[data-combined-add]');
+ if(combinedAdd){
+  try{
+   const w=plumbingWizard,mod=plumbingUI.module,editor=estimateUI.editor,estimate=estimateUI.result?.estimate,form=$('#combinedQuoteEditor');
+   if(combinedAdd.disabled||!estimateWorkspaceOpen||estimate?.status!=='draft'||!editor||!form||w.step!==3||!w.heatPreview||!estimatorPriceState.combinedEstimateReady)throw Error('Доступен только активный черновик с установленным сохранением отопления.');
+   estimateCaptureForm();
+   const rows=mod.combinedQuoteRows(w.heatPreview,w.preview?.lines??[],w.heatMaterialSnapshot??null);
+   const prices=mod.readCombinedQuotePrices(form,rows);mod.applyCombinedQuotePrices(rows,prices);
+   w.combinedQuotePrices=prices;
+   const original=JSON.stringify({lines:editor.lines,batches:estimateUsedBatches(editor),title:editor.title,notes:editor.notes});
+   combinedAdd.disabled=true;
+   try{
+    const projection=await import('/estimate-combined-projection.mjs');
+    const services=await projection.readCombinedServices(api);
+    const plumbingInput=w.preview?{tariff:w.tariff,cards:Object.entries(w.cards).map(([cardKey,r])=>({cardKey,quantity:r.quantity,...w.config[cardKey]})),chasing:w.chasing,chasingMeters:w.chasingMeters,chasingPrice:w.chasingPrice,extraMaterials:w.extraMaterials,extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote,includeMaterials:w.includeMaterials,applyFixedReferencePrices:w.useFixedPrices}:null;
+    const input=JSON.parse(JSON.stringify({tariff:w.tariff,heatingSelection:w.heatSelection,heatingConfig:w.heatConfig,plumbingInput,includeMaterials:w.includeMaterials,quotePrices:prices,existingLineCount:editor.lines.length}));
+    const prepared=await projection.prepareCombinedDraftAppend({...input,heat:w.heatPreview,plumbing:w.preview,materialSnapshot:w.heatMaterialSnapshot,services},estimateUsedBatches(editor));
+    if(w!==plumbingWizard||w.step!==3||editor!==estimateUI.editor||estimate!==estimateUI.result?.estimate||form!==$('#combinedQuoteEditor')||!estimateWorkspaceOpen||!estimatorPriceState.combinedEstimateReady)return;
+    estimateCaptureForm();
+    if(original!==JSON.stringify({lines:editor.lines,batches:estimateUsedBatches(editor),title:editor.title,notes:editor.notes})||JSON.stringify(prices)!==JSON.stringify(mod.readCombinedQuotePrices(form,rows)))throw Error('Расчёт изменился. Проверь данные перед повторным переносом.');
+    editor.calculationBatches??=[];editor.calculationBatches.push(prepared.batch);editor.lines.push(...prepared.lines);
+    plumbingWizard=plumbingNewWizard();plumbingDraftPanelOpen=true;render();
+    message('Позиции добавлены в редактор. Проверь суммы и нажми «Сохранить изменения сметы».');
+    $('#estimateDraftEditor')?.scrollIntoView({block:'start',behavior:'smooth'});
+   }finally{combinedAdd.disabled=false;}
+  }catch(err){
+   const reason=String(err.message||err);
+   plumbingShowStepError(reason.includes('HEATING_SERVICE_REQUIRED')?Error('Не подтверждена услуга отопления: проверь ID и единицу измерения.'):reason.includes('MATERIAL_ID_REQUIRED')?Error('Есть материалы без подтверждённого ID.'):reason.includes('PRICE_CONFLICT')?Error('Укажи единую цену материала.'):err);
+  }
   return;
  }
  if(e.target.closest('button[data-pw-add]')){
