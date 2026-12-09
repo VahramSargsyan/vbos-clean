@@ -1245,7 +1245,7 @@ function estimatorPriceEditorMarkup(){
   ...(plumbingUI.module?.listPlumbingItems(estimatorCardCatalog())||[]).map(x=>({
    key:x.cardKey,actionType:'FIXTURE_INSTALL',cardKey:x.cardKey,title:'Установка: '+(state.heatingPricingReady&&x.cardKey==='BAXI'?'BAXI':x.displayName)
   })),
-  ...(state.heatingPricingReady?(state.module.HEATING_RATE_RULES||[]).map(x=>({key:'GLOBAL:'+x.actionType,actionType:x.actionType,cardKey:'',title:x.title})):[]
+  ...(state.heatingPricingReady?(state.module.HEATING_RATE_RULES||[]).map(x=>({key:'GLOBAL:'+x.actionType,actionType:x.actionType,cardKey:'',title:x.title})):[])
  ];
  const selected=options.find(x=>x.key===state.selectedCardKey)||options[0];
  state.selectedCardKey=selected.key;
