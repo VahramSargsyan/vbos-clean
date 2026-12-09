@@ -297,8 +297,9 @@ jobs:
            assert.equal((await database.query('SELECT count(*)::int AS n FROM public.mvp_services_catalog')).rows[0].n,37);
            assert.equal((await database.query('SELECT count(*)::int AS n FROM public.mvp_master_prices_catalog')).rows[0].n,1);
            }
-          for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиатора отопления','MOUNT','item'],['SRV-2026-0081','Установка полотенцесушителя','INSTALL','item'],['SRV-2026-0083','Монтаж тёплого пола','MOUNT','square_meter']])await db.query("INSERT INTO public.mvp_services_catalog(service_id,service_name,category,action_code,default_unit,status) VALUES($1,$2,'Сантехника',$3,$4,'active')",[id,name,action,unit]);
-           await db.query('UPDATE public.mvp_services_catalog_sequences SET last_value=83 WHERE year=2026');
+          for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиатора отопления','MOUNT','item'],['SRV-2026-0081','Установка полотенцесушителя','INSTALL','item'],['SRV-2026-0083','Монтаж тёплого пола','MOUNT','square_meter'],['SRV-2026-0084','Монтаж коллектора отопления','MOUNT','item']])await db.query("INSERT INTO public.mvp_services_catalog(service_id,service_name,category,action_code,default_unit,status) VALUES($1,$2,'Сантехника',$3,$4,'active')",[id,name,action,unit]);
+           await db.query("UPDATE public.mvp_services_catalog SET service_name='Установка газового котла' WHERE service_id='SRV-2026-0009'");
+           await db.query('UPDATE public.mvp_services_catalog_sequences SET last_value=84 WHERE year=2026');
            for(const name of ['0035_estimator_card_editor_TEST_ONLY.sql','estimator_saved_estimate_service_link_CANDIDATE_TEST_ONLY.sql','0036_estimator_pricebook_TEST_ONLY.sql'])await db.query(migration(name));
            console.log('RECOVERY_CANONICAL_E2E_BOOTSTRAP_MS1_MS2_MS3_PASS');
            await db.query("SET vbos.mat01_rehearsal='on'");
@@ -368,7 +369,7 @@ jobs:
             const expected=await selectAll('STANDARD_PLUS',false);
             await page.locator('[name="confirmFromPrices"]').check();
             await page.locator('[data-combined-add]').click();
-            await page.locator('#estimateDraftEditor').waitFor({state:'visible'});
+            try{await page.locator('#estimateDraftEditor').waitFor({state:'visible',timeout:5000});}catch(e){const err=await page.locator('[data-pw-error]').allTextContents();throw Error('ALL_CARD_TRANSFER_FAILED '+JSON.stringify(err));}
             const response=page.waitForResponse(r=>r.url().endsWith('/api/estimates/save')&&r.request().method()==='POST');
             await page.locator('#estimateDraftEditor button[type="submit"]').click();
             const saved=await response;assert.equal(saved.status(),200,JSON.stringify(await saved.json()));
@@ -376,8 +377,10 @@ jobs:
             assert.equal(actual.status,200);assert.equal(actual.body.calculationBatches.filter(x=>x.mode==='COMBINED_V1').length,1);
             const batch=actual.body.calculationBatches.find(x=>x.mode==='COMBINED_V1');
             assert.equal(batch.inputSnapshot.totals.unpriced,0);
-            assert.equal(Number(actual.body.totals.knownTotalAMD),expected.total);
-            assert.equal(actual.body.lines.length,35);
+            assert.equal(Number(batch.inputSnapshot.totals.totalAMD),expected.total);
+            assert.equal(Number(actual.body.totals.knownTotalAMD),expected.total+1000);
+            assert.equal(actual.body.lines.length,36);
+            assert.equal(actual.body.lines.find(x=>x.lineKey===oldLine.lineKey).unitPriceAMD,'1000');
             console.log('ALL_CARDS_STANDARD_PLUS_CONFIRMED_WORK_SAVE_PASS '+actual.body.totals.knownTotalAMD);
             await nav();if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);await page.locator('[data-estimator-bind]').click();
             await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
