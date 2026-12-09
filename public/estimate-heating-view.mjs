@@ -84,8 +84,19 @@ const defaultHeat=()=>({counts:{},floorMeters:'0',risers:0,collectors:0,routes:f
 const field=(n,l,v,decimal=false)=>input(n,l,esc(v??'0'),decimal);
 const choice=(n,l,options,current)=>'<label>'+esc(l)+'<select name="'+n+'">'+options.map(([v,t])=>'<option value="'+esc(v)+'"'+(v===current?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>';
 export function combinedHeatingSelectionMarkup(s=defaultHeat()){
- const rows=cards.map(([code,name])=>'<article class="plumbing-pick plumbing-pick-compact"><div class="plumbing-pick-row"><label for="heatQty_'+code+'"><strong>'+esc(name)+'</strong></label><div class="plumbing-qty-stepper"><button type="button" data-heat-step="-1" data-heat-code="'+code+'">−</button><input id="heatQty_'+code+'" name="heatQty_'+code+'" aria-label="Количество: '+esc(name)+'" type="number" min="0" max="50" step="1" inputmode="numeric" value="'+esc(s.counts?.[code]??0)+'"><button type="button" data-heat-step="1" data-heat-code="'+code+'">+</button></div></div></article>').join('');
- return '<div class="plumbing-pick-grid">'+rows+'</div><div class="grid">'+field('heatFloorMeters','Тёплый пол, пог. м',s.floorMeters,true)+field('heatRisers','Стояки, пары труб на этаж',s.risers)+field('heatCollectors','Коллекторы, шт.',s.collectors)+'</div><label class="plumbing-choice"><input type="checkbox" name="heatRoutes"'+(s.routes?' checked':'')+'> Добавить магистрали / только трассы</label>';
+ const row=(code,name,unit,fieldName,value,max,decimal=false)=>{
+  const v=value??0,selected=Number(String(v).replace(',','.'))>0;
+  return '<article class="plumbing-pick plumbing-pick-compact'+(decimal?' plumbing-pick-meters':'')+'" data-heat-row-pick="'+code+'"><div class="plumbing-pick-row">'+
+   '<label class="plumbing-choice"><input type="checkbox" data-heat-pick aria-label="Выбрать: '+esc(name)+'"'+(selected?' checked':'')+'><span class="estimator-pick-name"><strong>'+esc(name)+'</strong><small>'+esc(unit)+'</small></span></label>'+
+   '<div class="plumbing-qty-stepper" role="group" aria-label="Количество: '+esc(name)+'">'+
+   '<button type="button" data-heat-step="-1" data-heat-code="'+code+'" aria-label="Уменьшить: '+esc(name)+'">−</button>'+
+   '<input id="'+fieldName+'" name="'+fieldName+'" data-heat-value aria-label="Количество: '+esc(name)+'" '+(decimal?'type="text" inputmode="decimal" maxlength="9"':'type="number" min="0" max="'+max+'" step="1" inputmode="numeric"')+' value="'+esc(v)+'">'+
+   '<button type="button" data-heat-step="1" data-heat-code="'+code+'" aria-label="Увеличить: '+esc(name)+'">+</button></div></div></article>';
+ };
+ const names={BAXI:'Газовый котёл (BAXI)',SEC:'Радиатор настенный',SECL:'Радиатор — последняя точка',PS:'Полотенцесушитель'};
+ const devices=cards.map(([code])=>row(code,names[code],'шт','heatQty_'+code,s.counts?.[code],50)).join('');
+ const route='<article class="plumbing-pick plumbing-pick-compact estimator-route-pick"><div class="plumbing-pick-row"><label class="plumbing-choice"><input type="checkbox" name="heatRoutes"'+(s.routes?' checked':'')+'><span class="estimator-pick-name"><strong>Трубы отопления</strong><small>м · метраж на следующем этапе</small></span></label></div></article>';
+ return '<div class="plumbing-pick-grid estimator-heating-list">'+devices+row('COLLECTOR','Коллектор','шт','heatCollectors',s.collectors,100)+route+row('FLOOR','Тёплый пол','пог. м','heatFloorMeters',s.floorMeters,10000,true)+row('RISER','Стояки отопления','пара труб / этаж','heatRisers',s.risers,100)+'</div>';
 }
 function heatCount(root,n,max){
  const v=value(root,n);

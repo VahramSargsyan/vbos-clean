@@ -725,18 +725,19 @@ function plumbingWizardMarkup(){
    '<button type="button" data-pw-delta="-1" aria-label="Уменьшить длину на метр"'+(!w.chasing||Number(w.chasingMeters)<=0.001?' disabled':'')+'>−</button>'+
    '<input type="text" inputmode="decimal" aria-label="Длина штробления, м" data-pw-qty="SPECIAL:CHASING" name="pwChasingMeters" maxlength="9" value="'+esc(String(w.chasingMeters||'1').replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'').replace('.',','))+'"'+(w.chasing?'':' disabled')+'>'+
    '<button type="button" data-pw-delta="1" aria-label="Увеличить длину на метр"'+(!w.chasing||Number(w.chasingMeters)>=10000?' disabled':'')+'>+</button></div></div></article>';
-  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Выбери все услуги и количество</h2>'+note+
-   (typeof tab!=='undefined'&&tab==='estimator'&&typeof estimatorCardState!=='undefined'?'<div class="actions"><button type="button" class="primary" data-estimator-quick-card'+(estimatorCardState.loading||estimatorCardState.saving?' disabled':'')+'>+ Добавить прибор</button></div>'+ (estimatorCardState.error?'<p class="error" role="status">'+esc(estimatorCardState.error)+'</p>':''):'')+
-   '<form id="pwSelect"><div class="grid"><label>Общий тариф<select name="pwTariff">'+
+  return '<section class="card estimator-compact-selection" data-plumbing-wizard aria-label="Выбери все услуги и количество">'+progress+
+   '<form id="pwSelect">'+
+   (combined?'<div class="estimator-domain-tabs" aria-label="Разделы расчёта"><button type="button" data-pw-domain="plumbing" aria-pressed="'+(w.domain!=='heating')+'">Сантехника <span data-pw-domain-count="plumbing">'+Object.values(w.cards).reduce((s,x)=>s+Number(x.quantity),0)+'</span></button><button type="button" data-pw-domain="heating" aria-pressed="'+(w.domain==='heating')+'">Отопление <span data-pw-domain-count="heating">'+mod.combinedSelectionCount(w.heatSelection)+'</span></button></div>':'')+
+   '<div class="estimator-tariff-row"><label>Общий тариф<select name="pwTariff">'+
     [['ECONOM','Economy'],['STANDARD_PLUS','Standard+'],['VIP','VIP']].map(p=>
      '<option value="'+p[0]+'"'+(w.tariff===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+
    '</select></label></div>'+
-   (combined?'<div class="grid" aria-label="Разделы расчёта"><button type="button" data-pw-domain="plumbing" aria-pressed="'+(w.domain!=='heating')+'">Сантехника <span data-pw-domain-count="plumbing">'+Object.values(w.cards).reduce((s,x)=>s+Number(x.quantity),0)+'</span></button><button type="button" data-pw-domain="heating" aria-pressed="'+(w.domain==='heating')+'">Отопление <span data-pw-domain-count="heating">'+mod.combinedSelectionCount(w.heatSelection)+'</span></button></div>':'')+
    '<div data-pw-domain-panel="plumbing"'+(combined&&w.domain==='heating'?' hidden':'')+'><label>Поиск<input type="search" data-pw-search placeholder="Найти работу или прибор"></label><div class="plumbing-pick-grid">'+rows+'</div></div>'+
    (combined?'<div data-pw-domain-panel="heating"'+(w.domain!=='heating'?' hidden':'')+'>'+mod.combinedHeatingSelectionMarkup(w.heatSelection??undefined)+'</div>':'')+
    check('pwExtraMaterials','Доп. материалы · ручная сумма',w.extraMaterials)+
+   (typeof tab!=='undefined'&&tab==='estimator'&&typeof estimatorCardState!=='undefined'?'<div class="actions"><button type="button" class="primary" data-estimator-quick-card'+(estimatorCardState.loading||estimatorCardState.saving?' disabled':'')+'>+ Добавить прибор</button></div>'+ (estimatorCardState.error?'<p class="error" role="status">'+esc(estimatorCardState.error)+'</p>':''):'')+
    '<p class="error" role="alert" data-pw-error hidden></p>'+
-   '<button type="button" data-pw-next class="primary wide">Подтвердить выбор → Действия</button></form></section>';
+   '<button type="button" data-pw-next class="primary wide">Настроить комплектацию →</button><details class="estimator-selection-note"><summary>О ценах и расчёте</summary>'+note+'</details></form></section>';
  }
  if(w.step===2){
   const list=Object.entries(w.cards).map(([key,row])=>{
@@ -1504,15 +1505,15 @@ function estimatorView(){
  const lead=estimateUI.leadId?(data.leads||[]).find(x=>x.id===estimateUI.leadId):null;
  if(lead)return head+plumbingWorkspace(lead);
  const leads=data.leads||[];
- const chooser='<section class="card estimator-lead-chooser" aria-label="Лид для сохранения">'+
-  '<h2>Сохранение и открытие сметы</h2>'+
+ const chooser='<details class="card estimator-lead-chooser" aria-label="Лид для сохранения"'+(typeof plumbingWizard!=='undefined'&&plumbingWizard.step===3?' open':'')+'>'+
+  '<summary>Сохранение и открытие сметы</summary>'+
   '<p class="muted">Можно рассчитать сразу. Чтобы сохранить результат и открыть его позже, выбери лид: для каждого лида хранится одна смета.</p>'+
   (leads.length?'<label>Выбери лид<select id="estimatorLeadId">'+
     '<option value="">Выбрать обращение…</option>'+
     leads.map(l=>'<option value="'+esc(l.id)+'">'+esc(l.title)+' · '+esc(label[l.status]||l.status)+'</option>').join('')+
     '</select></label><button class="primary" type="button" data-estimator-bind>Открыть смету лида</button>':
    '<p class="muted">Лидов пока нет. Создай обращение через CRM, затем вернись сюда для сохранения.</p>')+
-  '<button type="button" data-estimator-create-lead>+ Новый лид в CRM</button></section>';
+  '<button type="button" data-estimator-create-lead>+ Новый лид в CRM</button></details>';
  return head+chooser+plumbingWizardMarkup();
 }
 
@@ -3938,6 +3939,8 @@ $('#content').addEventListener('input',e=>{
  if(phone)refreshClientDuplicateHint(phone);
  const qtyInput=e.target.closest('input[data-pw-qty]');
  if(qtyInput)plumbingSyncQuantity(qtyInput.closest('[data-pw-item]'));
+ const heatInput=e.target.closest('input[data-heat-value]');
+ if(heatInput){const pick=heatInput.closest('[data-heat-row-pick]')?.querySelector('[data-heat-pick]');if(pick)pick.checked=Number(String(heatInput.value).replace(',','.'))>0;}
  const selection=e.target.closest('#pwSelect');
  if(selection&&plumbingUI.module?.readCombinedHeatingSelection){
   try{
@@ -3959,6 +3962,8 @@ $('#content').addEventListener('change',e=>{
  if(full){fullWorkLogFormUpdated(full);fullWorkLogGapSchedule(full);worklogDraftAutosave(full);}
  const scheduleForm=e.target.closest('form[data-act="schedule_save"]');
  if(scheduleForm)legacyConflictInvalidate(scheduleForm);
+ const heatPick=e.target.closest('input[data-heat-pick]');
+ if(heatPick){const i=heatPick.closest('[data-heat-row-pick]')?.querySelector('[data-heat-value]');if(i){if(!heatPick.checked)i.value='0';else if(!(Number(String(i.value).replace(',','.'))>0))i.value='1';i.dispatchEvent(new Event('input',{bubbles:true}));}}
  const pick=e.target.closest('input[data-pw-pick],input[data-pw-qty]');
  if(pick)plumbingSyncQuantity(pick.closest('[data-pw-item]'));
  const pw=e.target.closest('input[data-pw-all],input[data-pw-action]');
@@ -4434,9 +4439,10 @@ $('#content').addEventListener('click',async e=>{
  const heatStep=e.target.closest('button[data-heat-step]');
  if(heatStep){
   const f=$('#pwSelect'),code=heatStep.dataset.heatCode,delta=Number(heatStep.dataset.heatStep);
-  if(!f||!['BAXI','SEC','SECL','PS'].includes(code)||![-1,1].includes(delta))return;
-  const i=f.elements.namedItem('heatQty_'+code);
-  if(i){const v=Number(i.value);i.value=String(Math.max(0,Math.min(50,(Number.isInteger(v)?v:0)+delta)));i.dispatchEvent(new Event('input',{bubbles:true}));}
+  const specs={BAXI:['heatQty_BAXI',50],SEC:['heatQty_SEC',50],SECL:['heatQty_SECL',50],PS:['heatQty_PS',50],COLLECTOR:['heatCollectors',100],RISER:['heatRisers',100],FLOOR:['heatFloorMeters',10000]};
+  if(!f||!Object.hasOwn(specs,code)||![-1,1].includes(delta))return;
+  const [name,max]=specs[code],i=f.elements.namedItem(name);
+  if(i){const v=Number(String(i.value).replace(',','.')),valid=Number.isFinite(v)&&(code==='FLOOR'||Number.isInteger(v));i.value=String(Math.round(Math.max(0,Math.min(max,(valid?v:0)+delta))*1000)/1000);i.dispatchEvent(new Event('input',{bubbles:true}));}
   return;
  }
  const qtyStep=e.target.closest('button[data-pw-delta]');

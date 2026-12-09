@@ -732,3 +732,44 @@ html:has(.est-bridge-dialog[open]),body:has(.est-bridge-dialog[open]){overflow:h
 #pwSelect .plumbing-pick-meters .plumbing-qty-stepper input{width:76px;min-width:0;max-width:76px;height:44px;min-height:44px;padding:0 2px;margin:0;text-align:center;font-size:16px;box-sizing:border-box}
 #pwSelect .plumbing-pick-meters .plumbing-choice small{font-weight:500;white-space:nowrap}
 @media(max-width:360px){#pwSelect .plumbing-pick-meters .plumbing-pick-row{flex-wrap:wrap}#pwSelect .plumbing-pick-meters .plumbing-qty-stepper{margin-left:auto}}
+
+/* Heating/Estimator — compact mobile selection; presentation only. */
+html[data-theme] .estimator-section-head,.estimator-section-head{position:static;display:block;z-index:auto;background:transparent;border:0;box-shadow:none;padding:0;margin:2px 0 8px;color:inherit}
+.estimator-section-head h1{font-size:24px;line-height:1.2;margin:0 0 4px}
+.estimator-section-head p{margin:0;font-size:12px;line-height:1.35}
+html[data-theme] .estimator-legacy-tabs,.estimator-legacy-tabs{margin:8px 0;gap:5px}
+html[data-theme] .estimator-legacy-tabs button,.estimator-legacy-tabs button{min-height:44px;padding:6px 4px;font-size:13px}
+html[data-theme] details.estimator-lead-chooser,details.estimator-lead-chooser{display:block;padding:0 10px;margin:8px 0}
+html[data-theme] details.estimator-lead-chooser>summary,details.estimator-lead-chooser>summary{margin:0;min-height:44px;padding:11px 2px;font-weight:650;font-size:14px}
+details.estimator-lead-chooser:not([open])>:not(summary){display:none}
+details.estimator-lead-chooser[open]{padding-bottom:10px}
+details.estimator-lead-chooser[open]>button{margin:5px 0 0}
+html[data-theme] .estimator-compact-selection,.estimator-compact-selection{padding:10px 10px 8px;margin:8px 0}
+.estimator-compact-selection .plumbing-steps{gap:4px;margin:0 0 8px}
+.estimator-compact-selection .plumbing-steps span{padding:5px 8px;font-size:11px}
+#pwSelect .estimator-domain-tabs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;margin:0 0 8px}
+html[data-theme] #pwSelect .estimator-domain-tabs button,#pwSelect .estimator-domain-tabs button{min-height:44px;padding:6px 4px;font-weight:650;font-size:14px;white-space:normal}
+html[data-theme] #pwSelect .estimator-domain-tabs button[aria-pressed=true],#pwSelect .estimator-domain-tabs button[aria-pressed=true]{background:var(--accent,#98702c);border-color:var(--accent,#98702c);color:var(--on-accent,#fff)}
+#pwSelect .estimator-domain-tabs button span{font-size:11px;margin-left:4px}
+#pwSelect .estimator-tariff-row label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0;font-weight:550;font-size:14px}
+html[data-theme] #pwSelect .estimator-tariff-row select,#pwSelect .estimator-tariff-row select{width:auto;min-width:120px;max-width:60%;min-height:44px;padding:6px 8px;margin:0}
+#pwSelect .plumbing-pick-grid{gap:0;margin:8px 0}
+html[data-theme] #pwSelect .plumbing-pick-compact,#pwSelect .plumbing-pick-compact{border:0;border-bottom:1px solid var(--hairline,#d9e0e7);border-radius:0;padding:3px 0;background:transparent;box-shadow:none;margin:0}
+#pwSelect .estimator-pick-name{display:flex;flex-direction:column;min-width:0;gap:1px}
+#pwSelect .estimator-pick-name small{font-size:11px;font-weight:400;line-height:1.2;color:var(--muted,#657184)}
+#pwSelect .plumbing-pick-row{gap:5px}
+#pwSelect .plumbing-pick-row .plumbing-choice{gap:6px}
+#pwSelect .plumbing-pick-row strong{font-size:13px;overflow-wrap:normal}
+#pwSelect .plumbing-qty-stepper{gap:2px}
+html[data-theme] #pwSelect .plumbing-qty-stepper button,#pwSelect .plumbing-qty-stepper button{width:36px;min-width:36px;height:44px;min-height:44px;padding:0;margin:0}
+html[data-theme] #pwSelect .plumbing-qty-stepper input[type=number],#pwSelect .plumbing-qty-stepper input[type=number]{width:40px;max-width:40px;min-height:44px;margin:0;padding:0;text-align:center}
+html[data-theme] #pwSelect .plumbing-pick-meters .plumbing-qty-stepper input,#pwSelect .plumbing-pick-meters .plumbing-qty-stepper input{width:64px;max-width:64px;min-height:44px;margin:0;padding:0 2px}
+#pwSelect .estimator-route-pick .plumbing-choice{min-height:44px}
+#pwSelect .estimator-selection-note{font-size:12px;margin:8px 0 0}
+html[data-theme] #pwSelect .estimator-selection-note>summary,#pwSelect .estimator-selection-note>summary{padding:6px 0;min-height:36px;margin:0}
+#pwSelect .estimator-selection-note p{margin:4px 0}
+#pwSelect .actions{margin:6px 0}
+#pwSelect [data-estimator-quick-card]{width:100%;min-height:44px}
+#pwSelect [data-pw-next]{margin:6px 0 0;min-height:44px}
+#pwSelect [data-pw-domain-panel][hidden]{display:none!important}
+@media(max-width:360px){#pwSelect .plumbing-pick-meters .plumbing-pick-row{flex-wrap:nowrap}#pwSelect .plumbing-pick-meters .plumbing-qty-stepper{margin-left:0}#pwSelect .plumbing-pick-row strong{font-size:12px}}

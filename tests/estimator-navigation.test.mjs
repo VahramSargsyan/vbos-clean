@@ -281,3 +281,14 @@ test('heating BAXI and ordinary card quick selection preserve both domains and t
  assert.equal(select(key),true);assert.equal(wizard.domain,'plumbing');assert.equal(wizard.cards[key.toUpperCase()].quantity,'1');assert.equal(wizard.heatSelection.counts.BAXI,1);assert.equal(wizard.heatPreview,null);
  ctx.estimateUI.result.estimate.status='accepted';const before=JSON.stringify(wizard);assert.equal(select('WC'),false);assert.equal(JSON.stringify(wizard),before);
 });
+
+test('compact estimator hides the lead form until needed and preserves existing lead controls',()=>{
+ const first=renderEstimator('calculator',{plumbingWizard:{step:1}});
+ assert.match(first,/<details class="card estimator-lead-chooser" aria-label="Лид для сохранения">/);
+ assert.match(first,/data-estimator-bind/);
+ const final=renderEstimator('calculator',{plumbingWizard:{step:3}});
+ assert.match(final,/<details class="card estimator-lead-chooser" aria-label="Лид для сохранения" open>/);
+ assert.match(app,/estimator-domain-tabs/);
+ assert.match(app,/data-heat-pick/);
+ assert.match(css,/#pwSelect \.estimator-domain-tabs button\[aria-pressed=true\]/);
+});

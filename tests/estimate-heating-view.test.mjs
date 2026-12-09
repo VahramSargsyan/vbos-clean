@@ -237,3 +237,17 @@ test('stored heating rules govern radiators, floor and collector components with
  const changed=consolidateCombinedMaterials(h,[],{items:items.map(x=>x.material_id==='MAT-2026-0027'?{...x,name:'Американка с другой резьбой'}:x),prices:{}});
  assert.equal(changed.unresolved,4);
  });
+
+test('compact selection preserves all eight positions, original input names and linear-meter value',()=>{
+ const s=readCombinedHeatingSelection(selectionForm({heatQty_BAXI:'1',heatFloorMeters:'75,5',heatRisers:'2',heatCollectors:'1'}));
+ const html=combinedHeatingSelectionMarkup(s);
+ assert.equal((html.match(/data-heat-row-pick=/g)||[]).length,7);
+ assert.equal((html.match(/data-heat-pick /g)||[]).length,7);
+ for(const field of ['heatQty_BAXI','heatQty_SEC','heatQty_SECL','heatQty_PS','heatCollectors','heatRoutes','heatFloorMeters','heatRisers'])assert.ok(html.includes('name="'+field+'"'),field);
+ assert.match(html,/name="heatFloorMeters"[^>]*value="75.5"/);
+ assert.match(html,/Трубы отопления/);
+ assert.match(html,/метраж на следующем этапе/);
+ assert.match(html,/Радиатор — последняя точка/);
+ assert.match(html,/data-heat-code="COLLECTOR"/);
+ assert.match(html,/data-heat-code="FLOOR"/);
+});

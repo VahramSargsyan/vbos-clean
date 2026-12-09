@@ -60,7 +60,7 @@ test('independent in-app Estimator workspace with 3 stages; draft is saved by ex
  assert.match(ui,/function plumbingWorkspace\(lead\)/);
  assert.match(ui,/function crmView\(\)\{\s*if\(estimateWorkspaceOpen\)/);
  assert.match(ui,/Выбери все услуги и количество/);
- assert.match(ui,/Подтвердить выбор → Действия/);
+ assert.match(ui,/Настроить комплектацию →/);
  assert.match(ui,/Рассчитать → Итог/);
  assert.match(ui,/Добавить все позиции в черновик/);
  assert.match(ui,/data-pw-pick/);
