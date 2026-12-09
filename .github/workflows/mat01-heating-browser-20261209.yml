@@ -363,6 +363,7 @@ jobs:
             if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);
             await page.locator('[data-estimator-bind]').click();
             await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
+            await page.locator('[data-pw-domain="plumbing"]').click();
             await page.locator('[data-pw-pick="WC"]').check();
             await page.locator('[data-pw-domain="heating"]').click();
             await page.locator('[name="heatQty_SEC"]').fill('1');
