@@ -220,3 +220,20 @@ test('stored heating rules govern radiators, floor and collector components with
  assert.equal(consolidateCombinedMaterials(h,[],{items:[...exact,item('9005','Вентиль ППР 25')],prices:{}}).unresolved,1);
  assert.equal(consolidateCombinedMaterials(h,[],{items:[exact[0],item('9004','Вентиль ППР 25','м')],prices:{}}).unresolved,1);
 });
+
+ test('owner-confirmed heating bindings preserve exact identities, connection distinctions and unresolved labels',()=>{
+ const mapped=[["Труба 25","0052","Труба 25 ППР Henco с фольгой","м"],["Фильтр 25","0057","Фильтр 25 25 ВР ВР","шт"],["Вентиль 20×20 ВР–ВР","0023","Вентиль Ø20 ВР","шт"],["Вентиль 25×25 ВР–ВР","0056","Вентиль джакомини 25 25 ВР ВР","шт"],["Комплект радиатора","0068","Комплект крепления радиаторов 20","шт"],["Американка 20×20 ППР–ВР гайковая","0027","Американка Ø20","шт"],["Американка 25×25 ППР–ВР гайковая","0030","Американка 25 25 ППР ВР","шт"]];
+ const create=["Вентиль 20×20 ВР–НР","Вентиль 25×25 ВР–НР","Американка 20×20 ВР–НР","Американка 25×25 ВР–НР"];
+ const held=['Адаптер (уточнить)','Вилка для котла','Вентиль металлический 20 (тип резьбы уточнить)'];
+ const h={materials:[...mapped.map(([name,,,unit])=>({name,unit,quantity:1})),...create.concat(held).map(name=>({name,unit:'шт',quantity:1}))]};
+ const items=[...mapped.map(([,id,name,base_unit])=>({material_id:'MAT-2026-'+id,name,base_unit,status:'active'})),...create.map((name,i)=>({material_id:'MAT-2099-901'+i,name,base_unit:'шт',status:'active'})),{material_id:'MAT-2026-0031',name:'Американка водомерка 20 НР',base_unit:'шт',status:'active'},{material_id:'MAT-2026-0055',name:'Американка водомерка 25 НР',base_unit:'шт',status:'active'}];
+ const result=consolidateCombinedMaterials(h,[],{items,prices:{}});
+ assert.equal(result.unresolved,3);assert.equal(result.items.filter(x=>x.materialId).length,11);
+ for(const [,id,name] of mapped)assert.equal(result.items.find(x=>x.materialId==='MAT-2026-'+id).name,name);
+ for(const [i,name] of create.entries())assert.equal(result.items.find(x=>x.materialId==='MAT-2099-901'+i).name,name);
+ for(const name of held)assert.equal(result.items.find(x=>x.name===name).materialId,null);
+ const missing=consolidateCombinedMaterials(h,[],{items:items.filter(x=>!x.material_id.startsWith('MAT-2099-')),prices:{}});
+ assert.equal(missing.unresolved,7);
+ const changed=consolidateCombinedMaterials(h,[],{items:items.map(x=>x.material_id==='MAT-2026-0027'?{...x,name:'Американка с другой резьбой'}:x),prices:{}});
+ assert.equal(changed.unresolved,4);
+ });

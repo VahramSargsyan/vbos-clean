@@ -91,6 +91,26 @@
       "name": "Вентиль ППР 25",
       "baseUnit": "шт",
       "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7544599124"
+    },
+    {
+      "name": "Вентиль 20×20 ВР–НР",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7544990955"
+    },
+    {
+      "name": "Вентиль 25×25 ВР–НР",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7544990955"
+    },
+    {
+      "name": "Американка 20×20 ВР–НР",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7544990955"
+    },
+    {
+      "name": "Американка 25×25 ВР–НР",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7544990955"
     }
   ]
 }
