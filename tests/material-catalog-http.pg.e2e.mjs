@@ -216,6 +216,71 @@ try{
   await assert.rejects(()=>verifyCombinedNewLineTx(db,additionRow,additionLine,CatalogTestError),e=>e.status===409);
  }finally{await db.query('ROLLBACK');}
  console.log('ESTIMATE_CATALOG_ADDITION_REAL_PG_ID_UNIT_NAME_ARCHIVE_PASS');
+
+ // Full estimate HTTP persistence, using the same disposable catalog fixture.
+ // Service schema is a structural fixture only (no service links or MS2 seed in this case).
+ // Do not relax or invoke the protected real MS2 installation gate.
+ const fixtureSql=name=>readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8');
+ await db.query(fixtureSql('0012_services_masterprices_REFERENCE_TEST_ONLY.sql'));
+ const serviceFixtureDDL=fixtureSql('ms2_services_catalog_CANDIDATE_TEST_ONLY.sql').split('DO $seed
+ // Synthetic fixture only: authority must block even replay and preview.
+ await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
+ assert.equal((await req(pp,{packet:p})).status,409);assert.equal((await req(cp,confirm)).status,409);
+ assert.equal((await req(rp,{packet})).status,409);
+ assert.equal((await req(recipePreview,{packet:recipes})).status,409);
+ assert.equal((await req(recipeConfirm,request)).status,409);
+ assert.equal((await req(rc,{packet,previewDigest:pv.body.previewDigest})).status,409);
+ console.log('BULK_MATERIALS_REAL_HTTP_PG17_ATOMIC_ALIAS_SPEC_REPLAY_DRIFT_ROLLBACK_AUTHORITY_PASS');
+
+ console.log('MAT01_REAL_LOCAL_HTTP_AUTH_ORIGIN_CATALOG_PURCHASE_PROPOSAL_PASS');
+}finally{if(server)server.kill();await db.end();}
+);
+ assert.equal(serviceFixtureDDL.length,2);
+ await db.query(serviceFixtureDDL[0]);
+ await db.query(fixtureSql('0016_crm05a_manual_estimate_drafts_TEST_ONLY.sql'));
+ await db.query(fixtureSql('estimator_saved_estimate_service_link_CANDIDATE_TEST_ONLY.sql'));
+ await db.query(fixtureSql('0036_estimator_pricebook_TEST_ONLY.sql'));
+ const leadId=(await db.query("INSERT INTO public.mvp_leads(request_key,title) VALUES($1,'Synthetic catalog estimate') RETURNING id",[randomUUID()])).rows[0].id;
+ const draft=await req('/api/action',{type:'estimate_create',payload:{leadId,title:'Synthetic catalog estimate',requestKey:randomUUID()}});
+ assert.equal(draft.status,200,draft.body.error);
+ const estimateId=draft.body.item.id;
+ const saveEstimate=(payload,auth=true)=>req('/api/estimates/save',{type:'estimate_save',payload},auth);
+ const readEstimate=()=>req('/api/estimates?leadId='+leadId);
+ const work={lineKey:randomUUID(),kind:'WORK',description:'Synthetic independent work',quantity:'1.000',unit:'шт',unitPriceAMD:'1000'};
+ const initial={estimateId,revision:draft.body.item.revision,title:'Synthetic catalog estimate',notes:'',lines:[work],requestKey:randomUUID()};
+ const baseEstimate=await saveEstimate(initial);assert.equal(baseEstimate.status,200,baseEstimate.body.error);
+ const payload={...initial,revision:baseEstimate.body.item.revision,lines:[...baseEstimate.body.lines,{...additionLine,unitPriceAMD:'100'}],calculationBatches:[addition.batch],requestKey:randomUUID()};
+ assert.equal((await saveEstimate(payload,false)).status,401);
+ assert.equal((await saveEstimate(payload)).status,503);
+ await db.query(fixtureSql('estimator_heating_v1_CANDIDATE_TEST_ONLY.sql'));
+ assert.equal((await saveEstimate({...payload,lines:[payload.lines[0],{...payload.lines[1],unit:'м'}],requestKey:randomUUID()})).status,409);
+ await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
+ try{assert.equal((await saveEstimate({...payload,requestKey:randomUUID()})).status,503);}
+ finally{await db.query("UPDATE public.mvp_material_authority SET phase='CLEAN' WHERE id=1");}
+ assert.equal((await readEstimate()).body.estimate.revision,baseEstimate.body.item.revision);
+ const catalogSaved=await saveEstimate(payload);assert.equal(catalogSaved.status,200,catalogSaved.body.error);
+ assert.equal(catalogSaved.body.totals.knownTotalAMD,'1212.500');
+ assert.equal((await saveEstimate(payload)).body.deduplicated,true);
+ const catalogReopen=await readEstimate();assert.equal(catalogReopen.status,200,catalogReopen.body.error);
+ assert.deepEqual(catalogReopen.body.calculationBatches,[addition.batch]);
+ assert.equal(catalogReopen.body.lines[1].quantity,'2.125');
+ assert.equal(catalogReopen.body.lines[1].lineKey,additionLine.lineKey);
+ assert.equal(catalogReopen.body.calculationBatches[0].inputSnapshot.rows[0].materialId,mid);
+ await assert.rejects(()=>prepareCatalogMaterialAppend({materialId:mid,snapshot:catalogRead.body,existingLines:catalogReopen.body.lines,usedBatches:catalogReopen.body.calculationBatches},webcrypto),/MATERIAL_ALREADY_PRESENT/);
+ const change={...payload,revision:catalogSaved.body.item.revision,lines:catalogReopen.body.lines.map(l=>l.lineKey===additionLine.lineKey?{...l,quantity:'3.000',unitPriceAMD:'150'}:l),requestKey:randomUUID()};
+ const catalogEdited=await saveEstimate(change);assert.equal(catalogEdited.status,200,catalogEdited.body.error);
+ assert.equal(catalogEdited.body.totals.knownTotalAMD,'1450.000');
+ assert.equal((await saveEstimate({...change,requestKey:randomUUID()})).status,409);
+ const catalogRemoved=await saveEstimate({...change,revision:catalogEdited.body.item.revision,lines:[catalogEdited.body.lines[0]],calculationBatches:[],requestKey:randomUUID()});
+ assert.equal(catalogRemoved.status,200,catalogRemoved.body.error);
+ assert.equal(catalogRemoved.body.totals.knownTotalAMD,'1000.000');
+ const history=(await db.query('SELECT snapshot FROM public.mvp_estimate_versions WHERE estimate_id=$1 AND revision=$2',[estimateId,catalogSaved.body.item.revision])).rows[0].snapshot;
+ assert.deepEqual(history.calculationBatches,[addition.batch]);
+ assert.equal(history.lines.find(l=>l.lineKey===additionLine.lineKey).quantity,'2.125');
+ assert.equal(history.lines.find(l=>l.lineKey===additionLine.lineKey).unitPriceAMD,'100');
+ assert.equal((await readEstimate()).body.lines.length,1);
+ console.log('ESTIMATE_CATALOG_ADDITION_REAL_HTTP_PG_SAVE_REOPEN_EDIT_REMOVE_HISTORY_PASS');
+
  // Synthetic fixture only: authority must block even replay and preview.
  await db.query("UPDATE public.mvp_material_authority SET phase='BLOCKED' WHERE id=1");
  assert.equal((await req(pp,{packet:p})).status,409);assert.equal((await req(cp,confirm)).status,409);
