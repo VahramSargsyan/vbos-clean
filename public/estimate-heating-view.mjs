@@ -112,7 +112,7 @@ export function combinedHeatingConfigMarkup(s,c={}){
   return '<article class="plumbing-pick"><h3>Ø'+diameter+' · '+(mount==='external'?'наружный':'скрытый')+'</h3><div class="grid">'+field('hl_'+key,'Фактическая длина труб, м',p.meters,true)+field('h90_'+key,'Повороты 90°',p.corners90)+field('h45_'+key,'Повороты 45°',p.corners45)+field('hb_'+key,'Обходы балок на трубах',p.beams)+'</div></article>';
  }).join('');
  const collectors=Array.from({length:Number(s.collectors??0)},(_,i)=>'<article class="plumbing-pick"><h3>Коллектор '+(i+1)+'</h3>'+field('hc_'+i,'Количество выходов',c.collectors?.[i]??'5')+'</article>').join('');
- return '<h3>Отопление · комплектация</h3><div class="plumbing-pick-grid">'+devices+'</div>'+collectors+'<details'+(s.routes||heatRoutes.some(({key})=>Number(c.routes?.[key]?.meters)>0)?' open':'')+'><summary><strong>Магистрали по диаметрам</strong></summary><p class="muted small">Фактические длины каждой трубы без длин из рецептов приборов. Обход пары труб — 2 обхода, его повороты повторно не вводить.</p><div class="plumbing-pick-grid">'+routes+'</div></details><p class="muted small">Тёплый пол: '+esc(s.floorMeters)+' м · стояки: '+esc(s.risers)+' пар. Коллекторы — пока только работы.</p>';
+ return '<h3>Отопление · комплектация</h3><div class="plumbing-pick-grid">'+devices+'</div>'+collectors+'<details'+(s.routes||heatRoutes.some(({key})=>Number(c.routes?.[key]?.meters)>0)?' open':'')+'><summary><strong>Магистрали по диаметрам</strong></summary><p class="muted small">Фактические длины каждой трубы без длин из рецептов приборов. Обход пары труб — 2 обхода, его повороты повторно не вводить.</p><div class="plumbing-pick-grid">'+routes+'</div></details><p class="muted small">Тёплый пол: '+esc(s.floorMeters)+' м · стояки: '+esc(s.risers)+' пар. Коллекторы: стандартный комплект на каждый узел. Указывай отдельно только дополнительную длину трасс, без 6 м трубы из комплекта каждого коллектора. BAXI сохраняет собственный рецепт; исключения корректируются в черновике.</p>';
 }
 export function readCombinedHeatingConfig(form,s){
  const devices={},routes={},collectors=[];
@@ -179,7 +179,7 @@ const heatingCandidates=[
  ['Прямой переход 25×25 ППР–НР','0049','Переход 25 25 ППР НР','шт'],
  ['Фильтр 20','0024','Фильтр Ø20','шт']
 ];
-const exactNewNames=new Set(['Газовый шланг 60 см','Переход бронзовый 25×20 ВР–НР','Клипса 20','Клипса 25','Клипса 32','Дюбель-гвоздь 6×37','Шайба 20','Перо 8','Труба 32','Угольник 32×32 90°','Угольник 32×32 45°','Перфолента']);
+const exactNewNames=new Set(['Газовый шланг 60 см','Переход бронзовый 25×20 ВР–НР','Клипса 20','Клипса 25','Клипса 32','Дюбель-гвоздь 6×37','Шайба 20','Перо 8','Труба 32','Угольник 32×32 90°','Угольник 32×32 45°','Перфолента','Американка 32×32 ППР–ВР гайковая','Бачок 32','Вентиль ППР 32','Тройник 32×32×32']);
 const materialIdPattern=/^MAT-\d{4}-\d{4,12}$/;
 const materialKey=(name,unit)=>JSON.stringify([name,unit]);
 function materialMilli(v){

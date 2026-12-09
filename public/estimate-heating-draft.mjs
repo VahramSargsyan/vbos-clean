@@ -47,7 +47,7 @@ function deviceRecipe(row){
  }
  fail('CARD_NOT_SUPPORTED');
 }
-// Owner supplied collector candidate; ownership/diameter interaction with BAXI is unresolved.
+// Owner-confirmed starting recipe per collector. Exceptions are corrected in the quote; no automatic BAXI diameter substitution.
 export function collectorDraftMaterials(){
  return [m(pipe(32),6,'м'),m('Американка 32×32 ППР–ВР гайковая',2),m('Бачок 32',2),m('Вентиль ППР 32',2),m(elbow(32,90),11),m('Тройник 32×32×32',2)];
 }
@@ -90,10 +90,10 @@ export function calculateHeatingDraft(input={}){
  if(risers)add('RISER',[],[work('RISER',risers,'пара труб на этаж',20000)]);
  for(const row of array(input.collectors)){
   const outlets=integer(row.outlets,100,1);
-  add('COLLECTOR',[],[work('COLLECTOR',1,'узел',25000+Math.max(0,outlets-5)*5000)]);
+  add('COLLECTOR',collectorDraftMaterials(),[work('COLLECTOR',1,'узел',25000+Math.max(0,outlets-5)*5000)]);
  }
  const laborAMD=groups.flatMap(x=>x.works).reduce((s,x)=>s+x.totalAMD,0);
  const unresolved=['CATALOG_ID_AND_UNIT_MAPPING','CANONICAL_PRICEBOOK_AND_SERVICE_MAPPING','BAXI_ADAPTER_AND_METAL_VALVE_THREAD','SEC_EXTERNAL_NODE_FIXINGS_NOT_SPECIFIED'];
- if(input.collectors?.length)unresolved.push('COLLECTOR_D32_RECIPE_OWNERSHIP_AND_COMBINED_SYSTEM');
+ // BAXI retains its own agreed diameter recipe; combined system exceptions remain owner-editable.
  return {status:'DRAFT_ONLY',committed:false,transferAllowed:false,tariff:input.tariff,groups,materials:[...totals.values()],laborAMD,unresolved};
 }

@@ -61,6 +61,26 @@
       "name": "Перфолента",
       "baseUnit": "рул",
       "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7530257538"
+    },
+    {
+      "name": "Американка 32×32 ППР–ВР гайковая",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48"
+    },
+    {
+      "name": "Бачок 32",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48"
+    },
+    {
+      "name": "Вентиль ППР 32",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48"
+    },
+    {
+      "name": "Тройник 32×32×32",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48"
     }
   ]
 }

@@ -128,9 +128,29 @@ test('candidate catalog packets are create-only, distinct, with exact expected u
  const s=read('docs/product/heating-v1/services-create-candidate.json'),m=read('docs/product/heating-v1/materials-create-candidate.json');
  assert.match(packageDigest(s,E),/^[a-f0-9]{64}$/);
  assert.match(packageDigest(m,E,'materials.create'),/^[a-f0-9]{64}$/);
- assert.equal(s.rows.length,2);assert.equal(m.rows.length,12);
+ assert.equal(s.rows.length,2);assert.equal(m.rows.length,16);
  for(const x of s.rows){const r=servicePayload(x,E);assert.equal(r.serviceId,'');assert.equal(r.revision,null);}
  assert.deepEqual(s.rows.map(x=>x.defaultUnit),['meter','item']);
- assert.equal(new Set(m.rows.map(x=>JSON.stringify([x.name,x.baseUnit]))).size,12);
+ assert.equal(new Set(m.rows.map(x=>JSON.stringify([x.name,x.baseUnit]))).size,16);
  assert.ok(m.rows.every(x=>x.evidenceRef&&!Object.hasOwn(x,'materialId')));
+});
+
+test('collector quote includes all six confirmed starting materials and resolves exact catalog IDs only',async()=>{
+ const input=fixture({});
+ input.heatingSelection.collectors=2;input.heatingConfig.collectors=['5','8'];input.includeMaterials=true;
+ const heat=calculateCombinedHeating(input.heatingSelection,input.heatingConfig,'ECONOM',true);
+ assert.equal(heat.laborAMD,65000);
+ assert.equal(heat.materials.length,6);
+ const svc={service_id:'SRV-2026-0084',service_name:'Монтаж коллектора отопления',action_code:'MOUNT',default_unit:'item',status:'active'};
+ // Synthetic IDs and prices exclusively for the isolated test.
+ const items=heat.materials.map((m,i)=>({material_id:'MAT-2099-900'+i,name:m.name,base_unit:m.unit,status:'active'}));
+ const prices=Object.fromEntries(items.map(m=>[m.material_id,{unit:m.base_unit,priceAMD:'100'}]));
+ const quote=await prepareCombinedDraftAppend({...input,heat,services:[svc],materialSnapshot:{items,prices}},[],webcrypto);
+ const materials=quote.batch.inputSnapshot.rows.filter(r=>r.kind==='MATERIAL');
+ assert.equal(materials.length,6);
+ assert.equal(materials.find(r=>r.description==='Труба 32').quantity,'12.000');
+ assert.equal(materials.find(r=>r.description==='Угольник 32×32 90°').quantity,'22.000');
+ assert.equal(quote.batch.inputSnapshot.totals.materialsAMD,'5000.000');
+ validateCombinedSnapshot(quote.batch.inputSnapshot,quote.batch.snapshotSha256);
+ await assert.rejects(()=>prepareCombinedDraftAppend({...input,heat,services:[svc],materialSnapshot:{items:items.slice(1),prices}},[],webcrypto),/MATERIAL_ID_REQUIRED/);
 });

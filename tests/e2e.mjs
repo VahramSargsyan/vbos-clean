@@ -3276,8 +3276,22 @@ try{
   assert.equal((await save({...edit,requestKey:randomUUID()})).status,409);
   const changed=structuredClone(batch);changed.inputSnapshot.tariff='VIP';changed.snapshotSha256=combinedSnapshotDigest(changed.inputSnapshot);
   assert.equal((await save({...edit,revision:edited.body.item.revision,calculationBatches:[changed],requestKey:randomUUID()})).status,409);
+  // Reuse the existing estimate editor manual-material path: additions, quantity changes, removals.
+  // Canonical automatic material links are not invented for these explicitly manual lines.
+  const baseLines=edited.body.lines;
+  const manual={lineKey:randomUUID(),kind:'MATERIAL',description:'Synthetic extra material',quantity:'2.000',unit:'шт',unitPriceAMD:'100'};
+  const withExtra=await save({...edit,revision:edited.body.item.revision,lines:[...baseLines,manual],requestKey:randomUUID()});
+  assert.equal(withExtra.status,200,withExtra.body.error);assert.equal(withExtra.body.totals.knownTotalAMD,'82200.000');
+  const more=await save({...edit,revision:withExtra.body.item.revision,lines:withExtra.body.lines.map(x=>x.lineKey===manual.lineKey?{...x,quantity:'3.000'}:x),requestKey:randomUUID()});
+  assert.equal(more.status,200,more.body.error);assert.equal(more.body.totals.knownTotalAMD,'82300.000');
+  const removed=await save({...edit,revision:more.body.item.revision,lines:more.body.lines.filter(x=>x.lineKey!==manual.lineKey),requestKey:randomUUID()});
+  assert.equal(removed.status,200,removed.body.error);assert.equal(removed.body.totals.knownTotalAMD,'82000.000');
+  const materialHistory=(await database.query('SELECT snapshot FROM public.mvp_estimate_versions WHERE estimate_id=$1 AND revision=$2',[payload.estimateId,withExtra.body.item.revision])).rows[0].snapshot;
+  assert.equal(materialHistory.lines.find(x=>x.lineKey===manual.lineKey).quantity,'2.000');
+  assert.deepEqual((await request('/api/estimates?leadId='+lead.id,undefined,cookie)).body.calculationBatches,[JSON.parse(JSON.stringify(batch))]);
   await database.query("UPDATE public.mvp_services_catalog SET status='active' WHERE service_id='SRV-2026-0063'");
   console.log('COMBINED_ESTIMATE_REAL_HTTP_PG_GATE_MIXED_SAVE_REOPEN_REPLAY_HISTORY_PASS');
+  console.log('COMBINED_ESTIMATE_MANUAL_MATERIAL_ADD_QUANTITY_REMOVE_HISTORY_PASS');
  }
 
  // CRM26A — immutable old Google LeadTransfers archive. Fake source rows, disposable PostgreSQL only.

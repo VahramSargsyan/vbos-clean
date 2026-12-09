@@ -39,11 +39,27 @@ test('floor fractional metres, collector thresholds and risers, tariff scaling',
  for(const [tariff,mul] of [['ECONOM',1],['STANDARD',1.25],['PREMIUM',1.5]]){
   const r=calc({tariff,floorMeters:'75.5',risers:2,collectors:[{outlets:1},{outlets:5},{outlets:8}]});
   assert.equal(r.laborAMD,(45300+40000+25000+25000+40000)*mul);
-  assert.equal(r.materials.length,0);assert.equal(r.transferAllowed,false);
-  assert.equal(r.status,'DRAFT_ONLY');assert.ok(r.unresolved.includes('COLLECTOR_D32_RECIPE_OWNERSHIP_AND_COMBINED_SYSTEM'));
+  assert.equal(r.materials.length,6);assert.equal(r.transferAllowed,false);
+  assert.equal(r.status,'DRAFT_ONLY');
+  for(const x of collectorDraftMaterials())assert.equal(quantity(r,x.name),x.quantity*3);
  }
  assert.equal(collectorDraftMaterials().length,6);
 });
 test('invalid input fails closed; no unsupported cards, implicit variants or lengths',()=>{
  for(const x of [{tariff:'UNKNOWN'},{devices:[device('FUN')]},{devices:[{cardKey:'BAXI',quantity:1}]},{devices:[device('PS')]},{floorMeters:-1},{floorMeters:'1.2345'},{risers:0.5},{collectors:[{outlets:0}]},{routes:[{diameter:20,mount:'external',meters:0,beams:1}]}])assert.throws(()=>calc(x),/HEATING_V1_/);
+});
+
+test('collector standard BOM is fixed per node, not per outlet; BAXI and extra route quantities remain independent',()=>{
+ const one=calc({collectors:[{outlets:8}]});
+ assert.equal(one.laborAMD,40000);
+ assert.deepEqual(one.materials,collectorDraftMaterials());
+ const mixed=calc({devices:[device('BAXI')],collectors:[{outlets:5},{outlets:8}],routes:[{diameter:32,mount:'hidden',meters:'3.5',corners90:1}]});
+ assert.equal(mixed.laborAMD,95000);
+ assert.equal(quantity(mixed,'Труба 25'),4);
+ assert.equal(quantity(mixed,'Труба 32'),15.5);
+ assert.equal(quantity(mixed,'Угольник 32×32 90°'),23);
+ assert.equal(quantity(mixed,'Тройник 32×32×32'),4);
+ assert.equal(quantity(mixed,'Американка 32×32 ППР–ВР гайковая'),4);
+ assert.equal(quantity(mixed,'Бачок 32'),4);
+ assert.equal(quantity(mixed,'Вентиль ППР 32'),4);
 });
