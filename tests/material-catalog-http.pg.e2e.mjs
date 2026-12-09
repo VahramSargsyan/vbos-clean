@@ -250,7 +250,7 @@ try{
  assert.equal(catalogSaved.body.totals.knownTotalAMD,'1212.500');
  assert.equal((await saveEstimate(payload)).body.deduplicated,true);
  const catalogReopen=await readEstimate();assert.equal(catalogReopen.status,200,catalogReopen.body.error);
- assert.deepEqual(catalogReopen.body.calculationBatches,[addition.batch]);
+ assert.deepEqual(catalogReopen.body.calculationBatches,JSON.parse(JSON.stringify([addition.batch])));
  assert.equal(catalogReopen.body.lines[1].quantity,'2.125');
  assert.equal(catalogReopen.body.lines[1].lineKey,additionLine.lineKey);
  assert.equal(catalogReopen.body.calculationBatches[0].inputSnapshot.rows[0].materialId,mid);
@@ -263,7 +263,7 @@ try{
  assert.equal(catalogRemoved.status,200,catalogRemoved.body.error);
  assert.equal(catalogRemoved.body.totals.knownTotalAMD,'1000.000');
  const history=(await db.query('SELECT snapshot FROM public.mvp_estimate_versions WHERE estimate_id=$1 AND revision=$2',[estimateId,catalogSaved.body.item.revision])).rows[0].snapshot;
- assert.deepEqual(history.calculationBatches,[addition.batch]);
+ assert.deepEqual(history.calculationBatches,JSON.parse(JSON.stringify([addition.batch])));
  assert.equal(history.lines.find(l=>l.lineKey===additionLine.lineKey).quantity,'2.125');
  assert.equal(history.lines.find(l=>l.lineKey===additionLine.lineKey).unitPriceAMD,'100');
  assert.equal((await readEstimate()).body.lines.length,1);
