@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
-import {Ai01Error} from './ai01-crm.mjs';
+import {Ai01Error,normalizeCard,cardDigest} from './ai01-crm.mjs';
+import {createDraftProcessor,startBoundedProcessor} from './neon-direct-client.mjs';
 import {assertAi01Config,createAi01PgStore} from './ai01-crm-pg.mjs';
 import {createAi01a} from './ai01a-owner-intents.mjs';
 import {knowledgeRead,knowledgeSave} from './knowledge.mjs';
@@ -11,7 +12,7 @@ import {leadTransferAction} from './crm-lead-transfer.mjs';
 import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
-import {guardedClientAction} from './crm-client-duplicates.mjs';
+import {guardedClientAction,guardedClientActionInTransaction} from './crm-client-duplicates.mjs';
 import {leadVisitRecordAction} from './crm-visit-result.mjs';
 import {crmInteractionAction,crmInteractionsPage} from './crm-interactions.mjs';
 import {crmLegacyInteractionsForClient} from './crm-legacy-interactions.mjs';
@@ -415,6 +416,19 @@ const ai01a=ai01Config&&process.env.AI01A_ENABLED==='true'?createAi01a({pool,con
  return {issued:Number(value.split('.')[0]),binding:createHash('sha256').update(value).digest('hex')};
 },readBody,json,writerContext:{uuid,safeRevision,requireText,optText,allow,AppError},afterCreate:p=>crmScoreHistoryAfterAction({pool,type:'client_create',p})}):null;
 if(process.env.AI01A_ENABLED==='true'&&!ai01a)throw Error('AI01A_DISABLED_FENCE');
+// Independent, fixed synthetic pilot only. No automatic schema change and no public write endpoint.
+const neonDirectPermit=process.env.NEON_DIRECT_TEST_ENABLED==='true'?{
+ enabled:true,
+ approvedRelease:process.env.NEON_DIRECT_TEST_RELEASE,
+ startMs:Number(process.env.NEON_DIRECT_TEST_START_MS),
+ endMs:Number(process.env.NEON_DIRECT_TEST_END_MS)
+}:null;
+const neonDirect=neonDirectPermit?createDraftProcessor({
+ pool,config:ai01Config,release:process.env.RENDER_GIT_COMMIT,permit:neonDirectPermit,
+ normalizeCard,cardDigest,guardedClientActionInTransaction,
+ writerContext:{uuid,safeRevision,requireText,optText,allow,AppError},
+ afterCreate:p=>crmScoreHistoryAfterAction({pool,type:'client_create',p})
+}):null;
 async function action(type,p){
  const key=uuid(p.requestKey||randomUUID());
  if(type==='client_create'||type==='client_update')return guardedClientAction({pool,type,p,key,uuid,safeRevision,requireText,optText,allow,AppError});
@@ -1207,4 +1221,4 @@ async function verifyPostgresWriteReadback(){
  console.log('MVP_POSTGRES_TRANSACTIONAL_WRITE_READBACK_ROLLBACK_PASS');
 }
 const port=Number(process.env.PORT||3000);
-Promise.resolve().then(()=>ai01Store?.verifyTarget()).then(verifyPostgresWriteReadback).then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>console.log('VBOS CLEAN MVP STARTED',port))).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
+Promise.resolve().then(()=>ai01Store?.verifyTarget()).then(verifyPostgresWriteReadback).then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>{console.log('VBOS CLEAN MVP STARTED',port);if(neonDirect)startBoundedProcessor({processor:neonDirect,permit:neonDirectPermit});})).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
