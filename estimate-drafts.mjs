@@ -141,7 +141,11 @@ export async function estimateDraftAction({pool,type,p,key,uuid,safeRevision,App
    if(estimate.revision!==revision)throw new AppError(409,'Смета была изменена. Обнови данные перед повторным сохранением.');
    const previous=(await db.query("SELECT line_key,to_jsonb(l)->'calculation_context' AS calculation_context,to_jsonb(l)->>'service_id' AS service_id,to_jsonb(l)->'service_snapshot' AS service_snapshot FROM public.mvp_estimate_lines l WHERE estimate_id=$1 AND archived_at IS NULL",[estimateId])).rows;
    validateCalculationBatches(lines,batches,estimate.calculation_batches||[],AppError);
-   lines=await resolveEstimateLineLinks(db,lines,previous,AppError);
+   if(batches.some(x=>x.mode==='COMBINED_V1')){
+    const ready=(await db.query("SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.mvp_estimate_lines') AND conname='mvp_estimate_line_context_heating_v1' AND convalidated")).rows;
+    if(ready.length!==1)throw new AppError(503,'Сохранение отопления ещё не установлено.');
+   }
+   lines=await resolveEstimateLineLinks(db,lines,previous,AppError,batches);
    await db.query('UPDATE public.mvp_estimate_lines SET archived_at=now() WHERE estimate_id=$1 AND archived_at IS NULL',[estimateId]);
    estimate=(await db.query(
     'UPDATE public.mvp_estimates SET title=$2,notes=$3,revision=revision+1,updated_at=now() WHERE id=$1 RETURNING *',

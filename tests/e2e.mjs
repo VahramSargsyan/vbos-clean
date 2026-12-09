@@ -3224,6 +3224,62 @@ try{
   console.log('EST_SAVED_LINK_SYNTHETIC_PG_ROUNDTRIP_HISTORY_BRIDGE_ARCHIVE_PASS');
  }
 
+
+ // Combined V1: real existing HTTP writer and old immutable estimate history.
+ {
+  const {prepareCombinedEstimateCandidate,combinedRowCardKey,combinedRowOriginal,combinedSnapshotDigest}=await import('../estimate-combined-contract.mjs');
+  const serviceRows=[
+   {service_id:'SRV-2026-0063',service_name:'Монтаж радиатора отопления',action_code:'MOUNT',default_unit:'item',status:'active'},
+   {service_id:'SRV-2026-0081',service_name:'Установка полотенцесушителя',action_code:'INSTALL',default_unit:'item',status:'active'}
+  ];
+  for(const s of serviceRows)await database.query("INSERT INTO public.mvp_services_catalog(service_id,service_name,category,action_code,default_unit,status) VALUES($1,$2,'Сантехника',$3,$4,'active')",[s.service_id,s.service_name,s.action_code,s.default_unit]);
+  const lead=await create('lead_create',{title:'Combined synthetic estimate'},cookie);
+  const draft=await request('/api/action',{type:'estimate_create',payload:{leadId:lead.id,title:'Combined synthetic',requestKey:randomUUID()}},cookie);
+  assert.equal(draft.status,200,draft.body.error);
+  const counts={SEC:5,SECL:1,PS:1},devices={},routes={};
+  for(const [code,n] of Object.entries(counts))for(let i=0;i<n;i++)devices[code+'_'+i]={valves:'ppr',mount:'external',position:'last'};
+  for(const d of [20,25,32])for(const m of ['external','hidden'])routes[d+'_'+m]={meters:'0',corners90:'0',corners45:'0',beams:'0'};
+  const candidate=prepareCombinedEstimateCandidate({tariff:'ECONOM',heatingSelection:{counts,floorMeters:'0',risers:0,collectors:0,routes:false},heatingConfig:{devices,routes,collectors:[]},includeMaterials:false,services:serviceRows,plumbingInput:{tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,water:false,sewer:false,install:true,installPrice:'10000'}],includeMaterials:false}});
+  const batch={id:randomUUID(),mode:'COMBINED_V1',snapshotSha256:candidate.digest,inputSnapshot:candidate.snapshot};
+  const lines=candidate.snapshot.rows.map(row=>({lineKey:randomUUID(),kind:row.kind,description:row.description,quantity:row.quantity,unit:row.unit,unitPriceAMD:row.unitPriceAMD,calculation:{batchId:batch.id,cardKey:combinedRowCardKey(row),sourceAction:row.sourceAction,quoteKey:row.quoteKey,original:combinedRowOriginal(row)}}));
+  const payload={estimateId:draft.body.item.id,revision:draft.body.item.revision,title:'Combined synthetic',notes:'',lines,calculationBatches:[batch],requestKey:randomUUID()};
+  const save=p=>request('/api/estimates/save',{type:'estimate_save',payload:p},cookie);
+  assert.equal((await request('/api/estimates/save',{type:'estimate_save',payload})).status,401);
+  assert.equal((await save(payload)).status,503);
+  const old=(await database.query('SELECT * FROM public.mvp_estimate_lines ORDER BY id')).rows;
+  const oldVersions=(await database.query('SELECT * FROM public.mvp_estimate_versions ORDER BY estimate_id,revision')).rows;
+  await database.query(readFileSync(new URL('../migrations/0036_estimator_pricebook_TEST_ONLY.sql',import.meta.url),'utf8'));
+  const migration=readFileSync(new URL('../migrations/estimator_heating_v1_CANDIDATE_TEST_ONLY.sql',import.meta.url),'utf8');
+  for(let i=0;i<2;i++)await database.query(migration);
+  assert.deepEqual((await database.query('SELECT * FROM public.mvp_estimate_lines ORDER BY id')).rows,old);
+  assert.deepEqual((await database.query('SELECT * FROM public.mvp_estimate_versions ORDER BY estimate_id,revision')).rows,oldVersions);
+  const badBatch=structuredClone(batch);badBatch.inputSnapshot.rows.find(x=>x.cardKey==='SEC').serviceId='SRV-2026-0081';
+  badBatch.snapshotSha256=combinedSnapshotDigest(badBatch.inputSnapshot);
+  assert.equal((await save({...payload,calculationBatches:[badBatch],requestKey:randomUUID()})).status,400);
+  const wrongUnit=lines.map(x=>x.calculation.cardKey==='SEC'?{...x,unit:'м'}:x);
+  assert.equal((await save({...payload,lines:wrongUnit,requestKey:randomUUID()})).status,409);
+  const result=await save(payload);assert.equal(result.status,200,result.body.error);
+  assert.equal(result.body.totals.knownTotalAMD,'80000.000');
+  assert.equal(result.body.lines.filter(x=>x.serviceId==='SRV-2026-0063'&&x.actionCode==='MOUNT').length,2);
+  assert.equal(result.body.lines.find(x=>x.calculation.cardKey==='PS').serviceId,'SRV-2026-0081');
+  assert.equal((await save(payload)).body.deduplicated,true);
+  const reopened=await request('/api/estimates?leadId='+lead.id,undefined,cookie);
+  assert.deepEqual(reopened.body.calculationBatches,[JSON.parse(JSON.stringify(batch))]);
+  assert.equal(reopened.body.totals.knownTotalAMD,'80000.000');
+  await database.query("UPDATE public.mvp_services_catalog SET status='archived' WHERE service_id='SRV-2026-0063'");
+  const editedLines=reopened.body.lines.map(x=>x.calculation.cardKey==='PS'?{...x,unitPriceAMD:'12000'}:x);
+  const edit={...payload,revision:result.body.item.revision,lines:editedLines,requestKey:randomUUID()};
+  const edited=await save(edit);assert.equal(edited.status,200,edited.body.error);assert.equal(edited.body.totals.knownTotalAMD,'82000.000');
+  assert.equal(edited.body.lines.find(x=>x.calculation.cardKey==='SEC').serviceId,'SRV-2026-0063');
+  const historic=(await database.query('SELECT snapshot FROM public.mvp_estimate_versions WHERE estimate_id=$1 AND revision=$2',[payload.estimateId,result.body.item.revision])).rows[0].snapshot;
+  assert.equal(historic.lines.find(x=>x.calculation.cardKey==='PS').unitPriceAMD,'10000');
+  assert.equal((await save({...edit,requestKey:randomUUID()})).status,409);
+  const changed=structuredClone(batch);changed.inputSnapshot.tariff='VIP';changed.snapshotSha256=combinedSnapshotDigest(changed.inputSnapshot);
+  assert.equal((await save({...edit,revision:edited.body.item.revision,calculationBatches:[changed],requestKey:randomUUID()})).status,409);
+  await database.query("UPDATE public.mvp_services_catalog SET status='active' WHERE service_id='SRV-2026-0063'");
+  console.log('COMBINED_ESTIMATE_REAL_HTTP_PG_GATE_MIXED_SAVE_REOPEN_REPLAY_HISTORY_PASS');
+ }
+
  // CRM26A — immutable old Google LeadTransfers archive. Fake source rows, disposable PostgreSQL only.
  {
   const {TRANSFER_HEADER,LEAD_EVIDENCE_HEADER,prepareLegacyTransfers,importPreparedLegacyTransfers}=

@@ -115,3 +115,58 @@ export function inspectCombinedEstimateCandidate(candidate){
  if(s.totals.laborAMD!==decimal(work)||s.totals.materialsAMD!==decimal(material)||s.totals.totalAMD!==decimal(work+material)||s.totals.unpriced!==unpriced)fail('SNAPSHOT_TOTALS');
  return {status:'SNAPSHOT_CHECKED',digest:candidate.digest,lineCount:s.rows.length,totals:s.totals,transferAllowed:false};
 }
+
+// COMBINED_V1 persisted owner quote: source inputs are historical owner statements,
+// not authenticated supplier pricing or a server proof of engineering quantities.
+const heatingAction=key=>Object.hasOwn(heatingServices,key)?'HEATING_'+key:null;
+export function combinedSnapshotDigest(snapshot){return digest(snapshot);}
+export function validateCombinedSnapshot(snapshot,hash){
+ inspectCombinedEstimateCandidate({status:'CANDIDATE_ONLY',transferAllowed:false,committed:false,snapshot,digest:hash});
+ if(!['ECONOM','STANDARD_PLUS','VIP'].includes(snapshot.tariff)||!object(snapshot.heatingSelection)||!object(snapshot.heatingConfig)||typeof snapshot.includeMaterials!=='boolean'||snapshot.rows.length>50)fail('SNAPSHOT_SHAPE');
+ for(const row of snapshot.rows){
+  if(row.kind==='WORK'&&row.domain==='heating'){
+   const rule=heatingServices[row.cardKey];
+   if(!rule||row.sourceAction!==heatingAction(row.cardKey)||row.unit!==rule.quoteUnit||!row.quoteKey.startsWith('H:'))fail('HEATING_ORIGIN');
+   if(rule.id!==null&&row.serviceId!==rule.id)fail('HEATING_LINK');
+   if(!id.test(row.serviceId??'')||row.cardKey==='UNDERFLOOR'&&row.serviceId==='SRV-2026-0083')fail('HEATING_LINK');
+   if(row.linkStatus!=='CANDIDATE_MATCH'||row.serviceSnapshot?.serviceId!==row.serviceId||row.serviceSnapshot?.serviceName!==rule.name||row.serviceSnapshot?.actionCode!==rule.action||row.serviceSnapshot?.defaultUnit!==rule.unit)fail('HEATING_LINK');
+  }else if(row.kind==='WORK'&&row.domain==='plumbing'){
+   if(!['FIXTURE_INSTALL','WATER','SEWER','CHASING'].includes(row.sourceAction)||typeof row.cardKey!=='string'||!/^P:\d+$/.test(row.quoteKey))fail('PLUMBING_ORIGIN');
+   if(row.sourceAction==='CHASING'&&row.cardKey!=='SPECIAL:CHASING')fail('PLUMBING_ORIGIN');
+   if(row.serviceId!==null||row.serviceSnapshot!==null)fail('PLUMBING_LINK');
+  }else if(row.kind==='MATERIAL'&&row.domain==='material'){
+   if(row.sourceAction!=='COMBINED_MATERIAL'||!row.quoteKey.startsWith('M:')||typeof row.manual!=='boolean'||row.priceConflict===true)fail('MATERIAL_ORIGIN');
+   if(row.manual){if(row.materialId!==null||milli(row.heatingQuantity)!==0n)fail('MATERIAL_MANUAL');}
+   else if(!mat.test(row.materialId??'')||row.quoteKey!=='M:ID:'+row.materialId)fail('MATERIAL_ID_REQUIRED');
+  }else fail('ROW_ORIGIN');
+ }
+ return snapshot;
+}
+export function combinedRowCardKey(row){return row.kind==='MATERIAL'?'SPECIAL:COMBINED_MATERIAL':row.cardKey;}
+export function combinedRowOriginal(row){
+ return {description:row.description,quantity:String(row.quantity),unit:row.unit,unitPriceAMD:row.unitPriceAMD,priceMode:row.priceMode??''};
+}
+export function isCombinedHeatingAction(action){return typeof action==='string'&&action.startsWith('HEATING_')&&Object.hasOwn(heatingServices,action.slice(8));}
+export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourceTx){
+ const bad=(msg,status=409)=>{throw new E(status,msg);};
+ if(row.kind==='WORK'&&row.domain==='heating'){
+  const rule=heatingServices[row.cardKey];
+  if(line.unit!==rule.quoteUnit||line.relink||line.serviceId&&line.serviceId!==row.serviceId)bad('Связь отопления не совпадает с исходной позицией.');
+  const source=await verifiedServiceSourceTx(db,E);
+  if(source!=='CLEAN')bad('Текущий каталог отопления не подтверждён.');
+  const service=(await db.query("SELECT service_id,service_name,category,action_code,default_unit,status FROM public.mvp_services_catalog WHERE service_id=$1 FOR SHARE",[row.serviceId])).rows[0];
+  if(!service||service.status!=='active'||service.service_name!==rule.name||service.action_code!==rule.action||service.default_unit!==rule.unit)bad('Услуга отопления изменилась или архивирована.');
+  return {actionCode:rule.action,serviceId:service.service_id,serviceSnapshot:{serviceId:service.service_id,serviceName:service.service_name,category:service.category,actionCode:service.action_code,defaultUnit:service.default_unit,source}};
+ }
+ if(row.kind==='MATERIAL'){
+  if(line.serviceId||line.relink||line.unit!==row.unit)bad('Единица или связь материала изменена.');
+  if(!row.manual){
+   const a=(await db.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1 FOR SHARE')).rows[0];
+   if(a?.phase!=='CLEAN'||!(/^[a-f0-9]{64}$/.test(a.snapshot_sha256??''))||!(/^[a-f0-9]{64}$/.test(a.fence_receipt_sha256??'')))bad('Каталог материалов не подтверждён.',503);
+   const m=(await db.query("SELECT material_id,name,base_unit,status,is_canonical FROM public.mvp_material_identities WHERE material_id=$1 FOR SHARE",[row.materialId])).rows[0];
+   if(!m||m.status!=='active'||!m.is_canonical||m.name!==row.description||m.base_unit!==row.unit)bad('Материал изменён, архивирован или не канонический.');
+  }
+  return {actionCode:null,serviceId:null,serviceSnapshot:null};
+ }
+ return null; // existing plumbing bridge contract handles this row.
+}

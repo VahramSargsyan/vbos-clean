@@ -18,7 +18,7 @@ try{
  const before=(await pool.query('SELECT * FROM public.mvp_estimator_price_rules ORDER BY id')).rows;
  assert.equal((await estimatorPricebookRead({pool,AppError:E})).heatingPricingReady,false);
  await assert.rejects(()=>call(base),e=>e.status===503);
- for(let i=0;i<2;i++)await pool.query(sql('estimator_heating_v1_CANDIDATE_TEST_ONLY.sql'));
+ for(let i=0;i<2;i++)await pool.query(sql('estimator_heating_v1_CANDIDATE_TEST_ONLY.sql').split('-- COMBINED_ESTIMATE_PART_2:')[0]);
  assert.deepEqual((await pool.query('SELECT * FROM public.mvp_estimator_price_rules ORDER BY id')).rows,before);
  assert.equal((await estimatorPricebookRead({pool,AppError:E})).heatingPricingReady,true);
  const key=randomUUID(),first=await call(base,key);

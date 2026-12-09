@@ -4,6 +4,7 @@ import {verifiedServiceSourceTx} from './worklog-service-source.mjs';
 import {mastersServicesAuthority,requireMastersServicesAuthority} from './masters-authority.mjs';
 import {REFERENCE_BATCH} from './service-reference.mjs';
 import {listPlumbingItems} from './public/estimate-plumbing.mjs';
+import {validateCombinedSnapshot,combinedRowCardKey,combinedRowOriginal,isCombinedHeatingAction,verifyCombinedNewLineTx} from './estimate-combined-contract.mjs';
 
 export const BRIDGE_RULES=Object.freeze({
  FIXTURE_INSTALL:Object.freeze({actionCode:'INSTALL',unit:'item',quantityRule:'ITEM_QUANTITY'}),
@@ -42,7 +43,15 @@ export function normalizeCalculationBatches(raw,{uuid,AppError:E}){
  if(!Array.isArray(raw)||raw.length>50)bad(E,'Слишком много расчётов в смете.');
  const ids=new Set();
  const batches=raw.map(b=>{
-  if(!object(b)||!['BATCH','SINGLE'].includes(b.mode)||!validHash(b.sourcePackageSha256)||!object(b.inputSnapshot))bad(E,'Неверный snapshot расчёта.');
+  if(!object(b)||!['BATCH','SINGLE','COMBINED_V1'].includes(b.mode)||!object(b.inputSnapshot))bad(E,'Неверный snapshot расчёта.');
+  if(b.mode==='COMBINED_V1'){
+   const id=uuid(b.id);if(ids.has(id))bad(E,'Повторный ID расчёта.');ids.add(id);
+   if(!validHash(b.snapshotSha256))bad(E,'Неверный digest комбинированного расчёта.');
+   const inputSnapshot=sortedJson(b.inputSnapshot,E);
+   try{validateCombinedSnapshot(inputSnapshot,b.snapshotSha256);}catch(err){bad(E,'Комбинированный snapshot: '+String(err.message));}
+   return {id,mode:b.mode,snapshotSha256:b.snapshotSha256,inputSnapshot};
+  }
+  if(!validHash(b.sourcePackageSha256))bad(E,'Неверный snapshot расчёта.');
   const id=uuid(b.id);if(ids.has(id))bad(E,'Повторный ID расчёта.');ids.add(id);
   const inputSnapshot=sortedJson(b.inputSnapshot,E);
   if(!['ECONOM','STANDARD_PLUS','VIP'].includes(inputSnapshot.tariff))bad(E,'Неверный тариф snapshot.');
@@ -68,8 +77,8 @@ export function normalizeLineCalculation(raw,line,{uuid,AppError:E}){
   return {};
  }
  const c=raw.calculation;
- if(!object(c)||!actions.has(c.sourceAction)||!object(c.original))bad(E,'Неверная исходная позиция расчёта.');
- const isMaterial=['NODE_CARD_MATERIAL','EXTRA_MATERIALS'].includes(c.sourceAction);
+ if(!object(c)||(!actions.has(c.sourceAction)&&!isCombinedHeatingAction(c.sourceAction)&&c.sourceAction!=='COMBINED_MATERIAL')||!object(c.original))bad(E,'Неверная исходная позиция расчёта.');
+ const isMaterial=['NODE_CARD_MATERIAL','EXTRA_MATERIALS','COMBINED_MATERIAL'].includes(c.sourceAction);
  if((line.kind==='MATERIAL')!==isMaterial)bad(E,'Тип исходной позиции нельзя менять. Удали строку и добавь новую.');
  const original={
   description:text(c.original.description,240,E),quantity:text(c.original.quantity,30,E),
@@ -78,19 +87,25 @@ export function normalizeLineCalculation(raw,line,{uuid,AppError:E}){
  };
  if(!/^\d{1,6}(?:\.\d{1,3})?$/.test(original.quantity)||Number(original.quantity)<=0||
   (original.unitPriceAMD!==null&&original.unitPriceAMD!==''&&!/^\d{1,10}$/.test(original.unitPriceAMD)))bad(E,'Неверный исходный объём или цена.');
- const out={calculation:{batchId:uuid(c.batchId),cardKey:cardId(c.cardKey,E),sourceAction:c.sourceAction,original}};
+ const out={calculation:{batchId:uuid(c.batchId),cardKey:cardId(c.cardKey,E),sourceAction:c.sourceAction,original,...(c.quoteKey===undefined?{}:{quoteKey:text(c.quoteKey,1000,E)})}};
  if(raw.serviceId!==undefined&&raw.serviceId!==null){if(raw.serviceId!=='')svcId(raw.serviceId,E);out.serviceId=raw.serviceId;}
  if(raw.relink===true)out.relink=true;
- if((out.serviceId||out.relink)&&(!ruleFor(c.sourceAction)||line.kind!=='WORK'))bad(E,'Для этого действия связь с услугой не предусмотрена.');
+ if((out.serviceId||out.relink)&&((!ruleFor(c.sourceAction)&&!isCombinedHeatingAction(c.sourceAction))||line.kind!=='WORK'))bad(E,'Для этого действия связь с услугой не предусмотрена.');
  return out;
 }
 export function validateCalculationBatches(lines,batches,previous,E){
  const ids=new Set(batches.map(x=>x.id)),used=new Set(lines.filter(x=>x.calculation).map(x=>x.calculation.batchId));
  if([...used].some(id=>!ids.has(id))||[...ids].some(id=>!used.has(id)))bad(E,'Snapshot и позиции расчёта не совпадают.');
- const byId=new Map(batches.map(b=>[b.id,b]));
+ const byId=new Map(batches.map(b=>[b.id,b])),usedQuotes=new Set();
  for(const line of lines){
   const c=line.calculation;if(!c)continue;
   const b=byId.get(c.batchId),input=b.inputSnapshot;
+  if(b.mode==='COMBINED_V1'){
+   const row=input.rows.find(x=>x.quoteKey===c.quoteKey),key=b.id+'|'+c.quoteKey;
+   if(!row||usedQuotes.has(key)||row.kind!==line.kind||combinedRowCardKey(row)!==c.cardKey||row.sourceAction!==c.sourceAction||!same(combinedRowOriginal(row),c.original,E))bad(E,'Исходная строка комбинированного расчёта не совпадает.');
+   usedQuotes.add(key);continue;
+  }
+  if(c.quoteKey!==undefined||isCombinedHeatingAction(c.sourceAction)||c.sourceAction==='COMBINED_MATERIAL')bad(E,'Отопление требует комбинированного snapshot.');
   if(c.cardKey==='SPECIAL:CHASING'&&c.sourceAction==='CHASING')continue;
   if(c.cardKey==='SPECIAL:EXTRA_MATERIALS'&&c.sourceAction==='EXTRA_MATERIALS')continue;
   const keys=b.mode==='BATCH'?Object.keys(input.cards).map(k=>cardId(k,E)):[cardId(input.cardKey,E)];
@@ -108,14 +123,31 @@ async function serviceTx(db,source,id,rule,E){
 }
 // Existing exact links remain historical facts even after catalog archive/edit.
 // A new or explicitly relinked position must use the current verified source.
-export async function resolveEstimateLineLinks(db,lines,previous,E){
- const old=new Map(previous.map(x=>[x.line_key,x]));let source;
+export async function resolveEstimateLineLinks(db,lines,previous,E,batches=[]){
+ const old=new Map(previous.map(x=>[x.line_key,x])),combined=new Map(batches.filter(x=>x.mode==='COMBINED_V1').map(x=>[x.id,x.inputSnapshot]));let source;
  const out=[];
  for(const line of lines){
   const prior=old.get(line.lineKey),c=line.calculation;
   if(prior?.calculation_context&&(!c||!same(prior.calculation_context,c,E)))bad(E,'Нельзя изменить или потерять исходный snapshot позиции.',409);
   if(prior&&!prior.calculation_context&&c)bad(E,'Старую ручную строку нельзя задним числом объявить расчётной.',409);
   if(!c){out.push(line);continue;}
+  const snapshot=combined.get(c.batchId);
+  if(snapshot){
+   const row=snapshot.rows.find(x=>x.quoteKey===c.quoteKey);
+   if(!row)bad(E,'Исходная позиция комбинированного расчёта не найдена.');
+   if(row.domain==='heating'||row.kind==='MATERIAL'){
+    const {relink,...rest}=line;
+    if(prior){
+     if(line.unit!==row.unit||relink||line.serviceId&&line.serviceId!==prior.service_id)bad(E,'Историческую единицу или связь менять нельзя.',409);
+     if(row.domain==='heating'&&(!prior.service_id||!prior.service_snapshot||prior.service_id!==row.serviceId))bad(E,'Историческая связь отопления повреждена.',409);
+     out.push({...rest,actionCode:row.domain==='heating'?row.serviceSnapshot.actionCode:null,serviceId:prior.service_id||null,serviceSnapshot:prior.service_snapshot||null});
+    }else{
+     const verified=await verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourceTx);
+     out.push({...rest,...verified});
+    }
+    continue;
+   }
+  }
   const rule=ruleFor(c.sourceAction),{relink,...rest}=line;
   const actionCode=rule?.actionCode??null;
   let serviceId=null,serviceSnapshot=null;

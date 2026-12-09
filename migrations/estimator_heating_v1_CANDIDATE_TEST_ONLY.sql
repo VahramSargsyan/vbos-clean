@@ -17,4 +17,22 @@ DO $$ BEGIN
  END IF;
 END $$;
 -- No seeds, row edits, extra privileges, service IDs, or estimate writer changes.
--- Pending combined save compatibility in this same migration candidate.
+-- Part 2 follows in this same release candidate.
+
+-- COMBINED_ESTIMATE_PART_2: same release migration; full installation requires prior saved-estimate links.
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.mvp_estimate_lines'::regclass AND conname='mvp_estimate_line_context_valid') THEN
+  ALTER TABLE public.mvp_estimate_lines ADD CONSTRAINT mvp_estimate_line_context_heating_v1 CHECK(
+   (calculation_context IS NULL OR jsonb_typeof(calculation_context)='object') AND
+   (action_code IS NULL OR (kind='WORK' AND calculation_context IS NOT NULL AND (
+     action_code IN ('INSTALL','CONNECT') OR
+     (action_code='MOUNT' AND calculation_context->>'sourceAction' IN ('HEATING_SEC','HEATING_SECL','HEATING_COLLECTOR','HEATING_UNDERFLOOR','HEATING_RISER') AND calculation_context ? 'quoteKey')
+   ))) AND
+   ((service_id IS NULL AND service_snapshot IS NULL) OR
+    (service_id IS NOT NULL AND service_snapshot IS NOT NULL AND jsonb_typeof(service_snapshot)='object'
+     AND calculation_context IS NOT NULL AND kind='WORK' AND action_code IS NOT NULL)));
+  ALTER TABLE public.mvp_estimate_lines DROP CONSTRAINT mvp_estimate_line_context_valid;
+ ELSIF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.mvp_estimate_lines'::regclass AND conname='mvp_estimate_line_context_heating_v1' AND convalidated) THEN
+  RAISE EXCEPTION 'HEATING_ESTIMATE_SCHEMA_MISMATCH';
+ END IF;
+END $$;
