@@ -17,6 +17,11 @@ export function receiptSigner(secret){
  const keyId=createHash('sha256').update(Buffer.from(publicKey,'base64')).digest('hex');
  return Object.freeze({publicKey,keyId,sign:body=>sign(null,Buffer.from(canonical(body)),key).toString('base64')});
 }
+// One-shot public-only diagnostic on the existing disabled isolated Render TEST.
+export function receiptDiagnosticPublicKey(config,env){
+ if(env.RENDER_SERVICE_ID!=='srv-dc98njrrjlhs73bjpn5g'||env.ICE_TEST_ENABLED!=='false'||env.ICE_TEST_START_MS!=='0'||env.ICE_TEST_END_MS!=='0'||env.NEON_DIRECT_TEST_ENABLED==='true'||config?.environment!=='AI01_CRM_TEST'||config.database!=='vbos_ai01_crm_test'||config.role!=='vbos_ai01_runtime'||config.installation!=='96fe48b3-1310-41bc-9e84-ebdec2858126')return null;
+ return receiptSigner(config.signingKey).publicKey;
+}
 export function verifyReceipt(body,signature,pinnedPublicKey){
  try{return verify(null,Buffer.from(canonical(body)),createPublicKey({key:Buffer.from(pinnedPublicKey,'base64'),format:'der',type:'spki'}),Buffer.from(signature,'base64'));}catch{return false;}
 }
