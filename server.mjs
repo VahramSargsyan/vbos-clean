@@ -8,7 +8,11 @@ import {leadTransferAction} from './crm-lead-transfer.mjs';
 import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
-import {guardedClientAction} from './crm-client-duplicates.mjs';
+import {guardedClientAction,guardedClientActionInTransaction} from './crm-client-duplicates.mjs';
+import {normalizeCard} from './ai01-crm.mjs';
+import {assertAi01Config,createAi01PgStore} from './ai01-crm-pg.mjs';
+import {queueConnection,receiptSigner,createIsolatedProcessor,startIsolatedProcessor} from './isolated-command-engine.mjs';
+import {createIceOwnerBatch} from './ice-owner-batch.mjs';
 import {leadVisitRecordAction} from './crm-visit-result.mjs';
 import {crmInteractionAction,crmInteractionsPage} from './crm-interactions.mjs';
 import {crmLegacyInteractionsForClient} from './crm-legacy-interactions.mjs';
@@ -83,8 +87,9 @@ import {referenceCatalogPage,ReferenceCatalogError} from './service-reference.mj
 import {servicesCatalogRead,servicesCatalogSave,servicesBulkImport} from './services-catalog.mjs';
 import {masterPricesRead,masterPriceSave} from './master-prices.mjs';
 
+const ai01Config=assertAi01Config(process.env);
 const isolatedCiDatabase = process.env.NODE_ENV==='test' && process.env.MVP_DATABASE_SSL==='disable';
-const pool = new Pool({connectionString:process.env.DATABASE_URL, ssl:isolatedCiDatabase?false:{rejectUnauthorized:false}, max:4, connectionTimeoutMillis:10000, idleTimeoutMillis:10000});
+const pool = new Pool({connectionString:process.env.DATABASE_URL, ssl:isolatedCiDatabase?false:{rejectUnauthorized:!!ai01Config}, max:4, connectionTimeoutMillis:10000, idleTimeoutMillis:10000});
 const COOKIE_KEY = process.env.COOKIE_KEY || '';
 const CLAIM_TOKEN_SHA256 = process.env.CLAIM_TOKEN_SHA256 || '';
 if(!process.env.DATABASE_URL || COOKIE_KEY.length<40 || !/^[0-9a-f]{64}$/.test(CLAIM_TOKEN_SHA256)) throw Error('MVP_REQUIRED_SERVER_SECRETS_MISSING');
@@ -417,6 +422,15 @@ async function closeDaySafely(){
  finally{client.release();}
 }
 
+const ai01Store=ai01Config?createAi01PgStore({pool,config:ai01Config,writerContext:{uuid,safeRevision,requireText,optText,allow,AppError}}):null;
+const icePermit=process.env.ICE_TEST_ENABLED==='true'?{enabled:true,approvedRelease:process.env.ICE_TEST_RELEASE,startMs:Number(process.env.ICE_TEST_START_MS),endMs:Number(process.env.ICE_TEST_END_MS),cleanupOnly:process.env.ICE_TEST_CLEANUP_ONLY==='true'}:null;
+if(icePermit&&(!ai01Config||process.env.NEON_DIRECT_TEST_ENABLED==='true'))throw Error('ICE_LANE_CONFLICT');
+const icePool=icePermit?new Pool(queueConnection(process.env)):null;
+if(icePool)icePool.on('error',()=>console.warn('ICE_TEST_QUEUE_IDLE_ERROR'));
+const iceBatch=icePermit?createIceOwnerBatch({businessPool:pool,queuePool:icePool,config:ai01Config,queueInstallation:process.env.ICE_TEST_QUEUE_INSTALLATION,release:process.env.RENDER_GIT_COMMIT,permit:icePermit}):null;
+const ice=icePermit?createIsolatedProcessor({queuePool:icePool,businessPool:pool,config:ai01Config,queueInstallation:process.env.ICE_TEST_QUEUE_INSTALLATION,release:process.env.RENDER_GIT_COMMIT,permit:icePermit,normalizeCard,guardedClientActionInTransaction,writerContext:{uuid,safeRevision,requireText,optText,allow,AppError},afterCreate:p=>crmScoreHistoryAfterAction({pool,type:'client_create',p}),signer:receiptSigner(ai01Config.signingKey),authorizeOwnerCommand:(client,row)=>iceBatch.authorize(client,row)}):null;
+const iceCsrf=req=>createHmac('sha256',COOKIE_KEY).update('VBOS/ICE/V2/owner-csrf\0'+getCookies(req).vbos_sid).digest('hex');
+
 async function action(type,p){
  const key=uuid(p.requestKey||randomUUID());
  if(type==='client_create'||type==='client_update')return guardedClientAction({pool,type,p,key,uuid,safeRevision,requireText,optText,allow,AppError});
@@ -508,7 +522,8 @@ async function handler(req,res){
    res.writeHead(200,{'Content-Type':files[pathname][0],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
    res.end(files[pathname][1]);return;
   }
-  if(pathname==='/health'&&req.method==='GET'){await pool.query('SELECT 1');return json(res,200,{ok:true,database:'PostgreSQL',mode:'CLEAN_START',transactionalWriteRollback:'PASS',commit:process.env.RENDER_GIT_COMMIT||'local'});}
+  if(pathname==='/health'&&req.method==='GET'){await pool.query('SELECT 1');if(ai01Store)await ai01Store.verifyTarget();return json(res,200,{ok:true,database:'PostgreSQL',mode:'CLEAN_START',transactionalWriteRollback:'PASS',commit:process.env.RENDER_GIT_COMMIT||'local',...(ai01Config?{ai01Lane:ai01Config.environment,ai01Installation:ai01Config.installation}:{})});}
+  if(req.method==='GET'&&['/ice/owner','/ice-owner-batch.js'].includes(pathname)){if(!iceBatch||icePermit.cleanupOnly)throw new AppError(404,'ICE_DISABLED');const page=pathname==='/ice/owner';res.writeHead(200,{'Content-Type':page?'text/html; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(readFileSync(new URL(page?'./public/ice-owner-batch.html':'./public/ice-owner-batch.js',import.meta.url)));return;}
   if(pathname==='/api/bootstrap'&&req.method==='GET'){
     return json(res,200,{setupRequired:!(await ownerLogin()),installable:true});
   }
@@ -552,7 +567,18 @@ async function handler(req,res){
       !financeStrictSameOrigin(req))
     throw new AppError(403,'FINANCE_B12_ORIGIN_REJECTED');
    if(req.method==='POST')originCheck(req);
-   if(pathname==='/api/logout'&&req.method==='POST'){cookie(res,req,true);return json(res,200,{ok:true});}
+   if(pathname==='/api/ice/owner-batch'){
+    if(!iceBatch||icePermit.cleanupOnly)throw new AppError(404,'ICE_DISABLED');
+    if(req.method==='GET')return json(res,200,{csrf:iceCsrf(req),operation:'client_create',syntheticOnly:true,maximumCommands:2});
+    if(req.method!=='POST'||req.headers.origin!==ai01Config.origin||(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))throw new AppError(403,'ICE_ORIGIN_REQUIRED');
+    const csrf=req.headers['x-ice-csrf'];
+    if(typeof csrf!=='string'||!(/^[a-f0-9]{64}$/).test(csrf)||!timingSafeEqual(Buffer.from(csrf,'hex'),Buffer.from(iceCsrf(req),'hex')))throw new AppError(403,'ICE_CSRF_REQUIRED');
+    const b=await readBody(req,256);
+    if(Object.keys(b).length!==1||!['AUTHORIZE_2_SYNTHETIC_CLIENTS','REVOKE'].includes(b.confirm))throw new AppError(400,'ICE_EXPLICIT_CONFIRMATION_REQUIRED');
+    try{return json(res,200,b.confirm==='REVOKE'?await iceBatch.revoke():await iceBatch.issue(Number(getCookies(req).vbos_sid.split('.')[0])));}
+    catch(e){if([400,403,409,503].includes(e.status)&&/^ICE_[A-Z_]+$/.test(e.message))throw new AppError(e.status,e.message);throw e;}
+   }
+   if(pathname==='/api/logout'&&req.method==='POST'){if(iceBatch)await iceBatch.revoke();cookie(res,req,true);return json(res,200,{ok:true});}
    // A1: read-only owner analytics and privacy-projected AI TXT. Never a writer or backup route.
    if((pathname==='/api/analytics/a1'||pathname==='/api/analytics/a1/export')&&req.method==='GET'){
     try{
@@ -1217,7 +1243,7 @@ async function handler(req,res){
      if(!verifyPassword(body.oldPassword||'',await authHash()))throw new AppError(403,'Неверный текущий пароль.');
      if(typeof body.newPassword!=='string'||body.newPassword.length<10||body.newPassword.length>200)throw new AppError(400,'Новый пароль: минимум 10 символов.');
      await pool.query("INSERT INTO public.mvp_settings(setting_key,setting_value) VALUES('password_hash',$1) ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,changed_at=now()",[newHash(body.newPassword)]);
-     cookie(res,req,true);return json(res,200,{ok:true,requireLogin:true});
+     if(iceBatch)await iceBatch.revoke();cookie(res,req,true);return json(res,200,{ok:true,requireLogin:true});
    }
   }
   throw new AppError(404,'Страница не найдена.');
@@ -1245,4 +1271,4 @@ async function verifyPostgresWriteReadback(){
  console.log('MVP_POSTGRES_TRANSACTIONAL_WRITE_READBACK_ROLLBACK_PASS');
 }
 const port=Number(process.env.PORT||3000);
-verifyPostgresWriteReadback().then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>console.log('VBOS CLEAN MVP STARTED',port))).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
+Promise.resolve().then(()=>ai01Store?.verifyTarget()).then(verifyPostgresWriteReadback).then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>{console.log('VBOS CLEAN MVP STARTED',port);if(ice)startIsolatedProcessor({processor:ice,permit:icePermit});})).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
