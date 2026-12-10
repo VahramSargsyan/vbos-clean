@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {Ai01Error,normalizeCard,cardDigest} from './ai01-crm.mjs';
 import {createDraftProcessor,startBoundedProcessor} from './neon-direct-client.mjs';
+import {queueConnection,receiptSigner,createIsolatedProcessor,startIsolatedProcessor} from './isolated-command-engine.mjs';
 import {assertAi01Config,createAi01PgStore} from './ai01-crm-pg.mjs';
 import {createAi01a} from './ai01a-owner-intents.mjs';
 import {knowledgeRead,knowledgeSave} from './knowledge.mjs';
@@ -428,6 +429,23 @@ const neonDirect=neonDirectPermit?createDraftProcessor({
  normalizeCard,cardDigest,guardedClientActionInTransaction,
  writerContext:{uuid,safeRevision,requireText,optText,allow,AppError},
  afterCreate:p=>crmScoreHistoryAfterAction({pool,type:'client_create',p})
+}):null;
+// Independent TEST engine; disabled by default. Never accepts a working target.
+const icePermit=process.env.ICE_TEST_ENABLED==='true'?{
+ enabled:true,approvedRelease:process.env.ICE_TEST_RELEASE,
+ startMs:Number(process.env.ICE_TEST_START_MS),endMs:Number(process.env.ICE_TEST_END_MS)
+}:null;
+if(icePermit&&(!ai01Config||neonDirectPermit))throw Error('ICE_LANE_CONFLICT');
+const icePool=icePermit?new Pool(queueConnection(process.env)):null;
+if(icePool)icePool.on('error',()=>console.warn('ICE_TEST_QUEUE_IDLE_ERROR'));
+const ice=icePermit?createIsolatedProcessor({
+ queuePool:icePool,businessPool:pool,config:ai01Config,
+ queueInstallation:process.env.ICE_TEST_QUEUE_INSTALLATION,
+ release:process.env.RENDER_GIT_COMMIT,permit:icePermit,
+ normalizeCard,guardedClientActionInTransaction,
+ writerContext:{uuid,safeRevision,requireText,optText,allow,AppError},
+ afterCreate:p=>crmScoreHistoryAfterAction({pool,type:'client_create',p}),
+ signer:receiptSigner(ai01Config.signingKey)
 }):null;
 async function action(type,p){
  const key=uuid(p.requestKey||randomUUID());
@@ -1221,4 +1239,4 @@ async function verifyPostgresWriteReadback(){
  console.log('MVP_POSTGRES_TRANSACTIONAL_WRITE_READBACK_ROLLBACK_PASS');
 }
 const port=Number(process.env.PORT||3000);
-Promise.resolve().then(()=>ai01Store?.verifyTarget()).then(verifyPostgresWriteReadback).then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>{console.log('VBOS CLEAN MVP STARTED',port);if(neonDirect)startBoundedProcessor({processor:neonDirect,permit:neonDirectPermit});})).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
+Promise.resolve().then(()=>ai01Store?.verifyTarget()).then(verifyPostgresWriteReadback).then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>{console.log('VBOS CLEAN MVP STARTED',port);if(neonDirect)startBoundedProcessor({processor:neonDirect,permit:neonDirectPermit});if(ice)startIsolatedProcessor({processor:ice,permit:icePermit});})).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
