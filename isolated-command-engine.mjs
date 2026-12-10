@@ -7,7 +7,6 @@ export const CARD=Object.freeze({name:'ISOLATED COMMAND SYNTHETIC CLIENT',phone:
 export const canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
 export const digest=v=>createHash('sha256').update(canonical(v)).digest('hex');
 const assert=(ok,code)=>{if(!ok)throw Error(code)};
-const own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
 const supported=(v,op)=>v===1&&op==='client_create';
 export function receiptSigner(secret){
  assert(typeof secret==='string'&&/^[0-9a-f]{64}$/.test(secret),'SIGNING_CONFIG');
@@ -20,6 +19,11 @@ export function receiptSigner(secret){
 }
 export function verifyReceipt(body,signature,pinnedPublicKey){
  try{return verify(null,Buffer.from(canonical(body)),createPublicKey({key:Buffer.from(pinnedPublicKey,'base64'),format:'der',type:'spki'}),Buffer.from(signature,'base64'));}catch{return false;}
+}
+export function verifyBoundReceipt(body,signature,pinnedPublicKey,expected){
+ if(!expected||!body||body.version!==1||!UUID.test(expected.requestKey??'')||!UUID.test(expected.businessInstallation??'')||!UUID.test(expected.queueInstallation??'')||!/^([a-f0-9]{64})$/.test(expected.payloadDigest??''))return false;
+ const keyId=createHash('sha256').update(Buffer.from(pinnedPublicKey,'base64')).digest('hex');
+ return body.keyId===keyId&&body.requestKey===expected.requestKey&&body.payloadDigest===expected.payloadDigest&&body.businessInstallation===expected.businessInstallation&&body.queueInstallation===expected.queueInstallation&&body.contractVersion===expected.contractVersion&&body.operation===expected.operation&&verifyReceipt(body,signature,pinnedPublicKey);
 }
 export function queueConnection(env){
  const q=new URL(env.ICE_TEST_QUEUE_URL),b=new URL(env.DATABASE_URL);
@@ -40,7 +44,7 @@ export function createIsolatedProcessor({queuePool,businessPool,config,queueInst
   assert(p&&!p.open,'OWNER_PILOT_CONFLICT');
  }
  async function business(row,hash){
-  const c=await businessPool.connect();
+  const c=await businessPool.connect();let broken=false;const onError=()=>{broken=true};c.on('error',onError);
   try{
    await c.query('BEGIN');
    await c.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='10s'");
@@ -89,10 +93,10 @@ export function createIsolatedProcessor({queuePool,businessPool,config,queueInst
    }
    await c.query('COMMIT');
    return result;
-  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+  }catch(e){await c.query('ROLLBACK').catch(()=>{broken=true});throw e;}finally{c.removeListener('error',onError);c.release(broken);}
  }
  async function processOne(){
-  const q=await queuePool.connect();
+  const q=await queuePool.connect();let broken=false;const onError=()=>{broken=true};q.on('error',onError);
   try{
    await q.query('BEGIN');
    await q.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='15s'");
@@ -111,7 +115,7 @@ export function createIsolatedProcessor({queuePool,businessPool,config,queueInst
    assert(out.rowCount===1,'PUBLICATION_UNCONFIRMED');
    await q.query('COMMIT');
    return {status:r.state,requestKey:row.request_key};
-  }catch(e){await q.query('ROLLBACK').catch(()=>{});throw e;}finally{q.release();}
+  }catch(e){await q.query('ROLLBACK').catch(()=>{broken=true});throw e;}finally{q.removeListener('error',onError);q.release(broken);}
  }
  return Object.freeze({processOne});
 }
