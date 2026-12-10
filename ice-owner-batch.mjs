@@ -20,7 +20,7 @@ export function createIceOwnerBatch({businessPool,queuePool,config,queueInstalla
  async function control(c,write){
   const row=(await c.query('SELECT invalidated_ms FROM ai01_crm.ice_owner_control WHERE singleton '+(write?'FOR UPDATE':'FOR SHARE'))).rows[0];
   if(!row)fail(503,'ICE_OWNER_CONTROL');
-  const p=(await c.query("SELECT (armed_at IS NOT NULL AND admission_until>clock_timestamp() AND closed_at IS NULL) AS open,invalidated_at FROM ai01_crm.owner_pilot WHERE singleton FOR SHARE")).rows[0];
+  const p=(await c.query("SELECT (armed_at IS NOT NULL AND admission_until>clock_timestamp() AND closed_at IS NULL) AS open,invalidated_at FROM ai01_crm.owner_pilot WHERE singleton")).rows[0];
   if(!p||p.open)fail(403,'ICE_LEGACY_PILOT_CONFLICT');
   return Math.max(Number(row.invalidated_ms),p.invalidated_at?+new Date(p.invalidated_at):0);
  }
