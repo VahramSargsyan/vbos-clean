@@ -107,6 +107,20 @@ try{
  const conflict=await state(key);assert.equal(conflict.error_code,'KEY_CONFLICT');assert.equal(conflict.result,null);
  assert.equal(verifyReceipt(conflict.receipt,conflict.signature,signer.publicKey),true);assert.equal((await clients(key)).length,1);assert.equal((await ledger(key)).length,1);
  ok('REPLAY_QUEUE_LOSS_CHANGED_PAYLOAD_CONFLICT_NO_DUPLICATE');
+ // A real lost queue connection after business commit, not a mocked writer.
+ const lost=randomUUID();await enqueue(lost);
+ const breakQueue=createIsolatedProcessor({...deps,afterCreate:async()=>{
+  await qa.query('RESET ROLE');
+  try{const killed=(await qa.query("SELECT pg_terminate_backend(pid) AS killed FROM pg_stat_activity WHERE usename='vbos_ice_worker' AND datname='vbos_ice_test' AND state='idle in transaction'")).rows;assert.ok(killed.some(x=>x.killed));}
+  finally{await qa.query('SET ROLE vbos_ice_owner');}
+ }});
+ // pg may emit idle-client errors when the server terminates a connection.
+ qp.on('error',()=>{});
+ await assert.rejects(breakQueue.processOne());
+ assert.equal((await clients(lost)).length,1);assert.equal((await ledger(lost)).length,1);assert.equal((await state(lost)).state,'pending');
+ await processor.processOne();const recovered=await state(lost);
+ assert.equal(recovered.state,'committed');assert.equal(recovered.result.clientId,(await clients(lost))[0].id);assert.equal((await clients(lost)).length,1);
+ ok('REAL_QUEUE_CONNECTION_LOSS_AFTER_COMMIT_RECOVERED');
  const invalid=randomUUID(),wrong=randomUUID();
  await enqueue(invalid,CARD,'client_delete');await enqueue(wrong,{name:'NOT SYNTHETIC'});
  await processor.processOne();await processor.processOne();
@@ -118,5 +132,5 @@ try{
  await qa.query('REVOKE INSERT(request_key,contract_version,operation,payload) ON ice.commands FROM vbos_ice_submitter');await denied(sub,"INSERT INTO ice.commands(request_key,contract_version,operation,payload) VALUES(gen_random_uuid(),1,'client_create','{}')");
  assert.equal((await clients(control)).length,1);assert.equal((await clients(key)).length,1);
  ok('DISABLE_REVOKE_PRESERVES_LAWFUL_RECORDS');
- console.log('ICE_PG17_TOTAL '+checks+'/7');
+ console.log('ICE_PG17_TOTAL '+checks+'/8');
 }finally{await stop();await sub.end().catch(()=>{});await qp.end().catch(()=>{});await pool.end().catch(()=>{});await qa.end().catch(()=>{});await db.end().catch(()=>{})}
