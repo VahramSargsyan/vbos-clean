@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {Ai01Error,normalizeCard,cardDigest} from './ai01-crm.mjs';
 import {createDraftProcessor,startBoundedProcessor} from './neon-direct-client.mjs';
-import {queueConnection,receiptSigner,createIsolatedProcessor,startIsolatedProcessor} from './isolated-command-engine.mjs';
+import {queueConnection,receiptSigner,receiptDiagnosticPublicKey,createIsolatedProcessor,startIsolatedProcessor} from './isolated-command-engine.mjs';
 import {assertAi01Config,createAi01PgStore} from './ai01-crm-pg.mjs';
 import {createAi01a} from './ai01a-owner-intents.mjs';
 import {knowledgeRead,knowledgeSave} from './knowledge.mjs';
@@ -1239,4 +1239,4 @@ async function verifyPostgresWriteReadback(){
  console.log('MVP_POSTGRES_TRANSACTIONAL_WRITE_READBACK_ROLLBACK_PASS');
 }
 const port=Number(process.env.PORT||3000);
-Promise.resolve().then(()=>ai01Store?.verifyTarget()).then(verifyPostgresWriteReadback).then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>{console.log('VBOS CLEAN MVP STARTED',port);if(neonDirect)startBoundedProcessor({processor:neonDirect,permit:neonDirectPermit});if(ice)startIsolatedProcessor({processor:ice,permit:icePermit});})).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
+Promise.resolve().then(()=>ai01Store?.verifyTarget()).then(verifyPostgresWriteReadback).then(()=>{const key=receiptDiagnosticPublicKey(ai01Config,process.env);if(key)console.info('ICE_TEST_PUBLIC_KEY_SPKI '+key);}).then(()=>createServer((req,res)=>{handler(req,res);}).listen(port,'0.0.0.0',()=>{console.log('VBOS CLEAN MVP STARTED',port);if(neonDirect)startBoundedProcessor({processor:neonDirect,permit:neonDirectPermit});if(ice)startIsolatedProcessor({processor:ice,permit:icePermit});})).catch(e=>{console.error('MVP_STARTUP_DATABASE_CHECK_FAILED',String(e.code||e.name));process.exit(1);});
