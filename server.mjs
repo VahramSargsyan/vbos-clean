@@ -433,7 +433,7 @@ const neonDirect=neonDirectPermit?createDraftProcessor({
 // Independent TEST engine; disabled by default. Never accepts a working target.
 const icePermit=process.env.ICE_TEST_ENABLED==='true'?{
  enabled:true,approvedRelease:process.env.ICE_TEST_RELEASE,
- startMs:Number(process.env.ICE_TEST_START_MS),endMs:Number(process.env.ICE_TEST_END_MS)
+ startMs:Number(process.env.ICE_TEST_START_MS),endMs:Number(process.env.ICE_TEST_END_MS),cleanupOnly:process.env.ICE_TEST_CLEANUP_ONLY==='true'
 }:null;
 if(icePermit&&(!ai01Config||neonDirectPermit))throw Error('ICE_LANE_CONFLICT');
 const icePool=icePermit?new Pool(queueConnection(process.env)):null;
