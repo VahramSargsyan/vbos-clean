@@ -1,0 +1,41 @@
+name: ICE bounded existing Render TEST wake qualification
+on:
+  push:
+    branches: [feature/ice-operational-wake-proof-20261211]
+    paths: ['.github/workflows/ice-operational-wake-proof-20261211.yml']
+permissions:
+  contents: read
+jobs:
+  wake:
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == '1'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Bounded fixed TEST GET only
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          const url='https://vbos-ai01-crm-test.onrender.com/health';
+          const start=Date.now(),deadline=start+90000;
+          let attempts=0,done=false;
+          while(Date.now()<deadline&&!done){
+            attempts++;
+            let response;
+            try{response=await fetch(url,{redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(Math.min(20000,Math.max(1,deadline-Date.now())))});}
+            catch{console.log('WAKE_TRANSPORT_PENDING attempt='+attempts);}
+            if(response){
+              console.log('WAKE_HTTP_STATUS '+response.status+' attempt='+attempts);
+              if(response.status>=300&&response.status<400)throw Error('WAKE_UNEXPECTED_REDIRECT');
+              if(response.ok&&response.headers.get('content-type')?.includes('application/json')){
+                const body=await response.json();
+                assert.equal(body.ok,true);assert.equal(body.commit,'efab9243c92b1ed254382a4489dfd5492dc07168');
+                assert.equal(body.ai01Lane,'AI01_CRM_TEST');assert.equal(body.ai01Installation,'96fe48b3-1310-41bc-9e84-ebdec2858126');
+                console.log('WAKE_TEST_HEALTH_PASS attempts='+attempts+' elapsedMs='+(Date.now()-start)+' digest='+createHash('sha256').update(JSON.stringify(body)).digest('hex'));done=true;
+              }else if(response.status>=400&&![502,503,504].includes(response.status))throw Error('WAKE_HTTP_DENIED');
+            }
+            if(!done)await new Promise(r=>setTimeout(r,Math.min(3000,Math.max(0,deadline-Date.now()))));
+          }
+          assert.ok(done,'WAKE_TEST_TIMEOUT');
+          NODE
