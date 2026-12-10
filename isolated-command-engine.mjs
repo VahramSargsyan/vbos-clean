@@ -1,5 +1,5 @@
 // TEST-only two-database command engine. No arbitrary dispatch or direct business DML.
-import {createHash,createHmac,createPrivateKey,createPublicKey,sign,verify} from 'node:crypto';
+import {createHash,createHmac,createPrivateKey,createPublicKey,sign,verify,timingSafeEqual} from 'node:crypto';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SHA=/^[0-9a-f]{40}$/;
 const Q='ice.commands', B='ai01_crm.isolated_command_receipts';
@@ -7,7 +7,24 @@ export const CARD=Object.freeze({name:'ISOLATED COMMAND SYNTHETIC CLIENT',phone:
 export const canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
 export const digest=v=>createHash('sha256').update(canonical(v)).digest('hex');
 const assert=(ok,code)=>{if(!ok)throw Error(code)};
-const supported=(v,op)=>v===1&&op==='client_create';
+// Operational TEST contract v2: the queue carries only a bounded authorization, not a card or personal data.
+export const TEST_COMMAND_TTL_MS=600000;
+const exactKeys=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+const ownerContextValid=(config,release,queueInstallation)=>config?.environment==='AI01_CRM_TEST'&&config.database==='vbos_ai01_crm_test'&&config.role==='vbos_ai01_runtime'&&UUID.test(config.installation??'')&&UUID.test(queueInstallation??'')&&queueInstallation!==config.installation&&SHA.test(release??'')&&typeof config.owner==='string'&&/^[a-z0-9_.-]{3,48}$/.test(config.owner)&&UUID.test(config.grantId??'')&&/^[0-9a-f]{64}$/.test(config.signingKey??'');
+const authMac=(config,release,queueInstallation,key,issuedAt,expiresAt)=>createHmac('sha256',Buffer.from(config.signingKey,'hex')).update(canonical(['VBOS/ICE/V2/TEST/owner-command',config.owner,config.grantId,config.environment,config.database,config.installation,queueInstallation,release,key,2,'client_create',digest(CARD),issuedAt,expiresAt])).digest('hex');
+// Server-side issuer primitive only. Never expose as an unauthenticated endpoint or trust an owner field from the queue.
+// A future caller must establish owner identity using the existing authenticated owner path first.
+export function issueTestCommandAuthorization({config,release,queueInstallation,key,issuedAt,expiresAt}){
+ assert(ownerContextValid(config,release,queueInstallation)&&UUID.test(key??'')&&Number.isSafeInteger(issuedAt)&&Number.isSafeInteger(expiresAt)&&expiresAt>issuedAt&&expiresAt-issuedAt<=TEST_COMMAND_TTL_MS,'OWNER_COMMAND_CONFIG');
+ return Object.freeze({issuedAt,expiresAt,mac:authMac(config,release,queueInstallation,key,issuedAt,expiresAt)});
+}
+export function verifyTestCommandAuthorization({config,release,queueInstallation,row,now}){
+ if(!ownerContextValid(config,release,queueInstallation)||row?.contract_version!==2||row.operation!=='client_create'||!UUID.test(row.request_key??'')||!exactKeys(row.payload,['issuedAt','expiresAt','mac']))return false;
+ const {issuedAt,expiresAt,mac}=row.payload,createdAt=+new Date(row.created_at);
+ if(!Number.isSafeInteger(now)||!Number.isSafeInteger(issuedAt)||!Number.isSafeInteger(expiresAt)||!Number.isFinite(createdAt)||expiresAt<=issuedAt||expiresAt-issuedAt>TEST_COMMAND_TTL_MS||createdAt<issuedAt-5000||createdAt>=expiresAt||now<issuedAt-5000||now>=expiresAt||!/^[0-9a-f]{64}$/.test(mac??''))return false;
+ return timingSafeEqual(Buffer.from(mac,'hex'),Buffer.from(authMac(config,release,queueInstallation,row.request_key,issuedAt,expiresAt),'hex'));
+}
+
 export function receiptSigner(secret){
  assert(typeof secret==='string'&&/^[0-9a-f]{64}$/.test(secret),'SIGNING_CONFIG');
  const seed=createHmac('sha256',Buffer.from(secret,'hex')).update('VBOS/ICE/V1/TEST/receipt').digest();
@@ -36,19 +53,21 @@ export function createIsolatedProcessor({queuePool,businessPool,config,queueInst
  if(!permit?.enabled)return Object.freeze({processOne:async()=>({status:'DISABLED'})});
  assert(queuePool&&businessPool&&queuePool!==businessPool&&config?.environment==='AI01_CRM_TEST'&&config.database==='vbos_ai01_crm_test'&&config.role==='vbos_ai01_runtime'&&UUID.test(config.installation)&&UUID.test(queueInstallation)&&queueInstallation!==config.installation&&SHA.test(release)&&release===permit.approvedRelease&&Number.isSafeInteger(permit.startMs)&&Number.isSafeInteger(permit.endMs)&&permit.endMs>permit.startMs&&permit.endMs-permit.startMs<=1800000&&signer?.keyId,'CONFIG_FENCE');
  const inWindow=t=>t>=permit.startMs&&t<permit.endMs;
- const allowed=digest(CARD);
+ assert(ownerContextValid(config,release,queueInstallation),'OWNER_COMMAND_CONFIG');
+ const cleanupOnly=permit.cleanupOnly===true;
  async function checkBusiness(c){
   const i=(await c.query('SELECT current_database() db,current_user actor,session_user login,lane,installation_id::text installation,clock_timestamp() now FROM ai01_crm.identity WHERE singleton')).rows[0];
   assert(i&&i.db===config.database&&i.actor===config.role&&i.login===config.role&&i.lane===config.environment&&i.installation===config.installation&&inWindow(+new Date(i.now)),'BUSINESS_TARGET_FENCE');
   const p=(await c.query('SELECT (armed_at IS NOT NULL AND admission_until>clock_timestamp() AND closed_at IS NULL) AS open FROM ai01_crm.owner_pilot WHERE singleton')).rows[0];
   assert(p&&!p.open,'OWNER_PILOT_CONFLICT');
+  return +new Date(i.now);
  }
  async function business(row,hash){
   const c=await businessPool.connect();let broken=false;const onError=()=>{broken=true};c.on('error',onError);
   try{
    await c.query('BEGIN');
    await c.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='10s'");
-   await checkBusiness(c);
+   const now=await checkBusiness(c);
    // Serialize request keys independently of queue locks, including restored queues.
    await c.query('SELECT pg_advisory_xact_lock(151108,hashtext($1))',[row.request_key]);
    const old=(await c.query('SELECT contract_version,operation,payload_digest,state,client_id::text,error_code,finished_at FROM '+B+' WHERE request_key=$1',[row.request_key])).rows[0];
@@ -65,9 +84,10 @@ export function createIsolatedProcessor({queuePool,businessPool,config,queueInst
     }
    }else{
     let error=null,clientId=null;
-    if(!supported(row.contract_version,row.operation))error='OPERATION_DENIED';
-    else if(!inWindow(+new Date(row.created_at)))error='EXPIRED';
-    else if(digest(row.payload)!==allowed)error='SYNTHETIC_SCOPE_ONLY';
+    if(cleanupOnly)error='EXPIRED_CLEANUP';
+    else if(row.contract_version!==2||row.operation!=='client_create')error='OPERATION_DENIED';
+    else if(!inWindow(+new Date(row.created_at))||!Number.isSafeInteger(row.payload?.expiresAt)||now>=row.payload.expiresAt)error='EXPIRED';
+    else if(!verifyTestCommandAuthorization({config,release,queueInstallation,row,now}))error='OWNER_COMMAND_DENIED';
     if(!error){
      // Cap the synthetic lane independent of the command database.
      await c.query('SELECT pg_advisory_xact_lock(151108,0)');
@@ -77,7 +97,7 @@ export function createIsolatedProcessor({queuePool,businessPool,config,queueInst
     if(!error){
      await c.query('SAVEPOINT ice_writer');
      try{
-      const saved=await guardedClientActionInTransaction({...writerContext,client:c,type:'client_create',p:normalizeCard(row.payload),key:row.request_key,strictNew:true});
+      const saved=await guardedClientActionInTransaction({...writerContext,client:c,type:'client_create',p:normalizeCard(CARD),key:row.request_key,strictNew:true});
       assert(saved?.saved&&!saved.deduplicatedRequest&&UUID.test(saved.item?.id)&&saved.item.request_key===row.request_key,'CANONICAL_UNCONFIRMED');
       const persisted=(await c.query('SELECT id::text FROM public.mvp_clients WHERE id=$1 AND request_key=$2',[saved.item.id,row.request_key])).rows[0];
       assert(persisted?.id===saved.item.id,'CLIENT_READBACK');
@@ -102,12 +122,15 @@ export function createIsolatedProcessor({queuePool,businessPool,config,queueInst
    await q.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='15s'");
    const i=(await q.query('SELECT current_database() db,current_user actor,session_user login,installation_id::text installation,clock_timestamp() now FROM ice.identity WHERE singleton')).rows[0];
    assert(i&&i.db==='vbos_ice_test'&&i.actor==='vbos_ice_worker'&&i.login===i.actor&&i.installation===queueInstallation&&inWindow(+new Date(i.now)),'QUEUE_TARGET_FENCE');
-   const row=(await q.query("SELECT request_key::text,contract_version,operation,payload,submitted_by::text,created_at FROM "+Q+" WHERE state='pending' ORDER BY created_at,request_key LIMIT 1 FOR UPDATE SKIP LOCKED")).rows[0];
+   const gate=(await q.query("SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='ice.commands'::regclass AND conname='ice_v2_pending_envelope' AND convalidated) AS ready")).rows[0];
+   assert(gate?.ready,'OPERATIONAL_QUEUE_SCHEMA_REQUIRED');
+   const expired=" AND (created_at<=clock_timestamp()-interval '10 minutes' OR CASE WHEN jsonb_typeof(payload->'expiresAt')='number' THEN (payload->>'expiresAt')::numeric <= extract(epoch FROM clock_timestamp())*1000 ELSE false END)";
+   const row=(await q.query("SELECT request_key::text,contract_version,operation,payload,submitted_by::text,created_at FROM "+Q+" WHERE state='pending'"+(cleanupOnly?expired:"")+" ORDER BY created_at,request_key LIMIT 1 FOR UPDATE SKIP LOCKED")).rows[0];
    if(!row){await q.query('COMMIT');return {status:'IDLE'};}
    assert(UUID.test(row.request_key)&&row.submitted_by==='vbos_ice_submitter'&&row.payload&&typeof row.payload==='object'&&!Array.isArray(row.payload)&&Object.keys(row.payload).length<=16,'COMMAND_FENCE');
    const hash=digest({contractVersion:row.contract_version,operation:row.operation,payload:row.payload});
    const r=await business(row,hash);
-   if(r.state==='committed'&&afterCreate)await afterCreate({requestKey:row.request_key});
+   if(r.state==='committed'&&!cleanupOnly&&afterCreate)await afterCreate({requestKey:row.request_key});
    // Business commit precedes publication. Any failure leaves queue pending.
    const body={version:1,requestKey:row.request_key,contractVersion:row.contract_version,operation:row.operation,payloadDigest:hash,state:r.state,result:r.client_id?{clientId:r.client_id}:null,errorCode:r.error_code,finishedAt:new Date(r.finished_at).toISOString(),businessInstallation:config.installation,queueInstallation,keyId:signer.keyId};
    const signature=signer.sign(body);
