@@ -1,0 +1,25 @@
+name: ICE receipt public key diagnostic
+on:
+  push:
+    branches: [feature/ice-v1-receipt-key-diagnostic-20261211]
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == '1'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run verify:source
+          node --check server.mjs
+          node --check isolated-command-engine.mjs
+          node --test tests/ice-v1-receipt-key-diagnostic.test.mjs
