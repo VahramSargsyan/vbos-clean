@@ -104,9 +104,11 @@ test('actual result markup permits ordinary draft transfer but blocks combined, 
  state.heatPreview=heat;
  assert.match(render(),/data-pw-add disabled aria-disabled="true"/);
  assert.match(render(),/Перенос и сохранение комбинированного расчёта ещё недоступны/);
- state.heatPreview=null;est.editor.lines=Array.from({length:50},()=>({}));
+ state.heatPreview=null;est.editor.lines=Array.from({length:499},()=>({}));
+ assert.match(render(),/data-pw-add>/);
+ est.editor.lines.push({});
  assert.match(render(),/data-pw-add disabled aria-disabled="true"/);
- assert.match(render(),/лимит 50/);
+ assert.match(render(),/лимит 500/);
  est.editor=null;est.result=null;
  assert.match(render(),/data-pw-add disabled aria-disabled="true"/);
  state.preview=null;state.heatPreview=heat;

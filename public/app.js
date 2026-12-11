@@ -1560,7 +1560,7 @@ function estimateLineContextMarkup(line,i,readonly=false){
  const c=line.calculation;
  return '<p class="muted small">Исходная карточка: '+esc(c.cardKey)+' · действие: '+esc(c.sourceAction)+
   (line.actionCode?' · '+esc(line.actionCode):'')+' · исходный объём '+esc(c.original.quantity)+' '+esc(c.original.unit)+'</p>'+
-  (((line.kind==='MATERIAL'&&line.calculation?.sourceAction==='COMBINED_MATERIAL'&&/^M:ID:MAT-\d{4}-\d{4,12}$/.test(line.calculation.quoteKey||''))||estimatePendingBaxi(line))?'<p class="small">Материал: '+esc(c.quoteKey.slice(5))+'</p>':'')+
+  ((line.kind==='MATERIAL'&&c.sourceAction==='COMBINED_MATERIAL'&&/^M:ID:MAT-\d{4}-\d{4,12}$/.test(c.quoteKey||''))?'<p class="small">Материал: '+esc(c.quoteKey.slice(5))+'</p>':'')+
   (estimatePendingBaxi(line)?(c.materialMapping?'<p class="small">Подтверждённый материал: '+esc(c.materialMapping.name)+' · '+esc(c.materialMapping.materialId)+'</p>':'<p class="error small">BAXI: ожидает подтверждения ID; цена отсутствует.</p>'+(!readonly?'<label>Точный ID материала из каталога (та же единица)<input name="estPendingMaterial_'+i+'" maxlength="40" placeholder="MAT-YYYY-NNNN" value="'+esc(line.pendingMaterialId||'')+'"></label>':'')):'')+
   (line.serviceId?'<p class="small">Услуга: '+esc(line.serviceSnapshot?.serviceName||line.serviceId)+' · '+esc(line.serviceId)+'</p>':
    (estimateLinkSupported(line)?'<p class="muted small">Связь не установлена; название услуги не угадывается.</p>':''))+

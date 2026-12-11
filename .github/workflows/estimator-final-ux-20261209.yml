@@ -318,6 +318,8 @@ jobs:
            const beforeMigration=await fingerprint();
            await db.query('BEGIN');try{await db.query(migration('estimator_heating_v1_CANDIDATE_TEST_ONLY.sql'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
            assert.deepEqual(await fingerprint(),beforeMigration);
+           await db.query('BEGIN');try{await db.query("SET LOCAL vbos.estimator_capacity_migration='on'");await db.query(migration('estimator_capacity_500_baxi_pending_v1_CANDIDATE.sql'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
+           assert.deepEqual(await fingerprint(),beforeMigration);
            console.log('RECOVERY_INITIAL_ROWS_AND_SEQUENCES_MIGRATION_PARITY_PASS');
            const materials=await importPacket('materials',JSON.parse(read('docs/product/heating-v1/materials-create-candidate.json')),22,'public.mvp_material_identities','material_id');
            const newServices=await importPacket('services',JSON.parse(read('docs/product/heating-v1/services-create-candidate.json')),2,'public.mvp_services_catalog','service_id');
@@ -363,10 +365,10 @@ jobs:
             }
             await selectAll('ECONOM',false);page.once('dialog',d=>d.accept());await page.locator('[data-pw-new]').click();
             await selectAll('VIP',false);page.once('dialog',d=>d.accept());await page.locator('[data-pw-new]').click();
-            await selectAll('STANDARD_PLUS',true);assert.ok(await page.locator('[data-combined-add]').isDisabled());
-            assert.match(await page.locator('[data-plumbing-wizard]').innerText(),/Лимит 50 строк/);console.log('ALL_CARDS_FULL_BOM_EXISTING_LIMIT_AND_UNBOUND_GUARD_PASS');
-            page.once('dialog',d=>d.accept());await page.locator('[data-pw-new]').click();
-            const expected=await selectAll('STANDARD_PLUS',false);
+            const expected=await selectAll('STANDARD_PLUS',true);
+            assert.ok(await page.locator('[data-combined-add]').isEnabled());
+            assert.match(await page.locator('#combinedQuoteEditor').innerText(),/Адаптер \(уточнить\)/);
+            assert.match(await page.locator('#combinedQuoteEditor').innerText(),/Вилка для котла/);
             await page.locator('[name="confirmFromPrices"]').check();
             await page.locator('[data-combined-add]').click();
             try{await page.locator('#estimateDraftEditor').waitFor({state:'visible',timeout:5000});}catch(e){const err=await page.locator('[data-pw-error]').allTextContents();throw Error('ALL_CARD_TRANSFER_FAILED '+JSON.stringify(err));}
@@ -376,17 +378,28 @@ jobs:
             const actual=await request('/api/estimates?leadId='+leadId);
             assert.equal(actual.status,200);assert.equal(actual.body.calculationBatches.filter(x=>x.mode==='COMBINED_V1').length,1);
             const batch=actual.body.calculationBatches.find(x=>x.mode==='COMBINED_V1');
-            assert.equal(batch.inputSnapshot.totals.unpriced,0);
-            assert.equal(Number(batch.inputSnapshot.totals.totalAMD),expected.total);
-            assert.equal(Number(actual.body.totals.knownTotalAMD),expected.total+1000);
-            assert.equal(actual.body.lines.length,36);
+            const rows=batch.inputSnapshot.rows;
+            const pending=rows.filter(r=>r.kind==='MATERIAL'&&r.materialId===null&&!r.manual);
+            assert.deepEqual(pending.map(r=>r.description).sort(),['Адаптер (уточнить)','Вилка для котла'].sort());
+            for(const r of pending){assert.equal(r.unitPriceAMD,null);assert.equal(r.totalAMD,null);}
+            assert.equal(rows.filter(r=>r.kind==='WORK').length,35);
+            assert.ok(rows.filter(r=>r.kind==='MATERIAL').length>0);
+            assert.ok(batch.inputSnapshot.totals.unpriced>=2);
+            assert.equal(Number(batch.inputSnapshot.totals.laborAMD),expected.total);
+            assert.equal(Number(actual.body.totals.knownTotalAMD),Number(batch.inputSnapshot.totals.totalAMD)+1000);
+            assert.equal(actual.body.lines.length,rows.length+1);
+            assert.ok(actual.body.lines.length>50&&actual.body.lines.length<=500);
+            for(const r of pending){const line=actual.body.lines.find(l=>l.calculation?.quoteKey===r.quoteKey);assert.ok(line);assert.equal(line.description,r.description);assert.equal(line.unitPriceAMD,null);assert.equal(line.calculation.materialMapping,undefined);}
             assert.equal(actual.body.lines.find(x=>x.lineKey===oldLine.lineKey).unitPriceAMD,'1000');
-            console.log('ALL_CARDS_STANDARD_PLUS_CONFIRMED_WORK_SAVE_PASS '+actual.body.totals.knownTotalAMD);
+            console.log('ALL_CARDS_STANDARD_PLUS_FULL_BOM_SAVE_PASS '+actual.body.totals.knownTotalAMD);
             await nav();if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);await page.locator('[data-estimator-bind]').click();
             await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
             const exp=page.locator('details.plumbing-draft-expander');await exp.waitFor({state:'visible'});if(!await exp.evaluate(x=>x.open))await exp.locator(':scope > summary').click();
             await page.locator('#estimateDraftEditor').waitFor({state:'visible'});
             const reopened=await request('/api/estimates?leadId='+leadId);assert.deepEqual(reopened.body.lines,actual.body.lines);assert.equal(reopened.body.totals.knownTotalAMD,actual.body.totals.knownTotalAMD);
+            const editorText=await page.locator('#estimateDraftEditor').innerText();
+            assert.match(editorText,/BAXI: ожидает подтверждения ID/);
+            assert.doesNotMatch(editorText,/UNRESOLVED/);
             assert.deepEqual(errors,[]);console.log('ALL_CARDS_STANDARD_PLUS_REOPEN_PASS '+actual.body.totals.knownTotalAMD);
            }finally{await browser.close();}
           }finally{await stop();await db.end().catch(()=>{});}
