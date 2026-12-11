@@ -29,6 +29,11 @@ jobs:
           ref: ${{ github.sha }}
           path: candidate
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: f0df568bca4f7f392fd1652dae3922e41a014b35
+          path: fallback
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -40,6 +45,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.51.1
+          test "$(git -C ../fallback rev-parse HEAD)" = "f0df568bca4f7f392fd1652dae3922e41a014b35"
+          ln -s "$PWD/node_modules" ../fallback/node_modules
           npx --no-install playwright install chromium
           cat > tests/mat01-compatible-recovery-probe.mjs <<'RECOVERY_JS'
           import assert from 'node:assert/strict';
@@ -431,14 +438,106 @@ jobs:
             assert.equal(actual.body.lines.find(x=>x.lineKey===oldLine.lineKey).unitPriceAMD,'1000');
             console.log('ALL_CARDS_STANDARD_PLUS_FULL_BOM_SAVE_PASS '+actual.body.totals.knownTotalAMD);
             await nav();if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);await page.locator('[data-estimator-bind]').click();
-            await page.locator('[data-estimate-workspace]').waitFor({state:'visible'});
-            const exp=page.locator('details.plumbing-draft-expander');await exp.waitFor({state:'visible'});if(!await exp.evaluate(x=>x.open))await exp.locator(':scope > summary').click();
-            await page.locator('#estimateDraftEditor').waitFor({state:'visible'});
-            const reopened=await request('/api/estimates?leadId='+leadId);assert.deepEqual(reopened.body.lines,actual.body.lines);assert.equal(reopened.body.totals.knownTotalAMD,actual.body.totals.knownTotalAMD);
-            const editorText=await page.locator('#estimateDraftEditor').innerText();
-            assert.match(editorText,/BAXI: ожидает подтверждения ID/);
-            assert.doesNotMatch(editorText,/UNRESOLVED/);
-            assert.deepEqual(errors,[]);console.log('ALL_CARDS_STANDARD_PLUS_REOPEN_PASS '+actual.body.totals.knownTotalAMD);
+            await page.locator('#estimateDraftEditor input[name="revision"][value="'+actual.body.estimate.revision+'"]').waitFor({state:'attached'});
+            const panel=page.locator('details.plumbing-draft-expander');
+            if(!await panel.evaluate(node=>node.open))await panel.locator(':scope > summary').click();
+            const editor=page.locator('#estimateDraftEditor');
+            await editor.waitFor({state:'visible'});
+            const readDraft=async id=>{
+              const result=await request('/api/estimates?leadId='+id);
+              assert.equal(result.status,200,result.body.error);
+              return result.body;
+            };
+            const reopened=await readDraft(leadId);
+            assert.deepEqual(reopened,actual.body);
+            for(const row of pending){
+              const index=reopened.lines.findIndex(line=>line.calculation?.quoteKey===row.quoteKey);
+              const field=editor.locator('[name="estPrice_'+index+'"]');
+              assert.equal(await field.inputValue(),'');
+              assert.equal(await field.isEditable(),false);
+              assert.equal(await editor.locator('[name="estDescription_'+index+'"]').inputValue(),row.description);
+            }
+            assert.equal(await editor.getByText('BAXI: ожидает подтверждения ID; цена отсутствует.',{exact:true}).count(),2);
+            console.log('MIXED_REOPEN_BAXI_UNPRICED_PASS',reopened.lines.length,reopened.totals.knownTotalAMD);
+            const history=()=>q('SELECT revision,snapshot FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[estimateId]);
+            const priorVersions=await history();
+            const manualIndex=reopened.lines.findIndex(line=>line.lineKey===oldLine.lineKey);
+            await editor.locator('[name="estPrice_'+manualIndex+'"]').fill('2000');
+            const editResponse=page.waitForResponse(r=>r.url().endsWith('/api/estimates/save')&&r.request().method()==='POST');
+            await editor.locator('button[type="submit"]').click();
+            const edit=await editResponse;
+            assert.equal(edit.status(),200,(await edit.json()).error);
+            const payload=edit.request().postDataJSON().payload;
+            const edited=await readDraft(leadId);
+            assert.equal(edited.estimate.revision,reopened.estimate.revision+1);
+            assert.equal(edited.estimate.id,estimateId);
+            assert.deepEqual(edited.calculationBatches,reopened.calculationBatches);
+            assert.deepEqual(edited.lines,reopened.lines.map(line=>line.lineKey===oldLine.lineKey?
+              {...line,unitPriceAMD:'2000',lineTotalAMD:'2000.000'}:line));
+            assert.equal(Number(edited.totals.knownTotalAMD),Number(reopened.totals.knownTotalAMD)+1000);
+            const replay=await save(payload);
+            assert.equal(replay.status,200,replay.body.error);
+            assert.equal(replay.body.deduplicated,true);
+            assert.equal((await save({...payload,requestKey:randomUUID()})).status,409);
+            assert.equal((await save(payload,false)).status,401);
+            const nextPayload={...payload,revision:edited.estimate.revision};
+            for(const row of pending){
+              const lines=payload.lines.map(line=>line.calculation?.quoteKey===row.quoteKey?{...line,unitPriceAMD:'1'}:line);
+              const denied=await save({...nextPayload,lines,requestKey:randomUUID()});
+              assert.equal(denied.status,400);
+              assert.match(denied.body.error,/BAXI/);
+            }
+            const unknown=structuredClone(nextPayload);
+            const unresolved=unknown.lines.find(line=>line.calculation?.quoteKey===pending[0].quoteKey);
+            unresolved.calculation.quoteKey='M:'+JSON.stringify(['heating','UNRESOLVED','Synthetic unknown','шт']);
+            assert.equal((await save({...unknown,requestKey:randomUUID()})).status,400);
+            assert.deepEqual(await readDraft(leadId),edited);
+            const versionsAfter=await history();
+            assert.equal(versionsAfter.length,priorVersions.length+1);
+            assert.deepEqual(versionsAfter.slice(0,-1),priorVersions);
+            assert.deepEqual(errors,[]);
+            console.log('MIXED_EDIT_HISTORY_RETRY_STALE_AUTH_IDENTITY_PASS',edited.totals.knownTotalAMD);
+            await ctx.close();
+            
+            const capacityLead=(await q("INSERT INTO public.mvp_leads(request_key,title) VALUES($1,'Synthetic capacity') RETURNING id",[randomUUID()]))[0].id;
+            const created=await request('/api/action',{type:'estimate_create',payload:{leadId:capacityLead,title:'Capacity',requestKey:randomUUID()}});
+            assert.equal(created.status,200,created.body.error);
+            const capacity={estimateId:created.body.item.id,revision:created.body.item.revision,title:'Capacity',
+              lines:Array.from({length:500},()=>({...oldLine,lineKey:randomUUID()})),requestKey:randomUUID()};
+            const full=await save(capacity);
+            assert.equal(full.status,200,full.body.error);
+            const limit=await readDraft(capacityLead);
+            assert.equal(limit.lines.length,500);
+            assert.deepEqual(limit.lines.map(line=>line.lineKey),capacity.lines.map(line=>line.lineKey));
+            assert.equal(limit.totals.knownTotalAMD,'500000.000');
+            const overflow=await save({...capacity,revision:limit.estimate.revision,requestKey:randomUUID(),
+              lines:[...capacity.lines,{...oldLine,lineKey:randomUUID()}]});
+            assert.equal(overflow.status,400);
+            assert.match(overflow.body.error,/500/);
+            assert.deepEqual(await readDraft(capacityLead),limit);
+            console.log('WRITER_500_SAVE_501_REJECT_UNCHANGED_PASS');
+            await stop();
+
+            const sourceFingerprint=await fingerprint(),sourceSchema=schemaDump('vbos_material_ci');
+            const dump=docker(['pg_dump','-U','postgres','-Fc','vbos_material_ci']);assert.ok(dump.length>0);
+            docker(['createdb','-U','postgres','vbos_recovery_restored']);
+            docker(['pg_restore','-U','postgres','--exit-on-error','-d','vbos_recovery_restored'],dump);
+            await db.end();db=client(target);await db.connect();
+            assert.deepEqual(await fingerprint(),sourceFingerprint);
+            assert.equal(schemaDump('vbos_recovery_restored'),sourceSchema);
+            console.log('RECOVERY_PG_DUMP_RESTORE_ALL_TABLES_SEQUENCES_SCHEMA_PASS tables='+sourceFingerprint.tables.length+' sequences='+sourceFingerprint.sequences.length);
+            await start(fallback,target);
+            assert.deepEqual(await readDraft(leadId),edited);
+            assert.deepEqual(await readDraft(capacityLead),limit);
+            const refusal=await save({...capacity,revision:limit.estimate.revision,requestKey:randomUUID()});
+            assert.equal(refusal.status,400);
+            assert.match(refusal.body.error,/50 позиций/);
+            const mixedRefusal=await save({...nextPayload,requestKey:randomUUID()});
+            assert.ok([400,413].includes(mixedRefusal.status));
+            assert.deepEqual(await readDraft(leadId),edited);
+            assert.deepEqual(await readDraft(capacityLead),limit);
+            assert.deepEqual(await history(),versionsAfter);
+            console.log('PRIOR_SOURCE_READ_REFUSAL_PASS',mixedRefusal.status,refusal.status);
            }finally{await browser.close();}
           }finally{await stop();await db.end().catch(()=>{});}
           RECOVERY_JS
