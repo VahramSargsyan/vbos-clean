@@ -4,7 +4,12 @@ export * from './estimate-plumbing.mjs';
 export {combinedHeatingSelectionMarkup,readCombinedHeatingSelection,hasCombinedHeating,combinedSelectionCount,combinedHeatingConfigMarkup,readCombinedHeatingConfig,calculateCombinedHeating,combinedHeatingResultMarkup,loadCombinedMaterialSnapshot,consolidateCombinedMaterials,combinedQuoteRows,applyCombinedQuotePrices,readCombinedQuotePrices,combinedQuoteEditorMarkup} from './estimate-heating-view.mjs';
 const fail=code=>{throw Error('ESTIMATOR_CRM17_'+code);};
 export function calculatePlumbingEstimateBatch(input={}){
- const result=baseBatch(input);
+ const source=baseBatch(input);
+ const previewLineLimitExceeded=source.lines.length>500;
+ const result={...source,previewLineLimitExceeded,estimateMaxLines:500,warnings:[
+  ...source.warnings.filter(x=>x!=='Предпросмотр рассчитан, но для переноса в черновик нужно сократить количество строк до 50.'),
+  ...(previewLineLimitExceeded?['Предпросмотр рассчитан, но для переноса в черновик нужно сократить количество строк до 500.']:[])
+ ]};
  if(!input.materialQuotePrices||typeof input.materialQuotePrices!=='object')return result;
  const owners=new Map((input.cardCatalog||[]).filter(x=>x.status==='active').map(x=>[String(x.cardKey).toUpperCase(),x]));
  const groups=result.groups.map(group=>({...group,lines:group.lines.map(line=>{

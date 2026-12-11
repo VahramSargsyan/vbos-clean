@@ -23,14 +23,8 @@ BEGIN
    'M:["heating","UNRESOLVED","Адаптер (уточнить)","шт"]',
    'M:["heating","UNRESOLVED","Вилка для котла","шт"]'),false)
   THEN COALESCE(kind='MATERIAL' AND unit='шт' AND calculation_context->>'sourceAction'='COMBINED_MATERIAL' AND
-   (CASE WHEN calculation_context ? 'materialMapping'
-     THEN jsonb_typeof(calculation_context->'materialMapping')='object'
-       AND calculation_context->'materialMapping'->>'materialId' ~ '^MAT-[0-9]{4}-[0-9]{4,12}$'
-       AND calculation_context->'materialMapping'->>'source'='CLEAN'
-       AND calculation_context->'materialMapping'->>'unit'=unit
-       AND calculation_context->'materialMapping'->>'name'=description
-     ELSE unit_price_amd IS NULL AND price_source='UNPRICED' AND
-       calculation_context->'original'->>'description'=description END),false)
+   NOT (calculation_context ? 'materialMapping') AND unit_price_amd IS NULL AND price_source='UNPRICED' AND
+   calculation_context->'original'->>'description'=description,false)
   ELSE NOT COALESCE(calculation_context ? 'materialMapping',false) END);
  ALTER TABLE public.mvp_estimate_lines DROP CONSTRAINT mvp_estimate_lines_position_check;
 END $migration$;

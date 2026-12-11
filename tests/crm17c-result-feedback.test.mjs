@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {
   calculatePlumbingEstimateBatch, listPlumbingItems, plumbingStandardForCard
-} from '../public/estimate-plumbing.mjs';
+} from '../public/estimate-material-pricing.mjs';
 
 const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');

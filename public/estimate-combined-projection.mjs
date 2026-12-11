@@ -145,8 +145,7 @@ export function estimateCatalogMaterialId(line,batches=[]){
  if(line?.kind!=='MATERIAL'||c?.sourceAction!=='COMBINED_MATERIAL')return null;
  const b=batches.find(x=>x.id===c.batchId&&x.mode==='COMBINED_V1');
  const row=b?.inputSnapshot?.rows?.find(x=>x.quoteKey===c.quoteKey);
- const mapped=c.materialMapping?.materialId;
- return row&&!row.manual&&mat.test(mapped??row.materialId??'')?(mapped??row.materialId):null;
+ return row&&!row.manual&&mat.test(row.materialId??'')?row.materialId:null;
 }
 // Explicit individual addition; no artificial tariff or heating/plumbing volumes.
 export async function prepareCatalogMaterialAppend({materialId,quantity='1',snapshot,existingLines=[],usedBatches=[]},cryptoProvider=globalThis.crypto){

@@ -4,8 +4,8 @@ import {verifiedServiceSourceTx} from './worklog-service-source.mjs';
 import {mastersServicesAuthority,requireMastersServicesAuthority} from './masters-authority.mjs';
 import {REFERENCE_BATCH} from './service-reference.mjs';
 import {listPlumbingItems} from './public/estimate-plumbing.mjs';
-import {isPendingBaxiMaterial,pendingBaxiQuoteKey} from './public/estimate-heating-view.mjs';
-import {validateCombinedSnapshot,combinedRowCardKey,combinedRowOriginal,isCombinedHeatingAction,verifyCombinedNewLineTx,resolvePendingBaxiLineTx} from './estimate-combined-contract.mjs';
+import {isPendingBaxiMaterial} from './public/estimate-heating-view.mjs';
+import {validateCombinedSnapshot,combinedRowCardKey,combinedRowOriginal,isCombinedHeatingAction,verifyCombinedNewLineTx} from './estimate-combined-contract.mjs';
 
 export const BRIDGE_RULES=Object.freeze({
  FIXTURE_INSTALL:Object.freeze({actionCode:'INSTALL',unit:'item',quantityRule:'ITEM_QUANTITY'}),
@@ -75,7 +75,7 @@ export function normalizeCalculationBatches(raw,{uuid,AppError:E}){
 }
 export function normalizeLineCalculation(raw,line,{uuid,AppError:E}){
  if(raw.calculation===undefined||raw.calculation===null){
-  if(raw.serviceId||raw.relink||raw.pendingMaterialId)bad(E,'Связь с услугой требует исходной позиции расчёта.');
+  if(raw.serviceId||raw.relink||raw.pendingMaterialId!==undefined)bad(E,'Связь с услугой требует исходной позиции расчёта.');
   return {};
  }
  const c=raw.calculation;
@@ -92,10 +92,7 @@ export function normalizeLineCalculation(raw,line,{uuid,AppError:E}){
  const out={calculation:{batchId:uuid(c.batchId),cardKey:cardId(c.cardKey,E),sourceAction:c.sourceAction,original,...(c.quoteKey===undefined?{}:{quoteKey:text(c.quoteKey,1000,E)})}};
  if(raw.serviceId!==undefined&&raw.serviceId!==null){if(raw.serviceId!=='')svcId(raw.serviceId,E);out.serviceId=raw.serviceId;}
  if(raw.relink===true)out.relink=true;
- if(raw.pendingMaterialId!==undefined&&raw.pendingMaterialId!==''){
-  if(typeof raw.pendingMaterialId!=='string'||!/^MAT-\d{4}-\d{4,12}$/.test(raw.pendingMaterialId)||c.sourceAction!=='COMBINED_MATERIAL'||!pendingBaxiQuoteKey(c.quoteKey))bad(E,'Неверный ID ожидающего материала BAXI.');
-  out.pendingMaterialId=raw.pendingMaterialId;
- }
+ if(raw.pendingMaterialId!==undefined||c.materialMapping!==undefined)bad(E,'Сопоставление материалов выполняется вне сметы.');
  if((out.serviceId||out.relink)&&((!ruleFor(c.sourceAction)&&!isCombinedHeatingAction(c.sourceAction))||line.kind!=='WORK'))bad(E,'Для этого действия связь с услугой не предусмотрена.');
  return out;
 }
@@ -135,16 +132,14 @@ export async function resolveEstimateLineLinks(db,lines,previous,E,batches=[]){
  for(const line of lines){
   const prior=old.get(line.lineKey),c=line.calculation;
   const priorContext=prior?.calculation_context;
-  const priorOrigin=priorContext?.materialMapping&&pendingBaxiQuoteKey(priorContext.quoteKey)?Object.fromEntries(Object.entries(priorContext).filter(([k])=>k!=='materialMapping')):priorContext;
-  if(priorContext&&(!c||!same(priorOrigin,c,E)))bad(E,'Нельзя изменить или потерять исходный snapshot позиции.',409);
+  if(priorContext&&(!c||!same(priorContext,c,E)))bad(E,'Нельзя изменить или потерять исходный snapshot позиции.',409);
   if(prior&&!prior.calculation_context&&c)bad(E,'Старую ручную строку нельзя задним числом объявить расчётной.',409);
   if(!c){out.push(line);continue;}
   const snapshot=combined.get(c.batchId);
   if(snapshot){
    const row=snapshot.rows.find(x=>x.quoteKey===c.quoteKey);
    if(!row)bad(E,'Исходная позиция комбинированного расчёта не найдена.');
-   if(isPendingBaxiMaterial(row)){out.push(await resolvePendingBaxiLineTx(db,row,line,prior,E));continue;}
-   if(line.pendingMaterialId)bad(E,'Сопоставление разрешено только для двух ожидающих материалов BAXI.');
+   if(isPendingBaxiMaterial(row)&&line.unitPriceAMD!==null)bad(E,'Позиция BAXI сохраняется без цены.');
    if(row.domain==='heating'||row.kind==='MATERIAL'){
     const {relink,...rest}=line;
     if(prior){

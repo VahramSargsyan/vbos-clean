@@ -90,6 +90,10 @@ export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourc
  }
  if(row.kind==='MATERIAL'){
   if(line.serviceId||line.relink||line.unit!==row.unit||!row.manual&&line.description!==row.description)bad('Название, единица или связь материала изменена.');
+  if(isPendingBaxiMaterial(row)){
+   if(line.unitPriceAMD!==null)bad('Позиция BAXI сохраняется без цены.');
+   return {actionCode:null,serviceId:null,serviceSnapshot:null};
+  }
   if(!row.manual){
    const a=(await db.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1 FOR SHARE')).rows[0];
    if(a?.phase!=='CLEAN'||!(/^[a-f0-9]{64}$/.test(a.snapshot_sha256??''))||!(/^[a-f0-9]{64}$/.test(a.fence_receipt_sha256??'')))bad('Каталог материалов не подтверждён.',503);
@@ -101,31 +105,3 @@ export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourc
  return null; // existing plumbing bridge contract handles this row.
 }
 
- // Preserve immutable original quote and line key. A mapping is an explicit owner choice,
- // checked against current CLEAN authority, never guessed from a name or price.
- export async function resolvePendingBaxiLineTx(db,row,line,prior,E){
-  const bad=(msg,status=409)=>{throw new E(status,msg);};
-  if(!isPendingBaxiMaterial(row)||line.kind!=='MATERIAL'||line.unit!==row.unit||line.serviceId||line.relink)
-   bad('Неверная исходная позиция ожидающего материала BAXI.');
-  const {pendingMaterialId,...rest}=line;
-  const oldMapping=prior?.calculation_context?.materialMapping;
-  let mapping=oldMapping;
-  if(oldMapping){
-   if(pendingMaterialId&&pendingMaterialId!==oldMapping.materialId||line.description!==oldMapping.name)
-    bad('Подтверждённая связь материала неизменяема.');
-  }else{
-   if(line.description!==row.description)bad('Исходное название ожидающего материала неизменяемо.');
-   if(!prior||pendingMaterialId){
-    const a=(await db.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1 FOR SHARE')).rows[0];
-    if(a?.phase!=='CLEAN'||!(/^[a-f0-9]{64}$/.test(a.snapshot_sha256??''))||!(/^[a-f0-9]{64}$/.test(a.fence_receipt_sha256??'')))bad('Каталог материалов не подтверждён.',503);
-   }
-   if(pendingMaterialId){
-    const m=(await db.query("SELECT material_id,name,base_unit,status,is_canonical FROM public.mvp_material_identities WHERE material_id=$1 FOR SHARE",[pendingMaterialId])).rows[0];
-    if(!m||m.status!=='active'||!m.is_canonical||m.base_unit!==row.unit||!m.name?.trim()||m.name.length>240)bad('Нужен активный канонический материал с той же единицей.');
-    mapping={materialId:m.material_id,name:m.name,unit:m.base_unit,source:'CLEAN'};
-   }
-  }
-  if(!mapping&&line.unitPriceAMD!==null)bad('Укажи подтверждённый ID материала BAXI до ввода цены.');
-  return {...rest,description:mapping?.name??row.description,
-   calculation:{...rest.calculation,...(mapping?{materialMapping:mapping}:{})},actionCode:null,serviceId:null,serviceSnapshot:null};
- }

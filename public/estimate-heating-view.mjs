@@ -345,7 +345,7 @@ export function applyCombinedQuotePrices(rows,raw={}){
  let labor=0n,material=0n,plumbing=0n,heating=0n,unpriced=0;
  function priceRow(r){
   const entered=Object.hasOwn(raw,r.key),price=strictQuotePrice(entered?raw[r.key]:r.unitPriceAMD);
-  if(isPendingBaxiMaterial(r)&&price!==null)throw Error('Цена BAXI доступна только после подтверждения ID материала в черновике.');
+  if(isPendingBaxiMaterial(r)&&price!==null)throw Error('Позиция BAXI сохраняется без цены; уточнение при закупке.');
   const amount=price===null?null:materialMilli(r.quantity)*BigInt(price);
   if(amount===null)unpriced++;
   else if(r.domain==='material')material+=amount;
