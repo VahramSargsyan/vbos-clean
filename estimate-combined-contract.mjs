@@ -1,7 +1,7 @@
 // Candidate contract for the existing estimate writer. No I/O or mutation authority.
 // A quote is owner-entered, not a procurement fact or a server attestation of historical prices.
 import {createHash} from 'node:crypto';
-import {calculateCombinedHeating} from './public/estimate-heating-view.mjs';
+import {calculateCombinedHeating,isPendingBaxiMaterial} from './public/estimate-heating-view.mjs';
 import {calculatePlumbingEstimateBatch} from './public/estimate-material-pricing.mjs';
 
 import {COMBINED_ESTIMATE_VERSION,id,mat,heatingServices,fail,object,stable,milli,decimal,validateLine,buildCombinedSnapshot} from './public/estimate-combined-projection.mjs';
@@ -11,7 +11,7 @@ const digest=x=>createHash('sha256').update(JSON.stringify(stable(x))).digest('h
 // catalog authority, current bindings and the revision. Never accept this object
 // as a direct estimate_save request. No generated/guessed canonical identities.
 export function prepareCombinedEstimateCandidate({tariff,heatingSelection,heatingConfig,plumbingInput=null,includeMaterials=true,pricebook=null,materialSnapshot=null,quotePrices={},services=[],newServiceBindings={},existingLineCount=0,heatingRecipes=[]}={}){
- if(!['ECONOM','STANDARD_PLUS','VIP'].includes(tariff)||typeof includeMaterials!=='boolean'||!Array.isArray(services)||!object(newServiceBindings)||Object.keys(newServiceBindings).some(k=>!['UNDERFLOOR','RISER'].includes(k))||!Number.isInteger(existingLineCount)||existingLineCount<0||existingLineCount>50)fail('INPUT');
+ if(!['ECONOM','STANDARD_PLUS','VIP'].includes(tariff)||typeof includeMaterials!=='boolean'||!Array.isArray(services)||!object(newServiceBindings)||Object.keys(newServiceBindings).some(k=>!['UNDERFLOOR','RISER'].includes(k))||!Number.isInteger(existingLineCount)||existingLineCount<0||existingLineCount>500)fail('INPUT');
  if(plumbingInput!==null&&(!object(plumbingInput)||plumbingInput.tariff!==tariff||plumbingInput.includeMaterials!==includeMaterials))fail('SHARED_INPUT');
  const heat=calculateCombinedHeating(heatingSelection,heatingConfig,tariff,includeMaterials,pricebook,heatingRecipes);
  if(!heat)fail('HEATING_REQUIRED');
@@ -46,7 +46,7 @@ export function validateCombinedSnapshot(snapshot,hash){
   if(snapshot.tariff!==null||snapshot.includeMaterials!==true||snapshot.rows.length!==1||!object(snapshot.heatingSelection)||Object.keys(snapshot.heatingSelection).length||!object(snapshot.heatingConfig)||Object.keys(snapshot.heatingConfig).length)fail('CATALOG_ADDITION');
   const row=snapshot.rows[0];
   if(row.kind!=='MATERIAL'||row.domain!=='material'||row.manual!==false||row.catalogQuantity!==row.quantity||row.plumbingQuantity!=='0.000'||row.heatingQuantity!=='0.000'||row.unitPriceAMD!==null||row.totalAMD!==null)fail('CATALOG_ADDITION');
- }else if(snapshot.origin!==undefined||!['ECONOM','STANDARD_PLUS','VIP'].includes(snapshot.tariff)||!object(snapshot.heatingSelection)||!object(snapshot.heatingConfig)||typeof snapshot.includeMaterials!=='boolean'||snapshot.rows.length>50)fail('SNAPSHOT_SHAPE');
+ }else if(snapshot.origin!==undefined||!['ECONOM','STANDARD_PLUS','VIP'].includes(snapshot.tariff)||!object(snapshot.heatingSelection)||!object(snapshot.heatingConfig)||typeof snapshot.includeMaterials!=='boolean'||snapshot.rows.length>500)fail('SNAPSHOT_SHAPE');
  for(const row of snapshot.rows){
   if(!addition&&row.catalogQuantity!==undefined)fail('CATALOG_ADDITION');
   if(row.kind==='WORK'&&row.domain==='heating'){
@@ -62,6 +62,7 @@ export function validateCombinedSnapshot(snapshot,hash){
   }else if(row.kind==='MATERIAL'&&row.domain==='material'){
    if(row.sourceAction!=='COMBINED_MATERIAL'||!row.quoteKey.startsWith('M:')||typeof row.manual!=='boolean'||row.priceConflict===true)fail('MATERIAL_ORIGIN');
    if(row.manual){if(row.materialId!==null||milli(row.heatingQuantity)!==0n)fail('MATERIAL_MANUAL');}
+   else if(isPendingBaxiMaterial(row)){if(row.unitPriceAMD!==null||row.totalAMD!==null||row.catalogQuantity!==undefined)fail('PENDING_BAXI_UNPRICED');}
    else if(!mat.test(row.materialId??'')||row.quoteKey!=='M:ID:'+row.materialId)fail('MATERIAL_ID_REQUIRED');
   }else fail('ROW_ORIGIN');
  }
@@ -99,3 +100,32 @@ export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourc
  }
  return null; // existing plumbing bridge contract handles this row.
 }
+
+ // Preserve immutable original quote and line key. A mapping is an explicit owner choice,
+ // checked against current CLEAN authority, never guessed from a name or price.
+ export async function resolvePendingBaxiLineTx(db,row,line,prior,E){
+  const bad=(msg,status=409)=>{throw new E(status,msg);};
+  if(!isPendingBaxiMaterial(row)||line.kind!=='MATERIAL'||line.unit!==row.unit||line.serviceId||line.relink)
+   bad('Неверная исходная позиция ожидающего материала BAXI.');
+  const {pendingMaterialId,...rest}=line;
+  const oldMapping=prior?.calculation_context?.materialMapping;
+  let mapping=oldMapping;
+  if(oldMapping){
+   if(pendingMaterialId&&pendingMaterialId!==oldMapping.materialId||line.description!==oldMapping.name)
+    bad('Подтверждённая связь материала неизменяема.');
+  }else{
+   if(line.description!==row.description)bad('Исходное название ожидающего материала неизменяемо.');
+   if(!prior||pendingMaterialId){
+    const a=(await db.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1 FOR SHARE')).rows[0];
+    if(a?.phase!=='CLEAN'||!(/^[a-f0-9]{64}$/.test(a.snapshot_sha256??''))||!(/^[a-f0-9]{64}$/.test(a.fence_receipt_sha256??'')))bad('Каталог материалов не подтверждён.',503);
+   }
+   if(pendingMaterialId){
+    const m=(await db.query("SELECT material_id,name,base_unit,status,is_canonical FROM public.mvp_material_identities WHERE material_id=$1 FOR SHARE",[pendingMaterialId])).rows[0];
+    if(!m||m.status!=='active'||!m.is_canonical||m.base_unit!==row.unit||!m.name?.trim()||m.name.length>240)bad('Нужен активный канонический материал с той же единицей.');
+    mapping={materialId:m.material_id,name:m.name,unit:m.base_unit,source:'CLEAN'};
+   }
+  }
+  if(!mapping&&line.unitPriceAMD!==null)bad('Укажи подтверждённый ID материала BAXI до ввода цены.');
+  return {...rest,description:mapping?.name??row.description,
+   calculation:{...rest.calculation,...(mapping?{materialMapping:mapping}:{})},actionCode:null,serviceId:null,serviceSnapshot:null};
+ }

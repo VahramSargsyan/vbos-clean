@@ -1,5 +1,5 @@
 // Shared, non-mutating COMBINED_V1 quote projection.
-import {combinedQuoteRows,applyCombinedQuotePrices} from './estimate-heating-view.mjs';
+import {combinedQuoteRows,applyCombinedQuotePrices,isPendingBaxiMaterial} from './estimate-heating-view.mjs';
 export const COMBINED_ESTIMATE_VERSION='COMBINED_V1';
 const id=/^SRV-\d{4}-\d{4,}$/;
 const mat=/^MAT-\d{4}-\d{4,12}$/;
@@ -64,7 +64,7 @@ function heatingLink(key,unit,services,bindings){
 // Shared browser/server projection of the actual edited quote, not a new pricing engine.
 export {id,mat,heatingServices,fail,object,stable,milli,decimal,validateLine};
 export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelection,heatingConfig,plumbingInput=null,includeMaterials=true,materialSnapshot=null,quotePrices={},services=[],newServiceBindings={},existingLineCount=0}){
- if(!heat||heat.status!=='DRAFT_ONLY'||heat.transferAllowed!==false||!['ECONOM','STANDARD_PLUS','VIP'].includes(tariff)||typeof includeMaterials!=='boolean'||!Array.isArray(services)||!object(newServiceBindings)||Object.keys(newServiceBindings).some(k=>!['UNDERFLOOR','RISER'].includes(k))||!Number.isInteger(existingLineCount)||existingLineCount<0||existingLineCount>50)fail('INPUT');
+ if(!heat||heat.status!=='DRAFT_ONLY'||heat.transferAllowed!==false||!['ECONOM','STANDARD_PLUS','VIP'].includes(tariff)||typeof includeMaterials!=='boolean'||!Array.isArray(services)||!object(newServiceBindings)||Object.keys(newServiceBindings).some(k=>!['UNDERFLOOR','RISER'].includes(k))||!Number.isInteger(existingLineCount)||existingLineCount<0||existingLineCount>500)fail('INPUT');
  if(plumbingInput!==null&&(!plumbing||plumbingInput.tariff!==tariff||plumbingInput.includeMaterials!==includeMaterials))fail('SHARED_INPUT');
  const quote=applyCombinedQuotePrices(combinedQuoteRows(heat,plumbing?.lines??[],materialSnapshot),quotePrices);
  const rows=quote.works.map(r=>{
@@ -80,9 +80,9 @@ export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelectio
  for(const r of quote.materials)rows.push({kind:'MATERIAL',description:r.name,unit:r.unit,quantity:r.quantity,unitPriceAMD:r.unitPriceAMD,totalAMD:r.totalAMD,quoteKey:r.key,domain:'material',sourceAction:'COMBINED_MATERIAL',materialId:r.materialId,plumbingQuantity:r.plumbingQuantity,heatingQuantity:r.heatingQuantity,manual:r.manual,ownerOverride:r.ownerOverride,priceConflict:r.priceConflict===true});
  for(const r of rows)validateLine(r);
  const blockers=[];
- if(existingLineCount+rows.length>50)blockers.push('ESTIMATE_LINE_LIMIT');
+ if(existingLineCount+rows.length>500)blockers.push('ESTIMATE_LINE_LIMIT');
  if(rows.some(r=>r.domain==='heating'&&r.linkStatus!=='CANDIDATE_MATCH'))blockers.push('HEATING_SERVICE_REQUIRED');
- if(rows.some(r=>r.kind==='MATERIAL'&&!r.materialId&&!r.manual))blockers.push('MATERIAL_ID_REQUIRED');
+ if(rows.some(r=>r.kind==='MATERIAL'&&!r.materialId&&!r.manual&&!isPendingBaxiMaterial(r)))blockers.push('MATERIAL_ID_REQUIRED');
  if(rows.some(r=>r.unitPriceAMD===null))blockers.push('UNPRICED_LINES');
  if(rows.some(r=>r.priceConflict))blockers.push('PRICE_CONFLICT');
  // Persist only selected source inputs/line origins, not the entire catalog.
@@ -90,7 +90,7 @@ export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelectio
   plumbingInputs:plumbingInput===null?null:{cards:plumbingInput.cards??[],chasing:plumbingInput.chasing??false,chasingMeters:plumbingInput.chasingMeters??null,chasingPrice:plumbingInput.chasingPrice??null,extraMaterials:plumbingInput.extraMaterials??false,extraMaterialsAmount:plumbingInput.extraMaterialsAmount??null,extraMaterialsNote:plumbingInput.extraMaterialsNote??null,applyFixedReferencePrices:plumbingInput.applyFixedReferencePrices??false,sourcePackageSha256:plumbing.sourcePackageSha256},
   recipeRevisions:heat.recipeRevisions??[],quotePrices,rows,totals:{laborAMD:quote.knownLaborAMD,materialsAMD:quote.knownMaterialsAMD,totalAMD:quote.knownTotalAMD,unpriced:quote.unpriced},blockers});
  const serialized=JSON.stringify(snapshot);
- if(serialized.length>120000)fail('SNAPSHOT_LIMIT');
+ if(serialized.length>1000000)fail('SNAPSHOT_LIMIT');
  return {snapshot,blockers};
 }
 export async function readCombinedServices(read){
@@ -129,11 +129,11 @@ export async function prepareCombinedDraftAppend(input,usedBatches=[],cryptoProv
  return appendSnapshot(snapshot,usedBatches,cryptoProvider);
 }
 async function appendSnapshot(snapshot,usedBatches,cryptoProvider){
- if(!Array.isArray(usedBatches)||usedBatches.length>=50||!cryptoProvider?.subtle||typeof cryptoProvider.randomUUID!=='function')fail('TRANSFER_CONTEXT');
+ if(!Array.isArray(usedBatches)||usedBatches.length>=500||!cryptoProvider?.subtle||typeof cryptoProvider.randomUUID!=='function')fail('TRANSFER_CONTEXT');
  const hash=await cryptoProvider.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(stable(snapshot))));
  const snapshotSha256=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
  const batch={id:cryptoProvider.randomUUID(),mode:'COMBINED_V1',snapshotSha256,inputSnapshot:snapshot};
- if(JSON.stringify([...usedBatches,batch]).length>30000)fail('SNAPSHOT_LIMIT');
+ if(JSON.stringify([...usedBatches,batch]).length>1500000)fail('SNAPSHOT_LIMIT');
  const lines=snapshot.rows.map(row=>({lineKey:cryptoProvider.randomUUID(),kind:row.kind,description:row.description,quantity:row.quantity,unit:row.unit,unitPriceAMD:row.unitPriceAMD,
   ...(row.domain==='heating'?{serviceId:row.serviceId,serviceSnapshot:row.serviceSnapshot,actionCode:row.serviceSnapshot.actionCode}:{}),
   calculation:{batchId:batch.id,cardKey:row.kind==='MATERIAL'?'SPECIAL:COMBINED_MATERIAL':row.cardKey,sourceAction:row.sourceAction,quoteKey:row.quoteKey,original:{description:row.description,quantity:String(row.quantity),unit:row.unit,unitPriceAMD:row.unitPriceAMD,priceMode:row.priceMode??''}}}));
@@ -145,7 +145,8 @@ export function estimateCatalogMaterialId(line,batches=[]){
  if(line?.kind!=='MATERIAL'||c?.sourceAction!=='COMBINED_MATERIAL')return null;
  const b=batches.find(x=>x.id===c.batchId&&x.mode==='COMBINED_V1');
  const row=b?.inputSnapshot?.rows?.find(x=>x.quoteKey===c.quoteKey);
- return row&&!row.manual&&mat.test(row.materialId??'')?row.materialId:null;
+ const mapped=c.materialMapping?.materialId;
+ return row&&!row.manual&&mat.test(mapped??row.materialId??'')?(mapped??row.materialId):null;
 }
 // Explicit individual addition; no artificial tariff or heating/plumbing volumes.
 export async function prepareCatalogMaterialAppend({materialId,quantity='1',snapshot,existingLines=[],usedBatches=[]},cryptoProvider=globalThis.crypto){
@@ -153,7 +154,7 @@ export async function prepareCatalogMaterialAppend({materialId,quantity='1',snap
  const found=snapshot.items.filter(x=>x.material_id===materialId);
  if(found.length!==1||found[0].status!=='active')fail('MATERIAL_ID_REQUIRED');
  if(existingLines.some(l=>estimateCatalogMaterialId(l,usedBatches)===materialId))fail('MATERIAL_ALREADY_PRESENT');
- if(existingLines.length>=50)fail('ESTIMATE_LINE_LIMIT');
+ if(existingLines.length>=500)fail('ESTIMATE_LINE_LIMIT');
  const item=found[0],q=decimal(milli(String(quantity).replace(',','.')));
  const row={kind:'MATERIAL',domain:'material',sourceAction:'COMBINED_MATERIAL',quoteKey:'M:ID:'+materialId,materialId,description:item.name,unit:item.base_unit,quantity:q,plumbingQuantity:'0.000',heatingQuantity:'0.000',catalogQuantity:q,unitPriceAMD:null,totalAMD:null,manual:false,ownerOverride:true,priceConflict:false};
  validateLine(row);

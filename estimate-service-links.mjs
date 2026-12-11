@@ -4,7 +4,8 @@ import {verifiedServiceSourceTx} from './worklog-service-source.mjs';
 import {mastersServicesAuthority,requireMastersServicesAuthority} from './masters-authority.mjs';
 import {REFERENCE_BATCH} from './service-reference.mjs';
 import {listPlumbingItems} from './public/estimate-plumbing.mjs';
-import {validateCombinedSnapshot,combinedRowCardKey,combinedRowOriginal,isCombinedHeatingAction,verifyCombinedNewLineTx} from './estimate-combined-contract.mjs';
+import {isPendingBaxiMaterial,pendingBaxiQuoteKey} from './public/estimate-heating-view.mjs';
+import {validateCombinedSnapshot,combinedRowCardKey,combinedRowOriginal,isCombinedHeatingAction,verifyCombinedNewLineTx,resolvePendingBaxiLineTx} from './estimate-combined-contract.mjs';
 
 export const BRIDGE_RULES=Object.freeze({
  FIXTURE_INSTALL:Object.freeze({actionCode:'INSTALL',unit:'item',quantityRule:'ITEM_QUANTITY'}),
@@ -27,27 +28,28 @@ const svcId=(v,E)=>{if(typeof v!=='string'||v.length>100||!/^SRV-[0-9]{4}-[0-9]{
 const unitCode=v=>({'шт':'item','точка':'point','item':'item','point':'point'})[String(v).trim()]||null;
 // Stable JSON independent of PostgreSQL jsonb property ordering. These are
 // client-captured quote inputs, not a server attestation of catalog prices.
-function sortedJson(v,E,depth=0){
+function sortedJson(v,E,depth=0,wide=false){
  if(depth>8)bad(E,'Слишком глубокий snapshot.');
  if(v===null||typeof v==='boolean')return v;
  if(typeof v==='string'){if(v.length>6000)bad(E,'Слишком длинный параметр расчёта.');return v;}
  if(typeof v==='number'&&Number.isFinite(v))return v;
- if(Array.isArray(v)){if(v.length>100)bad(E,'Слишком много параметров расчёта.');return v.map(x=>sortedJson(x,E,depth+1));}
+ if(Array.isArray(v)){if(v.length>(wide?500:100))bad(E,'Слишком много параметров расчёта.');return v.map(x=>sortedJson(x,E,depth+1,wide));}
  if(!object(v))bad(E,'Неверный snapshot.');
- const keys=Object.keys(v).sort();if(keys.length>150)bad(E,'Слишком много параметров расчёта.');
- const out={};for(const k of keys){if(k.length>180||['__proto__','constructor','prototype'].includes(k))bad(E,'Неверный ключ snapshot.');out[k]=sortedJson(v[k],E,depth+1);}return out;
+ const keys=Object.keys(v).sort();if(keys.length>(wide?550:150))bad(E,'Слишком много параметров расчёта.');
+ const out={};for(const k of keys){if(k.length>(wide?1000:180)||['__proto__','constructor','prototype'].includes(k))bad(E,'Неверный ключ snapshot.');out[k]=sortedJson(v[k],E,depth+1,wide);}return out;
 }
-const same=(a,b,E)=>JSON.stringify(sortedJson(a,E))===JSON.stringify(sortedJson(b,E));
+const same=(a,b,E)=>JSON.stringify(sortedJson(a,E,0,true))===JSON.stringify(sortedJson(b,E,0,true));
 export function normalizeCalculationBatches(raw,{uuid,AppError:E}){
  if(raw===undefined||raw===null)return [];
- if(!Array.isArray(raw)||raw.length>50)bad(E,'Слишком много расчётов в смете.');
+ if(!Array.isArray(raw)||raw.length>500)bad(E,'Слишком много расчётов в смете.');
  const ids=new Set();
  const batches=raw.map(b=>{
   if(!object(b)||!['BATCH','SINGLE','COMBINED_V1'].includes(b.mode)||!object(b.inputSnapshot))bad(E,'Неверный snapshot расчёта.');
   if(b.mode==='COMBINED_V1'){
    const id=uuid(b.id);if(ids.has(id))bad(E,'Повторный ID расчёта.');ids.add(id);
    if(!validHash(b.snapshotSha256))bad(E,'Неверный digest комбинированного расчёта.');
-   const inputSnapshot=sortedJson(b.inputSnapshot,E);
+   const inputSnapshot=sortedJson(b.inputSnapshot,E,0,true);
+   if(JSON.stringify(inputSnapshot).length>1000000)bad(E,'Слишком большой комбинированный snapshot.');
    try{validateCombinedSnapshot(inputSnapshot,b.snapshotSha256);}catch(err){bad(E,'Комбинированный snapshot: '+String(err.message));}
    return {id,mode:b.mode,snapshotSha256:b.snapshotSha256,inputSnapshot};
   }
@@ -68,12 +70,12 @@ export function normalizeCalculationBatches(raw,{uuid,AppError:E}){
   if(JSON.stringify(inputSnapshot).length>12000)bad(E,'Слишком большой snapshot расчёта.');
   return {id,mode:b.mode,sourcePackageSha256:b.sourcePackageSha256,inputSnapshot};
  });
- if(JSON.stringify(batches).length>30000)bad(E,'Слишком большой контекст сметы.');
+ if(JSON.stringify(batches).length>1500000)bad(E,'Слишком большой контекст сметы.');
  return batches;
 }
 export function normalizeLineCalculation(raw,line,{uuid,AppError:E}){
  if(raw.calculation===undefined||raw.calculation===null){
-  if(raw.serviceId||raw.relink)bad(E,'Связь с услугой требует исходной позиции расчёта.');
+  if(raw.serviceId||raw.relink||raw.pendingMaterialId)bad(E,'Связь с услугой требует исходной позиции расчёта.');
   return {};
  }
  const c=raw.calculation;
@@ -90,6 +92,10 @@ export function normalizeLineCalculation(raw,line,{uuid,AppError:E}){
  const out={calculation:{batchId:uuid(c.batchId),cardKey:cardId(c.cardKey,E),sourceAction:c.sourceAction,original,...(c.quoteKey===undefined?{}:{quoteKey:text(c.quoteKey,1000,E)})}};
  if(raw.serviceId!==undefined&&raw.serviceId!==null){if(raw.serviceId!=='')svcId(raw.serviceId,E);out.serviceId=raw.serviceId;}
  if(raw.relink===true)out.relink=true;
+ if(raw.pendingMaterialId!==undefined&&raw.pendingMaterialId!==''){
+  if(typeof raw.pendingMaterialId!=='string'||!/^MAT-\d{4}-\d{4,12}$/.test(raw.pendingMaterialId)||c.sourceAction!=='COMBINED_MATERIAL'||!pendingBaxiQuoteKey(c.quoteKey))bad(E,'Неверный ID ожидающего материала BAXI.');
+  out.pendingMaterialId=raw.pendingMaterialId;
+ }
  if((out.serviceId||out.relink)&&((!ruleFor(c.sourceAction)&&!isCombinedHeatingAction(c.sourceAction))||line.kind!=='WORK'))bad(E,'Для этого действия связь с услугой не предусмотрена.');
  return out;
 }
@@ -128,13 +134,17 @@ export async function resolveEstimateLineLinks(db,lines,previous,E,batches=[]){
  const out=[];
  for(const line of lines){
   const prior=old.get(line.lineKey),c=line.calculation;
-  if(prior?.calculation_context&&(!c||!same(prior.calculation_context,c,E)))bad(E,'Нельзя изменить или потерять исходный snapshot позиции.',409);
+  const priorContext=prior?.calculation_context;
+  const priorOrigin=priorContext?.materialMapping&&pendingBaxiQuoteKey(priorContext.quoteKey)?Object.fromEntries(Object.entries(priorContext).filter(([k])=>k!=='materialMapping')):priorContext;
+  if(priorContext&&(!c||!same(priorOrigin,c,E)))bad(E,'Нельзя изменить или потерять исходный snapshot позиции.',409);
   if(prior&&!prior.calculation_context&&c)bad(E,'Старую ручную строку нельзя задним числом объявить расчётной.',409);
   if(!c){out.push(line);continue;}
   const snapshot=combined.get(c.batchId);
   if(snapshot){
    const row=snapshot.rows.find(x=>x.quoteKey===c.quoteKey);
    if(!row)bad(E,'Исходная позиция комбинированного расчёта не найдена.');
+   if(isPendingBaxiMaterial(row)){out.push(await resolvePendingBaxiLineTx(db,row,line,prior,E));continue;}
+   if(line.pendingMaterialId)bad(E,'Сопоставление разрешено только для двух ожидающих материалов BAXI.');
    if(row.domain==='heating'||row.kind==='MATERIAL'){
     const {relink,...rest}=line;
     if(prior){

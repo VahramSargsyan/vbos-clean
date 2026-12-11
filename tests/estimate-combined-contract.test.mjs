@@ -45,7 +45,7 @@ test('mixed rows, material identity and price override, old price snapshot survi
  const pipe=first.snapshot.rows.find(x=>x.materialId==='MAT-2026-0005');
  assert.ok(pipe);assert.ok(Number(pipe.heatingQuantity)>0);
  assert.ok(first.blockers.includes('MATERIAL_ID_REQUIRED'));
- const edited=prepareCombinedEstimateCandidate({...input,quotePrices:{[pipe.quoteKey]:'600'},existingLineCount:50});
+ const edited=prepareCombinedEstimateCandidate({...input,quotePrices:{[pipe.quoteKey]:'600'},existingLineCount:500});
  assert.equal(edited.snapshot.rows.find(x=>x.materialId===pipe.materialId).unitPriceAMD,'600');
  assert.ok(edited.blockers.includes('ESTIMATE_LINE_LIMIT'));
  assert.equal(first.snapshot.rows.find(x=>x.materialId===pipe.materialId).unitPriceAMD,'500');
@@ -81,7 +81,7 @@ test('browser transfer shares exact server snapshot digest and preserves display
  validateCombinedSnapshot(out.batch.inputSnapshot,out.batch.snapshotSha256);
  assert.equal(plumbing.lines[0].unitPriceAMD,'10000');
  await assert.rejects(()=>prepareCombinedDraftAppend({...combined,services:[]},[],webcrypto),/HEATING_SERVICE_REQUIRED/);
- await assert.rejects(()=>prepareCombinedDraftAppend({...combined,existingLineCount:50},[],webcrypto),/ESTIMATE_LINE_LIMIT/);
+ await assert.rejects(()=>prepareCombinedDraftAppend({...combined,existingLineCount:500},[],webcrypto),/ESTIMATE_LINE_LIMIT/);
 });
 test('service reads require CLEAN authority and bounded nonrepeating pages',async()=>{
  const row={serviceId:'SRV-2026-0063',serviceName:'Монтаж радиатора отопления',defaultUnit:'item',actionCode:'MOUNT',status:'active'};

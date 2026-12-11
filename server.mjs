@@ -832,7 +832,7 @@ async function handler(req,res){
    if(pathname==='/api/estimator/service-bridges'&&req.method==='GET')return json(res,200,await estimatorBridgeRead({pool,url:new URL(req.url,'http://localhost'),AppError}));
    // Same canonical action with a bounded UTF-8 payload only for structured Estimate saves.
    if(pathname==='/api/estimates/save'&&req.method==='POST'){
-    req.setEncoding('utf8');const body=await readBody(req,100000);
+    req.setEncoding('utf8');const body=await readBody(req,3000000);
     if(body.type!=='estimate_save'||!body.payload||typeof body.payload!=='object'||Array.isArray(body.payload))throw new AppError(400,'Неверное сохранение сметы.');
     return json(res,200,await action('estimate_save',body.payload));
    }
