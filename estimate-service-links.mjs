@@ -4,6 +4,8 @@ import {verifiedServiceSourceTx} from './worklog-service-source.mjs';
 import {mastersServicesAuthority,requireMastersServicesAuthority} from './masters-authority.mjs';
 import {REFERENCE_BATCH} from './service-reference.mjs';
 import {listPlumbingItems} from './public/estimate-plumbing.mjs';
+import {isPendingBaxiMaterial} from './public/estimate-heating-view.mjs';
+import {validateCombinedSnapshot,combinedRowCardKey,combinedRowOriginal,isCombinedHeatingAction,verifyCombinedNewLineTx} from './estimate-combined-contract.mjs';
 
 export const BRIDGE_RULES=Object.freeze({
  FIXTURE_INSTALL:Object.freeze({actionCode:'INSTALL',unit:'item',quantityRule:'ITEM_QUANTITY'}),
@@ -26,23 +28,32 @@ const svcId=(v,E)=>{if(typeof v!=='string'||v.length>100||!/^SRV-[0-9]{4}-[0-9]{
 const unitCode=v=>({'шт':'item','точка':'point','item':'item','point':'point'})[String(v).trim()]||null;
 // Stable JSON independent of PostgreSQL jsonb property ordering. These are
 // client-captured quote inputs, not a server attestation of catalog prices.
-function sortedJson(v,E,depth=0){
+function sortedJson(v,E,depth=0,wide=false){
  if(depth>8)bad(E,'Слишком глубокий snapshot.');
  if(v===null||typeof v==='boolean')return v;
  if(typeof v==='string'){if(v.length>6000)bad(E,'Слишком длинный параметр расчёта.');return v;}
  if(typeof v==='number'&&Number.isFinite(v))return v;
- if(Array.isArray(v)){if(v.length>100)bad(E,'Слишком много параметров расчёта.');return v.map(x=>sortedJson(x,E,depth+1));}
+ if(Array.isArray(v)){if(v.length>(wide?500:100))bad(E,'Слишком много параметров расчёта.');return v.map(x=>sortedJson(x,E,depth+1,wide));}
  if(!object(v))bad(E,'Неверный snapshot.');
- const keys=Object.keys(v).sort();if(keys.length>150)bad(E,'Слишком много параметров расчёта.');
- const out={};for(const k of keys){if(k.length>180||['__proto__','constructor','prototype'].includes(k))bad(E,'Неверный ключ snapshot.');out[k]=sortedJson(v[k],E,depth+1);}return out;
+ const keys=Object.keys(v).sort();if(keys.length>(wide?550:150))bad(E,'Слишком много параметров расчёта.');
+ const out={};for(const k of keys){if(k.length>(wide?1000:180)||['__proto__','constructor','prototype'].includes(k))bad(E,'Неверный ключ snapshot.');out[k]=sortedJson(v[k],E,depth+1,wide);}return out;
 }
-const same=(a,b,E)=>JSON.stringify(sortedJson(a,E))===JSON.stringify(sortedJson(b,E));
+const same=(a,b,E)=>JSON.stringify(sortedJson(a,E,0,true))===JSON.stringify(sortedJson(b,E,0,true));
 export function normalizeCalculationBatches(raw,{uuid,AppError:E}){
  if(raw===undefined||raw===null)return [];
- if(!Array.isArray(raw)||raw.length>50)bad(E,'Слишком много расчётов в смете.');
+ if(!Array.isArray(raw)||raw.length>500)bad(E,'Слишком много расчётов в смете.');
  const ids=new Set();
  const batches=raw.map(b=>{
-  if(!object(b)||!['BATCH','SINGLE'].includes(b.mode)||!validHash(b.sourcePackageSha256)||!object(b.inputSnapshot))bad(E,'Неверный snapshot расчёта.');
+  if(!object(b)||!['BATCH','SINGLE','COMBINED_V1'].includes(b.mode)||!object(b.inputSnapshot))bad(E,'Неверный snapshot расчёта.');
+  if(b.mode==='COMBINED_V1'){
+   const id=uuid(b.id);if(ids.has(id))bad(E,'Повторный ID расчёта.');ids.add(id);
+   if(!validHash(b.snapshotSha256))bad(E,'Неверный digest комбинированного расчёта.');
+   const inputSnapshot=sortedJson(b.inputSnapshot,E,0,true);
+   if(JSON.stringify(inputSnapshot).length>1000000)bad(E,'Слишком большой комбинированный snapshot.');
+   try{validateCombinedSnapshot(inputSnapshot,b.snapshotSha256);}catch(err){bad(E,'Комбинированный snapshot: '+String(err.message));}
+   return {id,mode:b.mode,snapshotSha256:b.snapshotSha256,inputSnapshot};
+  }
+  if(!validHash(b.sourcePackageSha256))bad(E,'Неверный snapshot расчёта.');
   const id=uuid(b.id);if(ids.has(id))bad(E,'Повторный ID расчёта.');ids.add(id);
   const inputSnapshot=sortedJson(b.inputSnapshot,E);
   if(!['ECONOM','STANDARD_PLUS','VIP'].includes(inputSnapshot.tariff))bad(E,'Неверный тариф snapshot.');
@@ -59,17 +70,17 @@ export function normalizeCalculationBatches(raw,{uuid,AppError:E}){
   if(JSON.stringify(inputSnapshot).length>12000)bad(E,'Слишком большой snapshot расчёта.');
   return {id,mode:b.mode,sourcePackageSha256:b.sourcePackageSha256,inputSnapshot};
  });
- if(JSON.stringify(batches).length>30000)bad(E,'Слишком большой контекст сметы.');
+ if(JSON.stringify(batches).length>1500000)bad(E,'Слишком большой контекст сметы.');
  return batches;
 }
 export function normalizeLineCalculation(raw,line,{uuid,AppError:E}){
  if(raw.calculation===undefined||raw.calculation===null){
-  if(raw.serviceId||raw.relink)bad(E,'Связь с услугой требует исходной позиции расчёта.');
+  if(raw.serviceId||raw.relink||raw.pendingMaterialId!==undefined)bad(E,'Связь с услугой требует исходной позиции расчёта.');
   return {};
  }
  const c=raw.calculation;
- if(!object(c)||!actions.has(c.sourceAction)||!object(c.original))bad(E,'Неверная исходная позиция расчёта.');
- const isMaterial=['NODE_CARD_MATERIAL','EXTRA_MATERIALS'].includes(c.sourceAction);
+ if(!object(c)||(!actions.has(c.sourceAction)&&!isCombinedHeatingAction(c.sourceAction)&&c.sourceAction!=='COMBINED_MATERIAL')||!object(c.original))bad(E,'Неверная исходная позиция расчёта.');
+ const isMaterial=['NODE_CARD_MATERIAL','EXTRA_MATERIALS','COMBINED_MATERIAL'].includes(c.sourceAction);
  if((line.kind==='MATERIAL')!==isMaterial)bad(E,'Тип исходной позиции нельзя менять. Удали строку и добавь новую.');
  const original={
   description:text(c.original.description,240,E),quantity:text(c.original.quantity,30,E),
@@ -78,19 +89,26 @@ export function normalizeLineCalculation(raw,line,{uuid,AppError:E}){
  };
  if(!/^\d{1,6}(?:\.\d{1,3})?$/.test(original.quantity)||Number(original.quantity)<=0||
   (original.unitPriceAMD!==null&&original.unitPriceAMD!==''&&!/^\d{1,10}$/.test(original.unitPriceAMD)))bad(E,'Неверный исходный объём или цена.');
- const out={calculation:{batchId:uuid(c.batchId),cardKey:cardId(c.cardKey,E),sourceAction:c.sourceAction,original}};
+ const out={calculation:{batchId:uuid(c.batchId),cardKey:cardId(c.cardKey,E),sourceAction:c.sourceAction,original,...(c.quoteKey===undefined?{}:{quoteKey:text(c.quoteKey,1000,E)})}};
  if(raw.serviceId!==undefined&&raw.serviceId!==null){if(raw.serviceId!=='')svcId(raw.serviceId,E);out.serviceId=raw.serviceId;}
  if(raw.relink===true)out.relink=true;
- if((out.serviceId||out.relink)&&(!ruleFor(c.sourceAction)||line.kind!=='WORK'))bad(E,'Для этого действия связь с услугой не предусмотрена.');
+ if(raw.pendingMaterialId!==undefined||c.materialMapping!==undefined)bad(E,'Сопоставление материалов выполняется вне сметы.');
+ if((out.serviceId||out.relink)&&((!ruleFor(c.sourceAction)&&!isCombinedHeatingAction(c.sourceAction))||line.kind!=='WORK'))bad(E,'Для этого действия связь с услугой не предусмотрена.');
  return out;
 }
 export function validateCalculationBatches(lines,batches,previous,E){
  const ids=new Set(batches.map(x=>x.id)),used=new Set(lines.filter(x=>x.calculation).map(x=>x.calculation.batchId));
  if([...used].some(id=>!ids.has(id))||[...ids].some(id=>!used.has(id)))bad(E,'Snapshot и позиции расчёта не совпадают.');
- const byId=new Map(batches.map(b=>[b.id,b]));
+ const byId=new Map(batches.map(b=>[b.id,b])),usedQuotes=new Set();
  for(const line of lines){
   const c=line.calculation;if(!c)continue;
   const b=byId.get(c.batchId),input=b.inputSnapshot;
+  if(b.mode==='COMBINED_V1'){
+   const row=input.rows.find(x=>x.quoteKey===c.quoteKey),key=b.id+'|'+c.quoteKey;
+   if(!row||usedQuotes.has(key)||row.kind!==line.kind||combinedRowCardKey(row)!==c.cardKey||row.sourceAction!==c.sourceAction||!same(combinedRowOriginal(row),c.original,E))bad(E,'Исходная строка комбинированного расчёта не совпадает.');
+   usedQuotes.add(key);continue;
+  }
+  if(c.quoteKey!==undefined||isCombinedHeatingAction(c.sourceAction)||c.sourceAction==='COMBINED_MATERIAL')bad(E,'Отопление требует комбинированного snapshot.');
   if(c.cardKey==='SPECIAL:CHASING'&&c.sourceAction==='CHASING')continue;
   if(c.cardKey==='SPECIAL:EXTRA_MATERIALS'&&c.sourceAction==='EXTRA_MATERIALS')continue;
   const keys=b.mode==='BATCH'?Object.keys(input.cards).map(k=>cardId(k,E)):[cardId(input.cardKey,E)];
@@ -108,14 +126,33 @@ async function serviceTx(db,source,id,rule,E){
 }
 // Existing exact links remain historical facts even after catalog archive/edit.
 // A new or explicitly relinked position must use the current verified source.
-export async function resolveEstimateLineLinks(db,lines,previous,E){
- const old=new Map(previous.map(x=>[x.line_key,x]));let source;
+export async function resolveEstimateLineLinks(db,lines,previous,E,batches=[]){
+ const old=new Map(previous.map(x=>[x.line_key,x])),combined=new Map(batches.filter(x=>x.mode==='COMBINED_V1').map(x=>[x.id,x.inputSnapshot]));let source;
  const out=[];
  for(const line of lines){
   const prior=old.get(line.lineKey),c=line.calculation;
-  if(prior?.calculation_context&&(!c||!same(prior.calculation_context,c,E)))bad(E,'Нельзя изменить или потерять исходный snapshot позиции.',409);
+  const priorContext=prior?.calculation_context;
+  if(priorContext&&(!c||!same(priorContext,c,E)))bad(E,'Нельзя изменить или потерять исходный snapshot позиции.',409);
   if(prior&&!prior.calculation_context&&c)bad(E,'Старую ручную строку нельзя задним числом объявить расчётной.',409);
   if(!c){out.push(line);continue;}
+  const snapshot=combined.get(c.batchId);
+  if(snapshot){
+   const row=snapshot.rows.find(x=>x.quoteKey===c.quoteKey);
+   if(!row)bad(E,'Исходная позиция комбинированного расчёта не найдена.');
+   if(isPendingBaxiMaterial(row)&&line.unitPriceAMD!==null)bad(E,'Позиция BAXI сохраняется без цены.');
+   if(row.domain==='heating'||row.kind==='MATERIAL'){
+    const {relink,...rest}=line;
+    if(prior){
+     if(line.unit!==row.unit||row.kind==='MATERIAL'&&!row.manual&&line.description!==row.description||relink||line.serviceId&&line.serviceId!==prior.service_id)bad(E,'Историческое название материала, единицу или связь менять нельзя.',409);
+     if(row.domain==='heating'&&(!prior.service_id||!prior.service_snapshot||prior.service_id!==row.serviceId))bad(E,'Историческая связь отопления повреждена.',409);
+     out.push({...rest,actionCode:row.domain==='heating'?row.serviceSnapshot.actionCode:null,serviceId:prior.service_id||null,serviceSnapshot:prior.service_snapshot||null});
+    }else{
+     const verified=await verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourceTx);
+     out.push({...rest,...verified});
+    }
+    continue;
+   }
+  }
   const rule=ruleFor(c.sourceAction),{relink,...rest}=line;
   const actionCode=rule?.actionCode??null;
   let serviceId=null,serviceSnapshot=null;

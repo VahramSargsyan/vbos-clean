@@ -1717,3 +1717,16 @@ STOP. CI budget 2/2 used; no new permanent resources, no paid API, no Codex, no 
 
 ### MAT-01 accepted UI02 integration — 2026-12-03
 Source-only PR48, owner acceptance UI02 receipt 7379456101, main closure 7379622136. Accepted main 719cdc788042b8e67a60f932266e68210f31fd54; prior MAT ac305f15bb05030f96eb275bc677b661fe291bbe. Preserve all nonoverlapping blobs, compose shared app/server/README, clear material cache on existing session reset and guard stale asynchronous continuation. L3, $0. Existing Render remains accepted UI02, no deploy/migration/authority/PROD. Exact integrated CI unit/PG17/HTTP and protected synthetic importer; no actual source data. Rollback previous candidate (no live effect); real private runner/fence/recovery and release gates remain closed. Scoped copy receipt 7376361626 is not in-place rollback.
+
+
+### RECEIPT IMPORT V1 (stacked L2 candidate; MAT-01 installation HOLD)
+Reuse #55/#48 canonical purchase writer and request ledger; [Build Packet / exact JSON contract](docs/product/RECEIPT_IMPORT_V1.md), [AI DRAFT_ONLY addendum](docs/product/RECEIPT_IMPORT_AI_ADDENDUM.md). One whole receipt, no automatic Finance posting or catalog mutation, no new schema. Real purchases L3, separate integration/installation and exact TEST acceptance. P1 #54 accepted runtime remains separate; no PROD.
+
+
+
+### BULK_IMPORT_V1 — linked MAT-01 / MS2 independent create-only candidate
+
+See [file contract and Build Packet](docs/product/BULK_IMPORT_V1.md). P1 uses MS2 writer; P0 gated by MAT-01. No migration, working DB, deployment or AI Gateway changes. Qualification pending.
+
+### RECEIPT IMPORT V1 — PRICE EVIDENCE / combined candidate
+Owner-approved price evidence purpose; no object required, no financial/stock/payable effects. Integrate accepted P1 110e74c32776a59a40e17f75ac22fb00fed70ccd into exact receipt stack 63c79eec2f516f14d44fb49a986510bfc1f773a1 with shared default service digest/key preserved and existing generalized UI. Main/other PRs unchanged; MAT private installation remains disabled. Combined source-only L2 qualification; no deployment, real import, authority or schema changes. Existing receipt Build Packet updated; no additional lane.

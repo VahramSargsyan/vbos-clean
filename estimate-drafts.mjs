@@ -4,6 +4,7 @@
  * three decimal places. No VAT, discounts, automatic acceptance, orders,
  * Finance writes, price inference, or legacy Google writes.
  */
+import {pendingBaxiQuoteKey} from './public/estimate-heating-view.mjs';
 import {createHash} from 'node:crypto';
 import {normalizeCalculationBatches,normalizeLineCalculation,validateCalculationBatches,resolveEstimateLineLinks} from './estimate-service-links.mjs';
 
@@ -30,7 +31,7 @@ function price(raw,AppError){
  return BigInt(s).toString();
 }
 function normalizeLines(raw,{uuid,AppError}){
- if(!Array.isArray(raw)||raw.length>50)throw new AppError(400,'Смета: не более 50 позиций.');
+ if(!Array.isArray(raw)||raw.length>500)throw new AppError(400,'Смета: не более 500 позиций.');
  const keys=new Set();
  return raw.map((line,index)=>{
   if(!line||typeof line!=='object'||Array.isArray(line))throw new AppError(400,'Строка сметы: неверный формат.');
@@ -141,7 +142,15 @@ export async function estimateDraftAction({pool,type,p,key,uuid,safeRevision,App
    if(estimate.revision!==revision)throw new AppError(409,'Смета была изменена. Обнови данные перед повторным сохранением.');
    const previous=(await db.query("SELECT line_key,to_jsonb(l)->'calculation_context' AS calculation_context,to_jsonb(l)->>'service_id' AS service_id,to_jsonb(l)->'service_snapshot' AS service_snapshot FROM public.mvp_estimate_lines l WHERE estimate_id=$1 AND archived_at IS NULL",[estimateId])).rows;
    validateCalculationBatches(lines,batches,estimate.calculation_batches||[],AppError);
-   lines=await resolveEstimateLineLinks(db,lines,previous,AppError);
+   if(batches.some(x=>x.mode==='COMBINED_V1')){
+    const ready=(await db.query("SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.mvp_estimate_lines') AND conname='mvp_estimate_line_context_heating_v1' AND convalidated")).rows;
+    if(ready.length!==1)throw new AppError(503,'Сохранение отопления ещё не установлено.');
+   }
+   if(lines.length>50||lines.some(x=>pendingBaxiQuoteKey(x.calculation?.quoteKey))){
+    const gate=(await db.query("SELECT count(*)::int AS n FROM pg_constraint WHERE conrelid=to_regclass('public.mvp_estimate_lines') AND convalidated AND conname IN ('mvp_estimate_line_position_500_v1','mvp_estimate_pending_baxi_v1')")).rows[0];
+    if(gate?.n!==2)throw new AppError(503,'Расширенное сохранение сметы ещё не установлено.');
+   }
+   lines=await resolveEstimateLineLinks(db,lines,previous,AppError,batches);
    await db.query('UPDATE public.mvp_estimate_lines SET archived_at=now() WHERE estimate_id=$1 AND archived_at IS NULL',[estimateId]);
    estimate=(await db.query(
     'UPDATE public.mvp_estimates SET title=$2,notes=$3,revision=revision+1,updated_at=now() WHERE id=$1 RETURNING *',

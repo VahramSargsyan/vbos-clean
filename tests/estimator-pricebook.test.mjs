@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {DEFAULT_TARIFF_PROFILES,pricebookProfile,resolveEstimatorUnitPrice,
  pricebookRule} from '../public/estimate-pricebook.mjs';
-import {calculatePlumbingEstimateBatch,estimatorLegacyEconomyPrice} from '../public/estimate-plumbing.mjs';
+import {calculatePlumbingEstimateBatch,estimatorLegacyEconomyPrice,listPlumbingItems} from '../public/estimate-plumbing.mjs';
 import {estimatorPricebookRead,estimatorPricebookAction} from '../estimator-pricebook.mjs';
 
 const book={profiles:[
@@ -135,4 +136,55 @@ test('owner-only routes, legacy mobile price form controls and TEST-only additiv
  for(const table of ['mvp_estimator_tariff_profiles','mvp_estimator_price_rules','mvp_estimator_price_requests'])
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.'+table),table);
  assert.doesNotMatch(sql,/\b(?:DROP|TRUNCATE|ALTER TABLE public\.mvp_estimates)\b/i);
+});
+
+
+test('one shared rate dropdown renders exactly one editor for every global action and active fixture',()=>{
+ const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+ const a=ui.indexOf('function estimatorPricebookSnapshot(){'),b=ui.indexOf('async function estimatorSubmitPrice(',a);
+ assert.ok(a>=0&&b>a);
+ const custom={cardKey:'USR:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',sourceType:'USER',status:'active',displayName:'Тестовый фильтр',category:'SANITARY',materials:[]};
+ const archived={...custom,cardKey:'USR:bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee',displayName:'Архивный прибор',status:'archived'};
+ const catalog=[custom,archived],cards=listPlumbingItems(catalog);
+ const state={loaded:true,profiles:book.profiles,rules:book.rules,module:{pricebookProfile,pricebookRule,resolveEstimatorUnitPrice},selectedCardKey:'WC',saving:false};
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const render=runInNewContext(ui.slice(a,b)+'\nestimatorPriceEditorMarkup;',{
+  estimatorPriceState:state,plumbingUI:{module:{listPlumbingItems,estimatorLegacyEconomyPrice}},estimatorCardCatalog:()=>catalog,estimateAMD:x=>String(x)+' AMD',esc
+ });
+ const choices=[['GLOBAL:WATER','WATER',''],['GLOBAL:SEWER','SEWER',''],['GLOBAL:CHASING','CHASING',''],...cards.map(x=>[x.cardKey,'FIXTURE_INSTALL',x.cardKey])];
+ for(const [key,action,cardKey] of choices){
+  state.selectedCardKey=key;const html=render();
+  assert.equal((html.match(/data-est-price-card-select/g)||[]).length,1);
+  assert.equal((html.match(/<option /g)||[]).length,choices.length);
+  assert.ok(html.includes('value="'+key+'" selected'),key);
+  assert.equal((html.match(/data-est-price-save=/g)||[]).length,1);
+  assert.ok(html.includes('data-est-price-save="'+action+'" data-est-price-card="'+cardKey+'"'),key);
+  assert.match(html,/<details class="estimator-tariff-settings"><summary>Настройки тарифов/);
+  assert.doesNotMatch(html,/Архивный прибор|<h3>Общие виды работ<\/h3>/);
+ }
+ state.selectedCardKey='WC';assert.match(render(),/name="economy"[^>]*value="10000"/);
+ state.selectedCardKey='GLOBAL:WATER';assert.match(render(),/name="economy"[^>]*value="2000"/);
+ state.saving=true;assert.match(render(),/data-est-price-card-select disabled/);
+ state.selectedCardKey='missing';assert.match(render(),/value="GLOBAL:WATER" selected/);
+});
+
+test('heating price rules reuse owner pricing and reject wrong scope or hidden card before DB access',async()=>{
+ const {HEATING_RATE_RULES}=await import('../public/estimate-pricebook.mjs');
+ assert.equal(HEATING_RATE_RULES.length,6);
+ const rule={scopeType:'GLOBAL_ACTION',actionType:'HEATING_FLOOR',cardKey:'',economyBaseAMD:'800',standardFloorAMD:'1200',vipFloorAMD:null,revision:3};
+ assert.equal(resolveEstimatorUnitPrice({rules:[rule]},{actionType:'HEATING_FLOOR',tariff:'STANDARD_PLUS',legacyEconomy:600}).price,'1200');
+ const base={actionType:'HEATING_FLOOR',scopeType:'GLOBAL_ACTION',cardKey:'',economyBaseAMD:'800',revision:0};
+ const pool={connect:async()=>{throw Error('unexpected DB access');}};
+ for(const change of [{scopeType:'CARD_ACTION',cardKey:'WC'},{cardKey:'WC'},{economyBaseAMD:'-1'},{actionType:'HEATING_UNKNOWN'}]){
+  await assert.rejects(estimatorPricebookAction({pool,type:'estimator_price_save',p:{...base,...change},key:'synthetic',AppError:ApiError}),e=>e.status===400);
+ }
+});
+test('heating dropdown is visible only with migration capability and uses agreed defaults',async()=>{
+ const module=await import('../public/estimate-pricebook.mjs');
+ const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+ const a=ui.indexOf('function estimatorPricebookSnapshot(){'),b=ui.indexOf('async function estimatorSubmitPrice(',a);
+ const state={loaded:true,profiles:book.profiles,rules:[],module,selectedCardKey:'GLOBAL:HEATING_FLOOR',saving:false,heatingPricingReady:true};
+ const render=runInNewContext(ui.slice(a,b)+'\nestimatorPriceEditorMarkup;',{estimatorPriceState:state,plumbingUI:{module:{listPlumbingItems,estimatorLegacyEconomyPrice}},estimatorCardCatalog:()=>[],estimateAMD:String,esc:v=>String(v??'')});
+ const html=render();assert.match(html,/value="GLOBAL:HEATING_FLOOR" selected/);assert.match(html,/data-est-price-save="HEATING_FLOOR"/);assert.match(html,/Справка: 600/);
+ state.heatingPricingReady=false;assert.doesNotMatch(render(),/HEATING_FLOOR/);
 });

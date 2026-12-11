@@ -1588,24 +1588,25 @@ try{
  console.log('V9B_WORKORDER_AUTOPLAN_ATOMIC_CREATE_MOVE_STATUS_KEY_REPLAY_MANUAL_ISOLATION_POSTGRES_PASS');
 
  // Large calendar periods must paginate, never silently truncate.
+ // Keep this fixture week independent of the real current-day order fixture.
  for(let i=0;i<52;i++){
   const time='10:'+String(i).padStart(2,'0')+':00+04:00';
   const end='10:'+String(i+1).padStart(2,'0')+':00+04:00';
-  await database.query("INSERT INTO public.mvp_schedule_items(status,start_at,end_at,schedule_date,item_type,title) VALUES('planned',$1,$2,'2026-12-10','Работа',$3)",['2026-12-10T'+time,'2026-12-10T'+end,'Synthetic plan '+i]);
+  await database.query("INSERT INTO public.mvp_schedule_items(status,start_at,end_at,schedule_date,item_type,title) VALUES('planned',$1,$2,'2099-12-10','Работа',$3)",['2099-12-10T'+time,'2099-12-10T'+end,'Synthetic plan '+i]);
  }
- const scheduleFirst=await request('/api/schedule?viewMode=week&anchorDate=2026-12-10',undefined,cookie);
+ const scheduleFirst=await request('/api/schedule?viewMode=week&anchorDate=2099-12-10',undefined,cookie);
  assert.equal(scheduleFirst.status,200);
- assert.equal(scheduleFirst.body.periodStart,'2026-12-07');
- assert.equal(scheduleFirst.body.periodEnd,'2026-12-13');
+ assert.equal(scheduleFirst.body.periodStart,'2099-12-07');
+ assert.equal(scheduleFirst.body.periodEnd,'2099-12-13');
  assert.equal(scheduleFirst.body.total,52);
  assert.equal(scheduleFirst.body.items.length,50);
  assert.equal(scheduleFirst.body.hasMore,true);
- const scheduleSecond=await request('/api/schedule?viewMode=week&anchorDate=2026-12-10&cursor='+encodeURIComponent(scheduleFirst.body.nextCursor),undefined,cookie);
+ const scheduleSecond=await request('/api/schedule?viewMode=week&anchorDate=2099-12-10&cursor='+encodeURIComponent(scheduleFirst.body.nextCursor),undefined,cookie);
  assert.equal(scheduleSecond.status,200,scheduleSecond.body.error);
  assert.equal(scheduleSecond.body.items.length,2);
  assert.equal(scheduleSecond.body.hasMore,false);
  assert.equal(new Set([...scheduleFirst.body.items,...scheduleSecond.body.items].map(x=>x.id)).size,52);
- assert.equal((await request('/api/schedule?viewMode=week&anchorDate=2026-12-10&cursor=bad',undefined,cookie)).status,400);
+ assert.equal((await request('/api/schedule?viewMode=week&anchorDate=2099-12-10&cursor=bad',undefined,cookie)).status,400);
  const allPlans=await request('/api/export',undefined,cookie);
  assert.equal(allPlans.status,200,allPlans.body.error);
  assert.equal(allPlans.body.scheduleItems.length,54);
@@ -3111,6 +3112,39 @@ try{
    reason:'other',confirm:'TRANSFER_LEAD',requestKey:randomUUID()}},cookie)).status,409);
   assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_crm_lead_transfers WHERE lead_id=$1',
    [archiveLead.id])).rows[0].n,0);
+
+  // BULK_IMPORT_V1: real HTTP and existing MS2 writer, disposable PG only.
+  {
+   const row=(serviceName,extra={})=>({category:'MS TEST',serviceName,defaultUnit:'item',actionCode:'INSTALL',...extra});
+   const packet={version:1,operation:'services.create',rows:[row('Synthetic bulk alpha'),row('Synthetic bulk bravo'),row('Synthetic bulk excluded'),row('Invalid',{defaultUnit:'fake'})]};
+   const pp='/api/masters/services/import/preview',cp='/api/masters/services/import/confirm';
+   const browserModule=await fetch(base+'/services-bulk-import-view.mjs',{headers:{Cookie:cookie}});
+   assert.equal(browserModule.status,200);
+   assert.match(browserModule.headers.get('content-type'),/javascript/);
+   assert.match(await browserModule.text(),/export function mountBulkImport/);
+   assert.equal((await request(cp,{packet,previewDigest:'a'.repeat(64),selected:[0]})).status,401);
+   console.log('BULK_SERVICES_BROWSER_MODULE_HTTP_PASS');
+   assert.equal((await request(pp,{packet})).status,401);
+   const count=async()=>(await database.query("SELECT count(*)::int AS n FROM public.mvp_services_catalog")).rows[0].n;
+   const before=await count(),p=await request(pp,{packet},cookie);assert.equal(p.status,200,p.body.error);
+   assert.deepEqual(p.body.rows.map(x=>x.status),['new','new','new','invalid']);
+   const saved=await request(cp,{packet,previewDigest:p.body.previewDigest,selected:[0,1]},cookie);assert.equal(saved.status,200,saved.body.error);assert.equal(saved.body.receipt.count,2);
+   assert.deepEqual((await request(pp,{packet},cookie)).body,saved.body);
+   assert.deepEqual((await request(cp,{packet,previewDigest:p.body.previewDigest,selected:[0,1]},cookie)).body,saved.body);
+   assert.equal((await request(cp,{packet,previewDigest:p.body.previewDigest,selected:[2]},cookie)).status,409);assert.equal(await count(),before+2);
+   for(const x of saved.body.receipt.inserted)assert.equal((await database.query('SELECT service_name FROM public.mvp_services_catalog WHERE service_id=$1',[x.entityId])).rows[0].service_name,x.data.serviceName);
+   const drift={version:1,operation:'services.create',rows:[row('Synthetic drift needle')]};
+   const dp=await request(pp,{packet:drift},cookie);assert.equal(dp.status,200);
+   assert.equal((await saveService(row('Synthetic external change'))).status,200);
+   assert.equal((await request(cp,{packet:drift,previewDigest:dp.body.previewDigest,selected:[0]},cookie)).status,409);
+   const f={version:1,operation:'services.create',rows:[row('Rollback first'),row('Rollback second')]};
+   const fp=await request(pp,{packet:f},cookie);assert.equal(fp.status,200);const n=await count();
+   await database.query("ALTER TABLE public.mvp_services_catalog ADD CONSTRAINT synthetic_bulk_failure CHECK(service_name<>'Rollback second') NOT VALID");
+   try{assert.ok((await request(cp,{packet:f,previewDigest:fp.body.previewDigest,selected:[0,1]},cookie)).status>=400);assert.equal(await count(),n);assert.equal((await request(pp,{packet:f},cookie)).body.state,'preview');}
+   finally{await database.query("ALTER TABLE public.mvp_services_catalog DROP CONSTRAINT synthetic_bulk_failure");}
+   const recovered=await request(cp,{packet:f,previewDigest:fp.body.previewDigest,selected:[0,1]},cookie);assert.equal(recovered.status,200,recovered.body.error);assert.equal(recovered.body.receipt.count,2);
+   console.log('BULK_SERVICES_REAL_HTTP_PG_CREATE_REPLAY_EXCLUDE_DRIFT_ROLLBACK_RECEIPT_PASS');
+  }
   console.log('MS1_MS2_MS3_REAL_PG_MIGRATION_LEGACY_DENIAL_CLEAN_CATALOG_HISTORY_CRM_TRANSFER_ARCHIVE_PASS');
  }
 
@@ -3188,6 +3222,100 @@ try{
   assert.equal((await request('/api/estimates/save',{type:'estimate_save',payload:{...edit,revision:edited.body.item.revision,lines:[{...line,unit:'м',serviceId}],requestKey:randomUUID()}},cookie)).status,409);
   assert.equal((await request('/api/estimates/save',{type:'estimate_save',payload:{...edit,revision:edited.body.item.revision,calculationBatches:[{...batch,inputSnapshot:{tariff:'VIP',cards:batch.inputSnapshot.cards,config:batch.inputSnapshot.config}}],requestKey:randomUUID()}},cookie)).status,409);
   console.log('EST_SAVED_LINK_SYNTHETIC_PG_ROUNDTRIP_HISTORY_BRIDGE_ARCHIVE_PASS');
+ }
+
+
+ // Combined V1: real existing HTTP writer and old immutable estimate history.
+ {
+  const {prepareCombinedEstimateCandidate,combinedRowCardKey,combinedRowOriginal,combinedSnapshotDigest}=await import('../estimate-combined-contract.mjs');
+  const serviceRows=[
+   {service_id:'SRV-2026-0063',service_name:'Монтаж радиатора отопления',action_code:'MOUNT',default_unit:'item',status:'active'},
+   {service_id:'SRV-2026-0081',service_name:'Установка полотенцесушителя',action_code:'INSTALL',default_unit:'item',status:'active'}
+  ];
+  for(const s of serviceRows)await database.query("INSERT INTO public.mvp_services_catalog(service_id,service_name,category,action_code,default_unit,status) VALUES($1,$2,'Сантехника',$3,$4,'active')",[s.service_id,s.service_name,s.action_code,s.default_unit]);
+  const lead=await create('lead_create',{title:'Combined synthetic estimate'},cookie);
+  const draft=await request('/api/action',{type:'estimate_create',payload:{leadId:lead.id,title:'Combined synthetic',requestKey:randomUUID()}},cookie);
+  assert.equal(draft.status,200,draft.body.error);
+  const counts={SEC:5,SECL:1,PS:1},devices={},routes={};
+  for(const [code,n] of Object.entries(counts))for(let i=0;i<n;i++)devices[code+'_'+i]={valves:'ppr',mount:'external',position:'last'};
+  for(const d of [20,25,32])for(const m of ['external','hidden'])routes[d+'_'+m]={meters:'0',corners90:'0',corners45:'0',beams:'0'};
+  const candidate=prepareCombinedEstimateCandidate({tariff:'ECONOM',heatingSelection:{counts,floorMeters:'0',risers:0,collectors:0,routes:false},heatingConfig:{devices,routes,collectors:[]},includeMaterials:false,services:serviceRows,plumbingInput:{tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,water:false,sewer:false,install:true,installPrice:'10000'}],includeMaterials:false}});
+  const batch={id:randomUUID(),mode:'COMBINED_V1',snapshotSha256:candidate.digest,inputSnapshot:candidate.snapshot};
+  const lines=candidate.snapshot.rows.map(row=>({lineKey:randomUUID(),kind:row.kind,description:row.description,quantity:row.quantity,unit:row.unit,unitPriceAMD:row.unitPriceAMD,calculation:{batchId:batch.id,cardKey:combinedRowCardKey(row),sourceAction:row.sourceAction,quoteKey:row.quoteKey,original:combinedRowOriginal(row)}}));
+  const payload={estimateId:draft.body.item.id,revision:draft.body.item.revision,title:'Combined synthetic',notes:'',lines,calculationBatches:[batch],requestKey:randomUUID()};
+  const save=p=>request('/api/estimates/save',{type:'estimate_save',payload:p},cookie);
+  assert.equal((await request('/api/estimates/save',{type:'estimate_save',payload})).status,401);
+  assert.equal((await save(payload)).status,503);
+  const old=(await database.query('SELECT * FROM public.mvp_estimate_lines ORDER BY id')).rows;
+  const oldVersions=(await database.query('SELECT * FROM public.mvp_estimate_versions ORDER BY estimate_id,revision')).rows;
+  await database.query(readFileSync(new URL('../migrations/0036_estimator_pricebook_TEST_ONLY.sql',import.meta.url),'utf8'));
+  await database.query(readFileSync(new URL('../migrations/0035_estimator_card_editor_TEST_ONLY.sql',import.meta.url),'utf8'));
+  const migration=readFileSync(new URL('../migrations/estimator_heating_v1_CANDIDATE_TEST_ONLY.sql',import.meta.url),'utf8');
+  for(let i=0;i<2;i++)await database.query(migration);
+  assert.deepEqual((await database.query('SELECT * FROM public.mvp_estimate_lines ORDER BY id')).rows,old);
+  assert.deepEqual((await database.query('SELECT * FROM public.mvp_estimate_versions ORDER BY estimate_id,revision')).rows,oldVersions);
+  const badBatch=structuredClone(batch);badBatch.inputSnapshot.rows.find(x=>x.cardKey==='SEC').serviceId='SRV-2026-0081';
+  badBatch.snapshotSha256=combinedSnapshotDigest(badBatch.inputSnapshot);
+  assert.equal((await save({...payload,calculationBatches:[badBatch],requestKey:randomUUID()})).status,400);
+  const wrongUnit=lines.map(x=>x.calculation.cardKey==='SEC'?{...x,unit:'м'}:x);
+  assert.equal((await save({...payload,lines:wrongUnit,requestKey:randomUUID()})).status,409);
+  const result=await save(payload);assert.equal(result.status,200,result.body.error);
+  assert.equal(result.body.totals.knownTotalAMD,'80000.000');
+  assert.equal(result.body.lines.filter(x=>x.serviceId==='SRV-2026-0063'&&x.actionCode==='MOUNT').length,2);
+  assert.equal(result.body.lines.find(x=>x.calculation.cardKey==='PS').serviceId,'SRV-2026-0081');
+  assert.equal((await save(payload)).body.deduplicated,true);
+  const reopened=await request('/api/estimates?leadId='+lead.id,undefined,cookie);
+  assert.deepEqual(reopened.body.calculationBatches,[JSON.parse(JSON.stringify(batch))]);
+  assert.equal(reopened.body.totals.knownTotalAMD,'80000.000');
+  await database.query("UPDATE public.mvp_services_catalog SET status='archived' WHERE service_id='SRV-2026-0063'");
+  const editedLines=reopened.body.lines.map(x=>x.calculation.cardKey==='PS'?{...x,unitPriceAMD:'12000'}:x);
+  const edit={...payload,revision:result.body.item.revision,lines:editedLines,requestKey:randomUUID()};
+  const edited=await save(edit);assert.equal(edited.status,200,edited.body.error);assert.equal(edited.body.totals.knownTotalAMD,'82000.000');
+  assert.equal(edited.body.lines.find(x=>x.calculation.cardKey==='SEC').serviceId,'SRV-2026-0063');
+  const historic=(await database.query('SELECT snapshot FROM public.mvp_estimate_versions WHERE estimate_id=$1 AND revision=$2',[payload.estimateId,result.body.item.revision])).rows[0].snapshot;
+  assert.equal(historic.lines.find(x=>x.calculation.cardKey==='PS').unitPriceAMD,'10000');
+  assert.equal((await save({...edit,requestKey:randomUUID()})).status,409);
+  const changed=structuredClone(batch);changed.inputSnapshot.tariff='VIP';changed.snapshotSha256=combinedSnapshotDigest(changed.inputSnapshot);
+  assert.equal((await save({...edit,revision:edited.body.item.revision,calculationBatches:[changed],requestKey:randomUUID()})).status,409);
+  // Reuse the existing estimate editor manual-material path: additions, quantity changes, removals.
+  // Canonical automatic material links are not invented for these explicitly manual lines.
+  const baseLines=edited.body.lines;
+  const manual={lineKey:randomUUID(),kind:'MATERIAL',description:'Synthetic extra material',quantity:'2.000',unit:'шт',unitPriceAMD:'100'};
+  const withExtra=await save({...edit,revision:edited.body.item.revision,lines:[...baseLines,manual],requestKey:randomUUID()});
+  assert.equal(withExtra.status,200,withExtra.body.error);assert.equal(withExtra.body.totals.knownTotalAMD,'82200.000');
+  const more=await save({...edit,revision:withExtra.body.item.revision,lines:withExtra.body.lines.map(x=>x.lineKey===manual.lineKey?{...x,quantity:'3.000'}:x),requestKey:randomUUID()});
+  assert.equal(more.status,200,more.body.error);assert.equal(more.body.totals.knownTotalAMD,'82300.000');
+  const removed=await save({...edit,revision:more.body.item.revision,lines:more.body.lines.filter(x=>x.lineKey!==manual.lineKey),requestKey:randomUUID()});
+  assert.equal(removed.status,200,removed.body.error);assert.equal(removed.body.totals.knownTotalAMD,'82000.000');
+  const materialHistory=(await database.query('SELECT snapshot FROM public.mvp_estimate_versions WHERE estimate_id=$1 AND revision=$2',[payload.estimateId,withExtra.body.item.revision])).rows[0].snapshot;
+  assert.equal(materialHistory.lines.find(x=>x.lineKey===manual.lineKey).quantity,'2.000');
+  assert.deepEqual((await request('/api/estimates?leadId='+lead.id,undefined,cookie)).body.calculationBatches,[JSON.parse(JSON.stringify(batch))]);
+  await database.query("UPDATE public.mvp_services_catalog SET status='active' WHERE service_id='SRV-2026-0063'");
+  console.log('COMBINED_ESTIMATE_REAL_HTTP_PG_GATE_MIXED_SAVE_REOPEN_REPLAY_HISTORY_PASS');
+  console.log('COMBINED_ESTIMATE_MANUAL_MATERIAL_ADD_QUANTITY_REMOVE_HISTORY_PASS');
+  const catalog=await request('/api/estimator/cards',undefined,cookie);
+  assert.equal(catalog.status,200,catalog.body.error);
+  assert.equal(catalog.body.heatingRecipesReady,true);
+  assert.equal(catalog.body.heatingRecipes.length,21);
+  assert.ok(catalog.body.items.every(x=>!x.cardKey.startsWith('HEAT_')));
+  const base=catalog.body.heatingRecipes.find(x=>x.cardKey==='HEAT_COLLECTOR');
+  const recipe={cardKey:base.cardKey,revision:base.revision,displayName:base.displayName,category:base.category,unit:base.unit,supportsWater:false,supportsSewer:false,supportsInstall:true,waterPoints:0,sewerPoints:0,notes:base.notes,recipeMode:'OWNER_OVERRIDE',materials:[{name:'Труба 32',unit:'м',quantity:'8.000',section:''}],requestKey:randomUUID()};
+  const recipeSave=p=>request('/api/action',{type:'estimator_card_save',payload:p},cookie);
+  assert.equal((await request('/api/action',{type:'estimator_card_save',payload:recipe})).status,401);
+  const savedRecipe=await recipeSave(recipe);assert.equal(savedRecipe.status,200,savedRecipe.body.error);
+  assert.equal((await recipeSave(recipe)).body.deduplicated,true);
+  assert.equal((await recipeSave({...recipe,requestKey:randomUUID()})).status,409);
+  const afterRecipe=await request('/api/estimator/cards',undefined,cookie);
+  assert.equal(afterRecipe.body.heatingRecipes.find(x=>x.cardKey===base.cardKey).materials[0].quantity,'8.000');
+  const {calculateHeatingDraft}=await import('../public/estimate-heating-draft.mjs');
+  assert.equal(calculateHeatingDraft({tariff:'ECONOM',collectors:[{outlets:8}],heatingRecipes:afterRecipe.body.heatingRecipes}).materials[0].quantity,8);
+  assert.equal(calculateHeatingDraft({tariff:'ECONOM',collectors:[{outlets:8}]}).materials[0].quantity,6);
+  const reset=await request('/api/action',{type:'estimator_card_reset',payload:{cardKey:base.cardKey,revision:savedRecipe.body.revision,requestKey:randomUUID()}},cookie);
+  assert.equal(reset.status,200,reset.body.error);
+  const restored=await request('/api/estimator/cards',undefined,cookie);
+  assert.equal(restored.body.heatingRecipes.find(x=>x.cardKey===base.cardKey).materials.length,6);
+  assert.deepEqual((await request('/api/estimates?leadId='+lead.id,undefined,cookie)).body.calculationBatches,[JSON.parse(JSON.stringify(batch))]);
+  console.log('HEATING_RECIPE_EXISTING_WRITER_HTTP_PG_EDIT_REPLAY_RESET_HISTORY_PASS');
  }
 
  // CRM26A — immutable old Google LeadTransfers archive. Fake source rows, disposable PostgreSQL only.
@@ -3903,6 +4031,26 @@ try{
   console.log('CRM_WON_ORDER_WIZARD_PG_ATOMIC_OBJECT_ORDER_FOREIGN_PARENT_REPLAY_ROLLBACK_PLAN_PASS');
  }
 
+ // Exact heating service packet; after other tests so new catalog entries cannot influence fixtures.
+ {
+ const packet=JSON.parse(readFileSync(new URL('../docs/product/heating-v1/services-create-candidate.json',import.meta.url),'utf8'));
+ assert.equal(packet.rows.length,2);
+ const pp='/api/masters/services/import/preview',cp='/api/masters/services/import/confirm';
+ const serviceRows=async()=>(await database.query('SELECT * FROM public.mvp_services_catalog ORDER BY service_id')).rows;
+ const old=await serviceRows();
+ const pv=await request(pp,{packet},cookie);assert.equal(pv.status,200,pv.body.error);
+ assert.deepEqual(pv.body.rows.map(x=>x.status),['new','new']);
+ assert.deepEqual(await serviceRows(),old);
+ const confirm={packet,previewDigest:pv.body.previewDigest,selected:[0,1]};
+ const saved=await request(cp,confirm,cookie);assert.equal(saved.status,200,saved.body.error);assert.equal(saved.body.receipt.count,2);
+ const rows=await serviceRows(),byId=new Map(rows.map(x=>[x.service_id,x]));
+ assert.equal(rows.length,old.length+2);
+ for(const x of old)assert.deepEqual(byId.get(x.service_id),x);
+ for(const x of packet.rows)assert.equal(rows.filter(y=>y.service_name===x.serviceName&&y.category===x.category&&y.default_unit===x.defaultUnit&&y.action_code===x.actionCode&&y.status==='active').length,1,x.serviceName);
+ assert.deepEqual((await request(cp,confirm,cookie)).body,saved.body);
+ assert.deepEqual(await serviceRows(),rows);
+ console.log('HEATING_EXACT_SERVICE_PACKET_2_HTTP_PG_IMPORT_REPLAY_LEGACY_PARITY_PASS');
+ }
  console.log('DISPOSABLE_REAL_POSTGRES_AUTH_HTTP_E2E_PASS');
 }finally{
  if(server){server.kill('SIGTERM');await sleep(150);}

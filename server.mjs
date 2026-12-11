@@ -21,9 +21,12 @@ import {estimateRead,estimateDraftAction} from './estimate-drafts.mjs';
 import {estimatorBridgeRead,estimatorBridgeAction} from './estimate-service-links.mjs';
 import {estimateAcceptHandoff} from './estimate-handoff.mjs';
 import {estimatorCardsRead,estimatorCardAction} from './estimator-cards.mjs';
+import {cardRecipeImport} from './card-recipe-bulk-import.mjs';
 import {estimatorPricebookRead,estimatorPricebookAction} from './estimator-pricebook.mjs';
 import {materialCatalogPage,materialCatalogDetail,materialCatalogLookup} from './material-catalog-read.mjs';
 import {commitMaterialPurchase} from './material-catalog-purchase.mjs';
+import {receiptImport} from './receipt-import.mjs';
+import {materialPricesRead,materialPricesImport} from './material-reference-prices.mjs';
 import {materialCatalogAction,materialCatalogBulkImport} from './material-catalog-actions.mjs';
 import {createLeadForExistingClient} from './crm-lead-intake.mjs';
 import {readFileSync} from 'node:fs';
@@ -77,7 +80,7 @@ import {validateFinanceB15ServerDraft,FinanceB15DraftError} from './domains/fina
 import {financeCsrfForValidatedSession,verifyFinanceCsrfForValidatedSession} from './domains/finance/finance-session-csrf.mjs';
 import {financeB12CutoverReadiness,FinanceB12ReadinessError} from './domains/finance/finance-cutover-readiness.mjs';
 import {referenceCatalogPage,ReferenceCatalogError} from './service-reference.mjs';
-import {servicesCatalogRead,servicesCatalogSave} from './services-catalog.mjs';
+import {servicesCatalogRead,servicesCatalogSave,servicesBulkImport} from './services-catalog.mjs';
 import {masterPricesRead,masterPriceSave} from './master-prices.mjs';
 
 const isolatedCiDatabase = process.env.NODE_ENV==='test' && process.env.MVP_DATABASE_SSL==='disable';
@@ -93,6 +96,7 @@ const files = {
  '/knowledge.js': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/knowledge.js',import.meta.url))],
  '/knowledge.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/knowledge.css',import.meta.url))],
  '/estimate-plumbing.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-plumbing.mjs',import.meta.url))],
+ '/estimate-material-pricing.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-material-pricing.mjs',import.meta.url))],
  '/estimate-pricebook.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-pricebook.mjs',import.meta.url))],
  '/material-catalog-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-view.mjs',import.meta.url))],
  '/material-catalog-owner-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-owner-view.mjs',import.meta.url))],
@@ -166,6 +170,9 @@ const files = {
  '/order-close-preview-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/order-close-preview-view.mjs',import.meta.url))],
  '/native-close-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/native-order-close-view.mjs',import.meta.url))],
  '/a1.js': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/a1.js',import.meta.url))],
+ '/estimate-heating-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-heating-view.mjs',import.meta.url))],
+ '/estimate-combined-projection.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-combined-projection.mjs',import.meta.url))],
+ '/estimate-heating-draft.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-heating-draft.mjs',import.meta.url))],
  '/style.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/style.css',import.meta.url))],
  '/manifest.webmanifest': ['application/manifest+json; charset=utf-8',readFileSync(new URL('./public/manifest.webmanifest',import.meta.url))],
  '/sw.js': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/sw.js',import.meta.url))],
@@ -782,10 +789,23 @@ async function handler(req,res){
     return json(res,200,{...signals,history});
    }
    if(pathname==='/api/estimates'&&req.method==='GET')return json(res,200,await estimateRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));
-   if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError}));
+   if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError,referencePricing:new URL(req.url,'http://localhost').searchParams.get('materialPrices')==='1'}));
+   if(req.method==='POST'&&['/api/estimator/cards/recipes/import/preview','/api/estimator/cards/recipes/import/confirm'].includes(pathname)){
+    if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    req.setEncoding('utf8');const body=await readBody(req,140000);
+    return json(res,200,await cardRecipeImport({pool,body,mode:pathname.endsWith('/confirm')?'confirm':'preview',authorizeOwner:()=>sessionValid(req),AppError}));
+   }
+   // Simple material reference prices; existing owner session and origin boundary.
+   if(pathname==='/api/estimator/material-prices'&&req.method==='GET')
+    return json(res,200,await materialPricesRead({pool,params:new URL(req.url,'http://localhost').searchParams,AppError}));
+   if(req.method==='POST'&&['/api/estimator/material-prices/import/preview','/api/estimator/material-prices/import/confirm'].includes(pathname)){
+    if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    req.setEncoding('utf8');const body=await readBody(req,140000);
+    return json(res,200,await materialPricesImport({pool,body,mode:pathname.endsWith('/confirm')?'confirm':'preview',authorizeOwner:()=>sessionValid(req),AppError}));
+   }
    // MAT-01: owner-only catalog reads and purchase registration; no automatic activation.
    if((req.method==='GET'&&['/api/estimator/materials','/api/estimator/materials/detail','/api/estimator/materials/lookup'].includes(pathname))||
-      (req.method==='POST'&&['/api/estimator/materials/purchase','/api/estimator/materials/action','/api/estimator/materials/import/preview','/api/estimator/materials/import/confirm'].includes(pathname))){
+      (req.method==='POST'&&['/api/estimator/materials/purchase','/api/estimator/materials/action','/api/estimator/materials/import/preview','/api/estimator/materials/import/confirm','/api/estimator/materials/receipts/import/preview','/api/estimator/materials/receipts/import/confirm'].includes(pathname))){
     try{
      const authorizeOwner=()=>sessionValid(req);
      if(req.method==='GET'){
@@ -798,6 +818,7 @@ async function handler(req,res){
      const bulk=pathname.includes('/import/');
      const body=await readBody(req,bulk?140000:500000);
      const actorId=await ownerLogin();
+     if(pathname.includes('/receipts/import/'))return json(res,200,await receiptImport({pool,authorizeOwner,actorId,mode:pathname.endsWith('/confirm')?'confirm':'preview',body}));
      if(bulk)return json(res,200,await materialCatalogBulkImport({pool,authorizeOwner,actorId,mode:pathname.endsWith('/confirm')?'confirm':'preview',body}));
      if(pathname.endsWith('/action'))return json(res,200,await materialCatalogAction({pool,authorizeOwner,actorId,requestKey:body.requestKey,type:body.type,payload:body.payload}));
      return json(res,200,await commitMaterialPurchase({pool,authorizeOwner,actorId,requestKey:body.requestKey,raw:body.payload}));
@@ -811,7 +832,7 @@ async function handler(req,res){
    if(pathname==='/api/estimator/service-bridges'&&req.method==='GET')return json(res,200,await estimatorBridgeRead({pool,url:new URL(req.url,'http://localhost'),AppError}));
    // Same canonical action with a bounded UTF-8 payload only for structured Estimate saves.
    if(pathname==='/api/estimates/save'&&req.method==='POST'){
-    req.setEncoding('utf8');const body=await readBody(req,100000);
+    req.setEncoding('utf8');const body=await readBody(req,3000000);
     if(body.type!=='estimate_save'||!body.payload||typeof body.payload!=='object'||Array.isArray(body.payload))throw new AppError(400,'Неверное сохранение сметы.');
     return json(res,200,await action('estimate_save',body.payload));
    }
@@ -828,6 +849,11 @@ async function handler(req,res){
     if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
     req.setEncoding('utf8');const body=await readBody(req,30000);
     return json(res,200,await masterPriceSave({pool,p:body.payload,key:body.requestKey,AppError}));
+   }
+   if(req.method==='POST'&&['/api/masters/services/import/preview','/api/masters/services/import/confirm'].includes(pathname)){
+    if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    req.setEncoding('utf8');const body=await readBody(req,140000);
+    return json(res,200,await servicesBulkImport({pool,body,mode:pathname.endsWith('/confirm')?'confirm':'preview',authorizeOwner:()=>sessionValid(req),AppError}));
    }
    // MS2: owner catalog; legacy reference remains unchanged.
    if(pathname==='/api/masters/services'&&req.method==='GET')return json(res,200,await servicesCatalogRead({pool,url:new URL(req.url,'http://localhost'),AppError}));

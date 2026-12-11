@@ -3,14 +3,14 @@
 **Scope:** VBOS Clean only. Initial checkpoint 2026-12-04; documentation candidate until adopted. This is a navigation and continuity record, not a second governance authority, release register, or task authorization. Universal management rules are shared through APPs; business rules, architecture, research, decisions and lessons belong to this repository. Do not import another application's business rules.
 
 ## Start here
-- [Local AGENTS](../../AGENTS.md), [local governance](../../PROJECT_GOVERNANCE.md), [execution gate](../../CODEX_USER_GATE.md), locally adopted [universal v1.1.0](../governance/VAHRAM_APP_UNIVERSAL_GOVERNANCE_v1.1.0.md) and [bounded contract](../governance/BOUNDED_CHAT_WORK_CONTRACT_v1.1.0.md). A newer central version is not automatically adopted.
+- [Local AGENTS](../../AGENTS.md), [local governance](../../PROJECT_GOVERNANCE.md), [execution gate](../../CODEX_USER_GATE.md), locally adopted [universal v1.1.0](../governance/VAHRAM_APP_UNIVERSAL_GOVERNANCE_v1.1.0.md) and [bounded contract](../governance/BOUNDED_CHAT_WORK_CONTRACT_v1.1.0.md). A newer central version is not automatically adopted. The accepted named amendment and local profile are pinned in PROJECT_GOVERNANCE.md.
 - [Capability and migration register](VBOS_CLEAN_ACCEPTANCE_MIGRATION_REGISTER_20261116.md) is a dated historical checkpoint; [README](../../README.md) and existing Build Packets contain domain contracts. Current exact source, deployment, authority and acceptance receipts supersede dated snapshots where proven. Do not infer current PROD from historical TEST.
 - [APPs common governance](https://github.com/VahramSargsyan/vbos-app/tree/main/docs/governance) supplies common management principles and navigation, not VBOS Clean-specific runtime decisions. Respect local adoption and in-flight gates.
 
 ## Local decision index
 | Decision / scope | Source / status |
 |---|---|
-| Maintain standalone PostgreSQL/Node application; preserve stable main, canonical data, original legacy, separate TEST and explicit PROD gate | Local AGENTS and PROJECT_GOVERNANCE; actual local authority applies. |
+| Maintain standalone PostgreSQL/Node application; preserve accepted source, canonical data, original legacy and protected working-release gate under SINGLE_OWNER_RISK_BASED_RELEASE; separate hosted TEST when required | Local AGENTS and PROJECT_GOVERNANCE; actual local authority applies. |
 | Prefer ordinary ChatGPT Plus for everyday VBOS business operations; Work only where needed and authorized; additional spend $0 unless explicitly approved | [Owner goal and KPP continuation index](https://github.com/VahramSargsyan/vbos-clean/pull/40#issuecomment-7409470707), AI-01 scope; do not treat as permission for a new task or PROD. |
 | Keep AI-01 CRM synthetic TEST separate from occupied Clean TEST and PROD; preserve single canonical writer, approval/digest/idempotency guards and revoke access | [Qualified CRM candidate and scope](https://github.com/VahramSargsyan/vbos-clean/pull/40#issuecomment-7403213374), [allocation evidence](https://github.com/VahramSargsyan/vbos-clean/pull/40#issuecomment-7403597251). |
 | Functional TEST, required security evidence, owner acceptance and PROD release are separate facts | [KPP continuation index](https://github.com/VahramSargsyan/vbos-clean/pull/40#issuecomment-7409470707); no mandatory gate waived. |

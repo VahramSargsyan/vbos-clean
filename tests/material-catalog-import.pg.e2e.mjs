@@ -1,3 +1,4 @@
+import {compileStandardMaterialPlan,standardTarget,standardManifestDigest,standardPacketDigest,standardProtectedObservationDigest,standardInventoryQuery,standardRowQuery,standardStructuralQuery} from '../scripts/mat01-standard-compiler.mjs';
 // Synthetic snapshot generated from frozen public recipe, not a legacy export.
 import assert from 'node:assert/strict';
 import {randomUUID,generateKeyPairSync,sign} from 'node:crypto';
@@ -10,6 +11,7 @@ import {syntheticConnectorTarget} from '../material-catalog-private-guard.mjs';
 import {materialCatalogAction} from '../material-catalog-actions.mjs';
 import {estimatorCardsRead,estimatorCardAction} from '../estimator-cards.mjs';
 import {calculatePlumbingEstimateBatch} from '../public/estimate-plumbing.mjs';
+import {calculatePlumbingEstimateBatch as calculateWithReferencePrices} from '../public/estimate-material-pricing.mjs';
 class ApiError extends Error{constructor(status,message){super(message);this.status=status;}}
 const url=new URL(process.env.MAT01_IMPORT_TEST_DATABASE_URL||'');
 if(url.hostname!=='127.0.0.1'||url.pathname!=='/vbos_material_ci'||url.protocol!=='postgresql:')throw Error('DISPOSABLE_ONLY');
@@ -191,9 +193,66 @@ async function qualifyConnector(){
   console.log('MAT01_CONNECTOR_SYNTHETIC_SINGLE_BATCH_ATOMIC_ROLLBACK_PARITY_REPLAY_NEGATIVES_PASS');
  }finally{await cp.end();}
 }
+
+async function qualifyStandard(){
+ const target=standardTarget('SYNTHETIC_STANDARD');
+ await pool.query('CREATE DATABASE '+target.database);
+ const u=new URL(url);u.pathname='/'+target.database;
+ const cp=new Pool({connectionString:u.toString(),ssl:false,max:1});
+ const sourceCommit=exactPrivateSource(),snap=structuredClone(snapshot);
+ snap.tables.EstimatorMaterials[0].notes="Synthetic ' quote \\ slash $mat01$ Unicode Հայերեն";
+ const packet={snapshot:snap,approval:approved(snap),importKey:randomUUID()};
+ const stable=v=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v!==null&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}':JSON.stringify(v);
+ assert.equal(standardPacketDigest(packet),privatePacketDigest(packet));
+ assert.equal(standardManifestDigest({a:'Հայերեն'}),privatePacketDigest({a:'Հայերեն'}));
+ const observe=async()=>{const c=await cp.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query("SET LOCAL TimeZone='UTC';SET LOCAL search_path=public,pg_catalog;SET LOCAL row_security=off");const rows=(await c.query(standardInventoryQuery())).rows,values=[];for(const r of rows)values.push((await c.query(standardRowQuery(r))).rows[0]);const schema=(await c.query(standardStructuralQuery())).rows[0].digest;const protectedSha256=standardProtectedObservationDigest(rows,values,schema);assert.equal(protectedSha256,await protectedState(c));return {rows,values,schema,protectedSha256};}finally{await c.query('ROLLBACK');c.release();}};
+ const manifestFor=(obs,p=packet)=>({version:1,mode:'SYNTHETIC_STANDARD',sourceCommit,packetSha256:standardPacketDigest(p),target,protectedSha256:obs.protectedSha256,recoveryReceiptSha256:'a'.repeat(64),fenceReceiptSha256:'b'.repeat(64),expiresAt:new Date(Date.now()+600000).toISOString()});
+ const compile=(obs,m=manifestFor(obs),p=packet,extra={})=>compileStandardMaterialPlan({packet:p,manifest:m,approvedManifestSha256:standardManifestDigest(m),sourceCommit,observations:obs,...extra});
+ const run=async(plan,dest=cp)=>{const c=await dest.connect();try{await c.query('BEGIN');let out;for(const sql of plan.sql_statements)out=await c.query(sql);await c.query('COMMIT');return out.rows[0].status;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
+ const lane=async()=>{const c=await cp.connect();try{return await materialLaneCount(c);}finally{c.release();}};
+ try{
+  await cp.query("CREATE TABLE public.mvp_masters_services_authority(id int PRIMARY KEY,phase text,master_snapshot_hash text,dependency_receipt_hash text); INSERT INTO public.mvp_masters_services_authority VALUES(1,'CLEAN','synthetic-ms6','synthetic-dependency'); CREATE TABLE public.mat01_protected_finance(id int PRIMARY KEY,amount numeric); INSERT INTO public.mat01_protected_finance VALUES(1,100); CREATE SEQUENCE public.mat01_protected_sequence START 9; SELECT nextval('public.mat01_protected_sequence')");
+  const base=await observe(),m=manifestFor(base);
+  assert.throws(()=>compile(base,m,packet,{approvedManifestSha256:'0'.repeat(64)}),/MANIFEST_APPROVAL/);
+  assert.throws(()=>compile(base,{...m,sourceCommit:'0'.repeat(40)}),/SOURCE/);
+  assert.throws(()=>compile(base,{...m,target:{...target,role:'other'}}),/TARGET/);
+  assert.throws(()=>compile(base,{...m,expiresAt:'2000-01-01T00:00:00.000Z'}),/EXPIRY/);
+  assert.throws(()=>compile(base,{...m,packetSha256:'0'.repeat(64)}),/PACKET_DIGEST/);
+  assert.throws(()=>compile({...base,schema:'0'.repeat(64)},m),/PROTECTED_DIGEST/);
+  const real={...packet,snapshot:{...snap,sourceSystem:'LEGACY_GOOGLE'}};
+  assert.throws(()=>compile(base,manifestFor(base,real),real),/SOURCE_KIND/);
+  assert.equal(await lane(),0);
+  await assert.rejects(run(compile(base,m),pool),/CONNECTOR_TARGET/);
+  await cp.query('UPDATE public.mat01_protected_finance SET amount=101');
+  await assert.rejects(run(compile(base,m)),/CONNECTOR_PROTECTED_DRIFT/);
+  assert.equal(await lane(),0);
+  await cp.query('UPDATE public.mat01_protected_finance SET amount=100');
+  await cp.query("CREATE FUNCTION public.mat01_standard_abort() RETURNS trigger LANGUAGE plpgsql AS $mat01$ BEGIN RAISE EXCEPTION 'SYNTHETIC_STANDARD_LATE_ABORT'; END $mat01$");
+  await cp.query("CREATE FUNCTION public.mat01_standard_inject() RETURNS event_trigger LANGUAGE plpgsql AS $mat01$ BEGIN EXECUTE 'CREATE TRIGGER mat01_standard_abort BEFORE INSERT ON public.mvp_material_imports FOR EACH ROW EXECUTE FUNCTION public.mat01_standard_abort()'; END $mat01$");
+  await cp.query("CREATE EVENT TRIGGER mat01_standard_inject ON ddl_command_end WHEN TAG IN ('CREATE VIEW') EXECUTE FUNCTION public.mat01_standard_inject()");
+  const bad=await observe();
+  await assert.rejects(run(compile(bad)),/SYNTHETIC_STANDARD_LATE_ABORT/);
+  assert.equal(await lane(),0);assert.equal((await observe()).protectedSha256,bad.protectedSha256);
+  await cp.query('DROP EVENT TRIGGER mat01_standard_inject; DROP FUNCTION public.mat01_standard_inject(); DROP FUNCTION public.mat01_standard_abort()');
+  const fresh=await observe(),approvedManifest=manifestFor(fresh),compiled=compile(fresh,approvedManifest);
+  assert.equal(await run(compiled),'IMPORTED');assert.equal(await run(compiled),'REPLAYED');
+  assert.equal((await observe()).protectedSha256,fresh.protectedSha256);
+  assert.equal((await cp.query('SELECT count(*)::int AS n FROM public.mvp_material_identities')).rows[0].n,29);
+  assert.equal((await cp.query('SELECT count(*)::int AS n FROM public.mvp_material_identities WHERE is_canonical')).rows[0].n,28);
+  assert.equal((await cp.query('SELECT count(*)::int AS n FROM public.mvp_material_source_refs')).rows[0].n,84);
+  assert.equal((await cp.query('SELECT phase FROM public.mvp_material_authority')).rows[0].phase,'BLOCKED');
+  const other={...packet,importKey:randomUUID()};
+  await assert.rejects(run(compile(fresh,manifestFor(fresh,other),other)),/REPLAY_PROOF/);
+  await cp.query("UPDATE public.mvp_material_identities SET legacy_record=jsonb_set(legacy_record,'{notes}','\"drift\"') WHERE material_id=$1",[snap.tables.EstimatorMaterials[0].materialId]);
+  await assert.rejects(run(compiled),/READBACK_FIELD/);
+  console.log('MAT01_STANDARD_CONNECTOR_ATOMIC_ROLLBACK_PARITY_REPLAY_NEGATIVES_PASS');
+ }finally{await cp.end();}
+}
+
 try{
  await qualifyGuarded();
  await qualifyConnector();
+ await qualifyStandard();
  const db=(await pool.query("SELECT current_database() AS db,(SELECT count(*)::int FROM pg_tables WHERE schemaname='public') AS n")).rows[0];
  assert.equal(db.db,'vbos_material_ci');assert.equal(db.n,0);
  const c=await pool.connect();try{await c.query("SET vbos.mat01_rehearsal='on'");await c.query(ddl);}finally{c.release();}
@@ -259,6 +318,21 @@ try{
   const a=calc(initial.items,key),b=calc([],key);
   assert.deepEqual(a.groups[0].lines,b.groups[0].lines);
  }
+ // Real PG17 reference price projection with canonical ID, exact unit and current revision.
+ await pool.query(readFileSync(new URL('../migrations/material_reference_prices_v1_CANDIDATE.sql',import.meta.url),'utf8'));
+ const identity=(await pool.query('SELECT material_id,name,base_unit FROM public.mvp_material_identities WHERE material_id=$1',[line.canonicalMaterialId])).rows[0];
+ const norm=s=>s.trim().normalize('NFC').toLowerCase().replace(/\s+/gu,' ');
+ await pool.query('INSERT INTO public.mvp_estimator_material_reference_prices(name,unit,name_key,unit_key,price_amd) VALUES($1,$2,$3,$4,600)',[identity.name,identity.base_unit,norm(identity.name),norm(identity.base_unit)]);
+ const pricedCards=await estimatorCardsRead({pool,AppError:ApiError,referencePricing:true});
+ assert.equal(pricedCards.materialQuotePrices[identity.material_id].priceAMD,'600');
+ const calculate=book=>calculateWithReferencePrices({tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,install:true}],cardCatalog:book.items,materialQuotePrices:book.materialQuotePrices});
+ const pricedOld=calculate(pricedCards);assert.ok(pricedOld.lines.some(x=>x.materialId===identity.material_id&&x.unitPriceAMD==='600'));
+ await pool.query('UPDATE public.mvp_estimator_material_reference_prices SET price_amd=700,revision=2');
+ assert.ok(calculate(await estimatorCardsRead({pool,AppError:ApiError,referencePricing:true})).lines.some(x=>x.materialId===identity.material_id&&x.unitPriceAMD==='700'));
+ assert.ok(pricedOld.lines.some(x=>x.materialId===identity.material_id&&x.unitPriceAMD==='600'));
+ await pool.query('UPDATE public.mvp_estimator_material_reference_prices SET price_amd=700.50,revision=3');
+ assert.equal((await estimatorCardsRead({pool,AppError:ApiError,referencePricing:true})).materialQuotePrices[identity.material_id],undefined);
+ console.log('MAT01_REFERENCE_PRICE_CANONICAL_ID_FRESH_SNAPSHOT_INTEGER_PG17_PASS');
  const historical=JSON.stringify(calc(initial.items,'WC'));
  // Seed an isolated saved-snapshot sentinel: catalog and recipe operations must not touch it.
  await pool.query("CREATE TABLE public.mat01_test_saved_estimate(id int PRIMARY KEY,snapshot jsonb); INSERT INTO public.mat01_test_saved_estimate VALUES(1,'{}')");

@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {buildMaterialIndex,normalizeMaterialLookup} from './material-catalog-contract.mjs';
 import {requirePrivateRelease,exactPrivateSource,syntheticTarget,verifyPrivatePermit,privatePacketDigest,openPrivatePool,privateMigrationBody,materialLaneCount,materialSchemaDigest,protectedState,requireCleanMarkers} from './material-catalog-private-guard.mjs';
+import {requireNativePolicy,openNativePool,nativeBoundary} from './material-catalog-native-policy.mjs';
 const fail=code=>{throw Error('MAT01_IMPORT_'+code);};
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -271,12 +272,18 @@ async function guardedPrivateImport({packet,permit,signature,publicKeyPem,target
  verifyPrivatePermit({packet,permit,signature,publicKeyPem,target,mode,sourceCommit});
  const p=prepareMaterialSnapshot(packet.snapshot,packet.approval);
  const pool=await openPrivatePool({connectionString,target,synthetic:mode==='SYNTHETIC_QUALIFICATION',neonReadToken});
+ return guardedMaterialTransaction({packet,permit,p,pool,target,sourceCommit,assertCommit:()=>verifyPrivatePermit({packet,permit,signature,publicKeyPem,target,mode,sourceCommit:exactPrivateSource()})});
+}
+// One canonical transaction, shared by the unchanged signed boundary and the
+// disabled-by-default native owner boundary. No separate seed/DDL writer.
+async function guardedMaterialTransaction({packet,permit,p,pool,target,sourceCommit,assertCommit,assertBoundary=null,extraProof={}}){
  let c;try{
   c=await pool.connect();
   await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
   await c.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='60s'; SET LOCAL TimeZone='UTC'; SET LOCAL search_path=public,pg_catalog; SET LOCAL row_security=off");
   const boundary=(await c.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS version")).rows[0];
   if(boundary.db!==target.database||boundary.version<170000||boundary.version>=180000)fail('PRIVATE_TARGET_DATABASE');
+  if(assertBoundary)await assertBoundary(c);
   await c.query('SELECT pg_advisory_xact_lock(20261203,1)');
   const before=await protectedState(c,{lock:true});
   if(before!==permit.protectedSha256)fail('PROTECTED_DRIFT');
@@ -290,14 +297,14 @@ async function guardedPrivateImport({packet,permit,signature,publicKeyPem,target
    if(old.length!==1||old[0].import_key!==packet.importKey.toLowerCase())fail('PRIVATE_TARGET_OCCUPIED');
   }
   const schema=await materialSchemaDigest(c);
-  const proof={packetSha256:privatePacketDigest(packet),sourceCommit,target,protectedSha256:before,recoveryReceiptSha256:permit.recoveryReceiptSha256,fenceReceiptSha256:permit.fenceReceiptSha256,schemaSha256:schema};
+  const proof={packetSha256:privatePacketDigest(packet),sourceCommit,target,protectedSha256:before,recoveryReceiptSha256:permit.recoveryReceiptSha256,fenceReceiptSha256:permit.fenceReceiptSha256,schemaSha256:schema,...extraProof};
   const result=await writePreparedMaterialRows(c,p,packet.importKey,proof);
   if(await protectedState(c)!==before||await materialSchemaDigest(c)!==schema)fail('PRIVATE_POSTFLIGHT_DRIFT');
   await requireCleanMarkers(c);
   const authority=(await c.query("SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1")).rows[0];
   if(authority?.phase!=='BLOCKED'||authority.snapshot_sha256!==p.checksum||authority.fence_receipt_sha256!==null)fail('PRIVATE_AUTHORITY_DRIFT');
   // Recheck signature/expiry immediately before the only commit.
-  verifyPrivatePermit({packet,permit,signature,publicKeyPem,target,mode,sourceCommit:exactPrivateSource()});
+  await assertCommit();
   await c.query('COMMIT');
   return {imported:result.imported,replayed:result.replayed,counts:result.counts,authority:'BLOCKED',protectedParity:true};
  }catch(e){if(c)await c.query('ROLLBACK').catch(()=>{});throw e;}
@@ -316,4 +323,40 @@ export async function executePrivateMaterialImport({packet,permit,signature,conn
   const code=typeof e?.message==='string'&&/^MAT01_(?:IMPORT|PRIVATE)_[A-Z0-9_]+$/.test(e.message)?e.message:'MAT01_PRIVATE_EXECUTION_FAILED_OR_UNKNOWN';
   throw Error(code);
  }
+}
+
+// Trusted server-only caller after one-shot native password confirmation.
+// The current native policy cannot admit any real target; signed release is unchanged.
+export async function executeNativeMaterialImport({packet,policy,connectionString,assertOwnerApproval}){
+ const current=requireNativePolicy(connectionString,policy);
+ if(packet.importKey!==current.m.importKey||(packet.snapshot?.sourceSystem==='SYNTHETIC')!==current.synthetic||!['SYNTHETIC','LEGACY_GOOGLE','LEGACY_SUPABASE'].includes(packet.snapshot?.sourceSystem)||typeof assertOwnerApproval!=='function')fail('NATIVE_SCOPE');
+ const packetDigest=privatePacketDigest(packet);
+ const check=()=>{
+  const next=requireNativePolicy(connectionString,current);
+  if(privatePacketDigest(packet)!==packetDigest||assertOwnerApproval(next,packetDigest)!==true)fail('NATIVE_APPROVAL');
+ };
+ check();
+ const p=prepareMaterialSnapshot(packet.snapshot,packet.approval);
+ const pool=openNativePool(connectionString,current);
+ return guardedMaterialTransaction({packet,permit:current.m,p,pool,target:current.m.target,sourceCommit:current.sourceCommit,assertBoundary:c=>nativeBoundary(c,current),assertCommit:check,extraProof:{nativeManifestSha256:current.manifestSha256,ownerConfirmation:'NATIVE_SUPERVISED_V1'}});
+}
+
+// Read-only receipt reconciliation; never re-enter DDL or INSERT on retry.
+export async function verifyNativeInstalled({packet,policy,connectionString}){
+ const current=requireNativePolicy(connectionString,policy);
+ if(packet.importKey!==current.m.importKey)fail('NATIVE_SCOPE');
+ const p=prepareMaterialSnapshot(packet.snapshot,packet.approval),pool=openNativePool(connectionString,current);
+ let c;try{
+  c=await pool.connect();await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  await c.query("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='60s'; SET LOCAL TimeZone='UTC'; SET LOCAL search_path=public,pg_catalog; SET LOCAL row_security=off");
+  await nativeBoundary(c,current);await requireCleanMarkers(c);
+  const rows=(await c.query('SELECT import_key::text,source_sha256,field_manifest FROM public.mvp_material_imports')).rows;
+  const proof=rows[0]?.field_manifest?.privateExecution;
+  const expected={packetSha256:privatePacketDigest(packet),sourceCommit:current.sourceCommit,target:current.m.target,protectedSha256:current.m.protectedSha256,recoveryReceiptSha256:current.m.recoveryReceiptSha256,fenceReceiptSha256:current.m.fenceReceiptSha256,schemaSha256:await materialSchemaDigest(c),nativeManifestSha256:current.manifestSha256,ownerConfirmation:'NATIVE_SUPERVISED_V1'};
+  const authority=(await c.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1')).rows[0];
+  if(rows.length!==1||rows[0].import_key!==packet.importKey||rows[0].source_sha256!==p.checksum||rows[0].field_manifest.approvalSha256!==p.authorityDigest||stable(proof)!==stable(expected)||authority?.phase!=='BLOCKED'||authority.snapshot_sha256!==p.checksum||authority.fence_receipt_sha256!==null)fail('NATIVE_RECEIPT_DRIFT');
+  await verifyRows(c,p);
+  if(await protectedState(c)!==current.m.protectedSha256)fail('NATIVE_PROTECTED_DRIFT');
+  await c.query('COMMIT');return {state:'installed',importKey:packet.importKey,authority:'BLOCKED',replayed:true,protectedParity:true,counts:{historical:29,canonical:28,refs:84}};
+ }catch(e){if(c)await c.query('ROLLBACK').catch(()=>{});throw e;}finally{if(c)c.release();await pool.end();}
 }

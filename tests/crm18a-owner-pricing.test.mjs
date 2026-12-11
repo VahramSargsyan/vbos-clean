@@ -8,6 +8,7 @@ import {
 } from '../public/estimate-plumbing.mjs';
 
 const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+const quantityHelper=ui.slice(ui.indexOf('function plumbingDisplayQuantity('),ui.indexOf('function plumbingCalculatorView(){'));
 const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
 const escape=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const demo=()=>calculatePlumbingEstimateBatch({
@@ -99,7 +100,7 @@ test('actual price editor markup stays inside collapsed summary, no automatic so
  const end=ui.indexOf('function plumbingCaptureQuotePrices(){',start);
  assert.ok(start>=0&&end>start);
  const result=demo(),mod={plumbingQuoteRows,plumbingApplyQuotePrices};
- const html=runInNewContext(ui.slice(start,end)+'\nplumbingPriceEditorMarkup(result);',{
+ const html=runInNewContext(quantityHelper+ui.slice(start,end)+'\nplumbingPriceEditorMarkup(result);',{
   result,plumbingWizard:{quotePrices:{},pricedResult:null},
   plumbingUI:{module:mod},esc:escape,estimateAMD:x=>String(x)+' AMD'
  });
@@ -157,4 +158,21 @@ test('price capture applies only owner quote inputs; result transfer uses verifi
  assert.match(ui,/estimateCaptureForm\(\)/);
  assert.match(ui,/estimate_save/);
  assert.doesNotMatch(ui.slice(start,end),/fetch\(|sendAction\(|pool\.query\(/);
+});
+
+
+test('new linked material reference prices populate estimates, manual override wins, missing remains blank',async()=>{
+ const {calculatePlumbingEstimateBatch,plumbingQuoteRows,plumbingApplyQuotePrices,summarizePlumbingEstimateBatch}=await import('../public/estimate-material-pricing.mjs');
+ const input={tariff:'ECONOM',cards:[{cardKey:'WC',quantity:2,install:true}],includeMaterials:true};
+ const unpriced=calculatePlumbingEstimateBatch(input),m=unpriced.lines.find(x=>x.kind==='MATERIAL');
+ const name=m.description.split(' · ').slice(1).join(' · '),id='MAT-2099-0001';
+ const catalog=[{cardKey:'WC',status:'active',sourceType:'SYSTEM',recipeMode:'SOURCE',supportsInstall:true,materials:[{name,unit:m.unit,quantity:String(Number(m.quantity)/2),canonicalMaterialId:id}]}];
+ const result=calculatePlumbingEstimateBatch({...input,cardCatalog:catalog,materialQuotePrices:{[id]:{unit:m.unit,priceAMD:'600',revision:1}}});
+ const row=result.lines.find(x=>x.materialId===id);assert.equal(row.unitPriceAMD,'600');assert.equal(row.priceMode,'MATERIAL_REFERENCE_PRICE');
+ assert.ok(result.lines.some(x=>x.kind==='MATERIAL'&&x.unitPriceAMD===''));
+ const summary=summarizePlumbingEstimateBatch(result);assert.equal(Number(summary.materialsKnownAMD),Number(row.quantity)*600);
+ const key=plumbingQuoteRows(result).materials.find(x=>x.key.includes(id)).key;
+ const overridden=plumbingApplyQuotePrices(result,{[key]:'700'});assert.equal(overridden.lines.find(x=>x.materialId===id).unitPriceAMD,'700');assert.equal(row.unitPriceAMD,'600');
+ const newer=calculatePlumbingEstimateBatch({...input,cardCatalog:catalog,materialQuotePrices:{[id]:{unit:m.unit,priceAMD:'800',revision:2}}});assert.equal(newer.lines.find(x=>x.materialId===id).unitPriceAMD,'800');assert.equal(row.unitPriceAMD,'600');
+ const wrong=calculatePlumbingEstimateBatch({...input,cardCatalog:catalog,materialQuotePrices:{[id]:{unit:'wrong',priceAMD:'800'}}});assert.equal(wrong.lines.find(x=>x.materialId===id).unitPriceAMD,'');
 });

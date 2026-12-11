@@ -13,3 +13,31 @@
 .ref-no-price{opacity:.7;font-size:.92rem}
 .ref-service-card small{opacity:.7}
 .ref-catalog [data-ref-more]{min-height:44px}
+
+/* Compact bulk selection and full-card material navigation; native keyboard controls retained. */
+.bulk-import-choice,html[data-theme] .bulk-import-choice{display:flex;align-items:center;gap:10px;margin:0;min-height:44px;cursor:pointer}
+.bulk-import-choice strong{min-width:0;overflow-wrap:anywhere}
+.bulk-import-choice input[type=checkbox],html[data-theme] .bulk-import-choice input[type=checkbox]{appearance:auto;display:block;flex:0 0 20px;width:20px;min-width:20px;max-width:20px;height:20px;min-height:20px;max-height:20px;padding:0;margin:0;accent-color:var(--accent,#2055a3);cursor:pointer}
+button.material-catalog-item,html[data-theme] button.material-catalog-item{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0;min-height:44px;padding:12px;text-align:left;background:var(--s1,#fff);border-color:var(--hairline,#d9e0e7);border-radius:12px;white-space:normal}
+.material-catalog-item-info{display:grid;gap:4px;min-width:0;flex:1;overflow-wrap:anywhere}
+.material-catalog-item-info strong{font-size:14px;line-height:1.35}
+.material-catalog-chevron{font-size:24px;line-height:1;flex:none;color:var(--muted,#657184)}
+
+/* Price import action is separate from the price list; schema help is opt-in. */
+.material-price-import{margin:12px 0 16px;padding:0;min-width:0}
+.material-price-import>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none;cursor:pointer;min-height:44px;padding:10px 12px;border:1px solid var(--accent,#2055a3);border-radius:12px;background:var(--s1,#fff);color:var(--accent,#2055a3);font-weight:600;box-sizing:border-box}
+.material-price-import>summary::-webkit-details-marker{display:none}
+.material-price-import>summary::after{content:'+';font-size:20px;line-height:1;flex:none}
+.material-price-import[open]>summary::after{content:'−'}
+.material-price-import[open]>summary{margin-bottom:12px}
+.material-price-import>input[type=file]{max-width:100%;min-width:0;box-sizing:border-box;margin-bottom:8px}
+.material-price-import>button{min-height:44px}
+.material-price-format{margin:8px 0 12px;padding:0;min-width:0}
+.material-price-format>summary{cursor:pointer;color:var(--muted,#657184);font-size:13px;min-height:32px;line-height:32px}
+.material-price-format pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;box-sizing:border-box}
+
+.material-universal-upload{width:100%;min-height:48px;font-weight:650}
+.material-universal-body:not([hidden]){display:grid;gap:10px;margin-top:12px;min-width:0}
+.material-universal-body>input[type=file]{max-width:100%;min-width:0;box-sizing:border-box}
+.material-universal-body h3{margin:8px 0}
+.material-universal-body .material-price-import{margin:0}

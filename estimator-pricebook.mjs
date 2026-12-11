@@ -1,10 +1,10 @@
 // EST-PRICES-01. Owner-only Estimate pricing authority, not Finance or Service MasterPrices.
 import {createHash} from 'node:crypto';
 import {listPlumbingItems} from './public/estimate-plumbing.mjs';
-import {DEFAULT_TARIFF_PROFILES} from './public/estimate-pricebook.mjs';
+import {DEFAULT_TARIFF_PROFILES,HEATING_RATE_RULES,isHeatingPriceAction} from './public/estimate-pricebook.mjs';
 
 const SYSTEM=new Set(listPlumbingItems().map(x=>x.cardKey));
-const ACTIONS=new Set(['WATER','SEWER','CHASING','FIXTURE_INSTALL']);
+const ACTIONS=new Set(['WATER','SEWER','CHASING','FIXTURE_INSTALL',...HEATING_RATE_RULES.map(x=>x.actionType)]);
 const TARIFFS=new Set(['ECONOM','STANDARD_PLUS','VIP']);
 const bad=(AppError,status,text)=>{throw new AppError(status,text);};
 const money=(raw,label,AppError)=>{
@@ -30,13 +30,18 @@ const readProfile=r=>({tariffCode:r.tariff_code,multiplier:Number(r.multiplier),
 const readRule=r=>({scopeType:r.scope_type,actionType:r.action_type,cardKey:r.card_key,
  economyBaseAMD:r.economy_base_amd,standardFloorAMD:r.standard_floor_amd,
  vipFloorAMD:r.vip_floor_amd,revision:r.revision});
+async function heatingPricingReady(db){
+ const r=await db.query("SELECT count(*)::int AS n FROM pg_constraint WHERE conrelid=to_regclass('public.mvp_estimator_price_rules') AND convalidated AND conname IN ('estimator_price_scope_heating_v1','estimator_price_action_heating_v1')");
+ return Number(r.rows[0]?.n)===2;
+}
 export async function estimatorPricebookRead({pool,AppError}){
  try{
-  const [p,r]=await Promise.all([
+  const [p,r,heatingReady,combinedGate]=await Promise.all([
    pool.query('SELECT tariff_code,multiplier,rounding_step,revision FROM public.mvp_estimator_tariff_profiles'),
-   pool.query('SELECT scope_type,action_type,card_key,economy_base_amd,standard_floor_amd,vip_floor_amd,revision FROM public.mvp_estimator_price_rules ORDER BY scope_type,action_type,card_key LIMIT 1000')
+   pool.query('SELECT scope_type,action_type,card_key,economy_base_amd,standard_floor_amd,vip_floor_amd,revision FROM public.mvp_estimator_price_rules ORDER BY scope_type,action_type,card_key LIMIT 1000'),heatingPricingReady(pool),
+   pool.query("SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.mvp_estimate_lines') AND conname='mvp_estimate_line_context_heating_v1' AND convalidated")
   ]);
-  return {ready:true,version:'EST_PRICES_01',
+  return {ready:true,version:'EST_PRICES_01',heatingPricingReady:heatingReady,combinedEstimateReady:heatingReady&&combinedGate.rows.length===1,
    profiles:Object.values(DEFAULT_TARIFF_PROFILES).map(x=>{
     const stored=p.rows.find(y=>y.tariff_code===x.tariffCode);
     return stored?readProfile(stored):{...x};
@@ -70,6 +75,7 @@ function normalize(type,p,AppError){
  const cardKey=scopeType==='CARD_ACTION'?String(p?.cardKey||'').trim().toUpperCase():'';
  if(scopeType==='CARD_ACTION'&&!cardKey)bad(AppError,400,'Выбери карточку для цены установки.');
  if(cardKey.length>64)bad(AppError,400,'Код карточки слишком длинный.');
+ if(isHeatingPriceAction(actionType)&&String(p?.cardKey??'')!=='')bad(AppError,400,'Цена отопления не привязана к сантехнической карточке.');
  const economyBaseAMD=money(p?.economyBaseAMD,'Economy база',AppError);
  const standardFloorAMD=money(p?.standardFloorAMD,'Standard+ минимум',AppError);
  const vipFloorAMD=money(p?.vipFloorAMD,'VIP минимум',AppError);
@@ -83,6 +89,7 @@ export async function estimatorPricebookAction({pool,type,p,key,AppError}){
  const payload=normalize(type,p,AppError),hash=sha({type,payload}),db=await pool.connect();
  try{
   await db.query('BEGIN');
+  if(type==='estimator_price_save'&&isHeatingPriceAction(payload.actionType)&&!await heatingPricingReady(db))bad(AppError,503,'Прайс отопления ещё не установлен.');
   const claim=await db.query('INSERT INTO public.mvp_estimator_price_requests(request_key,action,payload_sha256) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING request_key',[key,type,hash]);
   if(!claim.rowCount){
    const prior=(await db.query('SELECT action,payload_sha256,response FROM public.mvp_estimator_price_requests WHERE request_key=$1',[key])).rows[0];

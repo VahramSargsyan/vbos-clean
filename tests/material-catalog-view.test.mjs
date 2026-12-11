@@ -18,3 +18,12 @@ test('detail exposes historic links and exact acquisition price ratio without ma
  assert.match(html,/12 \/ 6 AMD \/ шт/);assert.match(html,/не актуальный рыночный прайс/);assert.match(html,/data-mat-detail-more/);
  assert.ok(!html.includes('<script>'));
 });
+
+test('material card is one native keyboard-accessible button with no separate open control',()=>{
+ const html=materialCatalogMarkup({authority:'CLEAN',loaded:true,items:[m]});
+ assert.match(html,/<button type="button" class="material-catalog-item" data-mat-open="MAT-2099-0001"><span class="material-catalog-item-info">/);
+ assert.match(html,/class="material-catalog-chevron" aria-hidden="true"/);
+ assert.equal((html.match(/data-mat-open=/g)||[]).length,1);
+ assert.doesNotMatch(html,/>Открыть<|<script>/);
+ assert.match(materialCatalogMarkup({authority:'CLEAN',loading:true,items:[m]}),/data-mat-open="MAT-2099-0001" disabled/);
+});

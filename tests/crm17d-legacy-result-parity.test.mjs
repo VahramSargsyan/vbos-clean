@@ -7,6 +7,7 @@ import {
 } from '../public/estimate-plumbing.mjs';
 
 const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+const quantityHelper=ui.slice(ui.indexOf('function plumbingDisplayQuantity('),ui.indexOf('function plumbingCalculatorView(){'));
 const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
 const legacy=readFileSync(new URL('./fixtures/legacy/EstimatorResultCardsMaterialsPatch_v1_5_6.snippets.txt',import.meta.url),'utf8');
 const htmlEscape=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -59,7 +60,7 @@ test('real Estimator stage 3 renders legacy summary first, collapsed per-card ro
  const start=ui.indexOf('function plumbingWizardMarkup(){');
  const end=ui.indexOf('function plumbingCaptureSelection(){',start);
  assert.ok(start>=0&&end>start);
- const markup=runInNewContext(ui.slice(start,end)+'\nplumbingWizardMarkup();',{
+ const markup=runInNewContext(quantityHelper+ui.slice(start,end)+'\nplumbingWizardMarkup();',{
   plumbingUI:{module:{listPlumbingItems,summarizePlumbingEstimateBatch}},
   plumbingWizard:{step:3,preview:result},
   estimateUI:{editor:{lines:[]}},
@@ -111,4 +112,15 @@ test('compact controls responsive, no legacy global price authority adopted',()=
  const summary=summarizePlumbingEstimateBatch(empty);
  assert.equal(summary.materialPositions,0);
  assert.equal(summary.groups[0].unpricedWorkLines>=0,true);
+});
+
+
+test('preview quantity formatting removes trailing zeros and displays at most one decimal without modifying quantities',()=>{
+ const format=runInNewContext(quantityHelper+'\nplumbingDisplayQuantity;');
+ for(const [value,expected] of [['16.000','16'],['3.000','3'],['2.500','2,5'],['0.500','0,5'],['1.250','≈1,3'],['0.001','≈0']])assert.equal(format(value),expected);
+ const result=demo(),before=JSON.stringify(result);
+ const start=ui.indexOf('function plumbingWizardMarkup(){'),end=ui.indexOf('function plumbingCaptureSelection(){',start);
+ const markup=runInNewContext(quantityHelper+ui.slice(start,end)+'\nplumbingWizardMarkup();',{plumbingUI:{module:{listPlumbingItems,summarizePlumbingEstimateBatch}},plumbingWizard:{step:3,preview:result},estimateUI:{editor:{lines:[]}},plumbingPriceEditorMarkup:()=>'',esc:htmlEscape,estimateAMD:String});
+ assert.doesNotMatch(markup,/\d+\.\d{3} (?:шт|м|точка)/u);
+ assert.equal(JSON.stringify(result),before);
 });
