@@ -323,6 +323,42 @@ jobs:
            await db.query('BEGIN');try{await db.query("SET LOCAL vbos.estimator_capacity_migration='on'");await db.query(migration('estimator_capacity_500_baxi_pending_v1_CANDIDATE.sql'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
            assert.deepEqual(await fingerprint(),beforeMigration);
            console.log('RECOVERY_INITIAL_ROWS_AND_SEQUENCES_MIGRATION_PARITY_PASS');
+           // Disposable fixture only: frozen recipe identities plus exact owner-approved heating bindings.
+           const {sourceRecipeRows}=await import('../material-catalog-import.mjs');
+           const bindings=[
+            ['Угольник 20×20 90°','0019','Угольник Ø20 90°','шт'],
+            ['Угольник 20×20 45°','0047','Угольник 20 20 45°','шт'],
+            ['Угольник 25×25 90°','0050','Угольник 25 25 90°','шт'],
+            ['Угольник 25×25 45°','0051','Угольник 25 25 45°','шт'],
+            ['Тройник 25×25×25','0043','Тройник 25 25 25','шт'],
+            ['Тройник 25×20×25','0044','Тройник 25 20 25','шт'],
+            ['Труба 20','0005','Труба Ø20','м'],
+            ['Переход 25×20','0045','Переход 25 20 ППР','шт'],
+            ['Прямой переход 20×20 ППР–НР','0042','Переход 20 20 ППР НР','шт'],
+            ['Переход 20×20 ППР–НР','0042','Переход 20 20 ППР НР','шт'],
+            ['Прямой переход 25×25 ППР–НР','0049','Переход 25 25 ППР НР','шт'],
+            ['Фильтр 20','0024','Фильтр Ø20','шт'],
+            ["Труба 25","0052","Труба 25 ППР Henco с фольгой","м"],
+            ["Фильтр 25","0057","Фильтр 25 25 ВР ВР","шт"],
+            ["Вентиль 20×20 ВР–ВР","0023","Вентиль Ø20 ВР","шт"],
+            ["Вентиль 25×25 ВР–ВР","0056","Вентиль джакомини 25 25 ВР ВР","шт"],
+            ["Комплект радиатора","0068","Комплект крепления радиаторов 20","шт"],
+            ["Американка 20×20 ППР–ВР гайковая","0027","Американка Ø20","шт"],
+            ["Американка 25×25 ППР–ВР гайковая","0030","Американка 25 25 ППР ВР","шт"]
+           ];
+           const identities=new Map();
+           for(const [,suffix,name,unit] of bindings)identities.set(JSON.stringify([name,unit]),'MAT-2026-'+suffix);
+           for(const [key,id] of identities){const [name,unit]=JSON.parse(key);await db.query("INSERT INTO public.mvp_material_identities(material_id,name,base_unit,status,origin) VALUES($1,$2,$3,'active','SYNTHETIC_CI')",[id,name,unit]);}
+           let index=0;
+           for(const row of sourceRecipeRows()){
+            const key=JSON.stringify([row.name,row.unit]);let id=identities.get(key);
+            if(!id){id='MAT-2099-'+String(1000+identities.size);identities.set(key,id);await db.query("INSERT INTO public.mvp_material_identities(material_id,name,base_unit,status,origin) VALUES($1,$2,$3,'active','SYNTHETIC_CI')",[id,row.name,row.unit]);}
+            const ref='CI:'+ ++index;
+            await db.query("INSERT INTO public.mvp_material_source_refs(ref_id,material_id,base_unit,original_card_key,card_key,source_line_id,original_name,section,quantity,recipe_blob) VALUES($1,$2,$3,$4,$4,$1,$5,$6,$7,$8)",[ref,id,row.unit,row.cardKey,row.name,row.section,row.quantity,'aaf74d00f5beff8861aeef668aab96d494b3b5a2']);
+           }
+           assert.equal(index,84);
+           await db.query("INSERT INTO public.mvp_material_sequences(year,last_value) VALUES(2026,68) ON CONFLICT(year) DO UPDATE SET last_value=greatest(mvp_material_sequences.last_value,68)");
+           console.log('SYNTHETIC_FROZEN_RECIPE_LINKS_84_PASS');
            const materials=await importPacket('materials',JSON.parse(read('docs/product/heating-v1/materials-create-candidate.json')),22,'public.mvp_material_identities','material_id');
            const newServices=await importPacket('services',JSON.parse(read('docs/product/heating-v1/services-create-candidate.json')),2,'public.mvp_services_catalog','service_id');
            console.log('RECOVERY_SAME_DB_EXACT_22_MATERIAL_2_SERVICE_HTTP_IMPORT_PASS');
@@ -368,7 +404,7 @@ jobs:
             await selectAll('ECONOM',false);page.once('dialog',d=>d.accept());await page.locator('[data-pw-new]').click();
             await selectAll('VIP',false);page.once('dialog',d=>d.accept());await page.locator('[data-pw-new]').click();
             const expected=await selectAll('STANDARD_PLUS',true);
-            assert.ok(await page.locator('[data-combined-add]').isEnabled());
+            assert.ok(await page.locator('[data-combined-add]').isEnabled(),await page.locator('#combinedQuoteEditor').innerText());
             assert.match(await page.locator('#combinedQuoteEditor').innerText(),/Адаптер \(уточнить\)/);
             assert.match(await page.locator('#combinedQuoteEditor').innerText(),/Вилка для котла/);
             await page.locator('[name="confirmFromPrices"]').check();
@@ -391,7 +427,7 @@ jobs:
             assert.equal(Number(actual.body.totals.knownTotalAMD),Number(batch.inputSnapshot.totals.totalAMD)+1000);
             assert.equal(actual.body.lines.length,rows.length+1);
             assert.ok(actual.body.lines.length>50&&actual.body.lines.length<=500);
-            for(const r of pending){const line=actual.body.lines.find(l=>l.calculation?.quoteKey===r.quoteKey);assert.ok(line);assert.equal(line.description,r.description);assert.equal(line.unitPriceAMD,null);assert.equal(line.calculation.materialMapping,undefined);}
+            for(const r of pending){const line=actual.body.lines.find(l=>l.calculation?.quoteKey===r.quoteKey);assert.ok(line);assert.equal(line.description,r.description);assert.equal(line.unitPriceAMD,null);assert.equal(line.priceSource,'UNPRICED');assert.equal(line.calculation.materialMapping,undefined);}
             assert.equal(actual.body.lines.find(x=>x.lineKey===oldLine.lineKey).unitPriceAMD,'1000');
             console.log('ALL_CARDS_STANDARD_PLUS_FULL_BOM_SAVE_PASS '+actual.body.totals.knownTotalAMD);
             await nav();if(!await page.locator('details.estimator-lead-chooser').evaluate(x=>x.open))await page.locator('details.estimator-lead-chooser > summary').click();await page.locator('#estimatorLeadId').selectOption(leadId);await page.locator('[data-estimator-bind]').click();
