@@ -44,8 +44,9 @@ function duplicateError(matches,AppError){
  * Existing request_key create idempotency and optimistic update revision remain.
  * Advisory lock is taken BEFORE candidate scan and mutation in one transaction.
  */
-export async function guardedClientAction({
- pool,type,p,key,uuid,safeRevision,requireText,optText,allow,AppError
+// Caller-owned transaction for the isolated AI-01 receipt; the regular UI still owns its transaction below.
+export async function guardedClientActionInTransaction({
+ client,type,p,key,uuid,safeRevision,requireText,optText,allow,AppError,strictNew=false
 }){
  if(type!=='client_create'&&type!=='client_update')
   throw new AppError(404,'Неизвестная операция клиента.');
@@ -54,9 +55,7 @@ export async function guardedClientAction({
   updateFields({p,requireText,optText,allow});
  const id=creating?null:uuid(p.id);
  const revision=creating?null:safeRevision(p.revision);
- const client=await pool.connect();
- try{
-  await client.query('BEGIN');
+  if(strictNew&&!creating)throw new AppError(400,'AI01_CREATE_ONLY');
   const phone=(await client.query(
    'SELECT public.mvp_crm_phone_canonical($1::text) AS normalized',[input.phone]
   )).rows[0]?.normalized||'';
@@ -67,7 +66,7 @@ export async function guardedClientAction({
    const previous=await client.query(
     'SELECT * FROM public.mvp_clients WHERE request_key=$1 FOR UPDATE',[key]);
    if(previous.rows.length){
-    await client.query('COMMIT');
+    if(strictNew)throw new AppError(409,'AI01_REQUEST_KEY_COLLISION');
     return {saved:true,item:previous.rows[0],deduplicatedRequest:true};
    }
   }
@@ -97,7 +96,8 @@ export async function guardedClientAction({
    result=await client.query(
     'INSERT INTO public.mvp_clients(request_key,name,phone,notes,email,address,status,client_tier,referral_status,client_label_note) '+
     'VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) '+
-    'ON CONFLICT(request_key) DO UPDATE SET request_key=EXCLUDED.request_key RETURNING *',
+    (strictNew?'ON CONFLICT(request_key) DO NOTHING RETURNING *':
+     'ON CONFLICT(request_key) DO UPDATE SET request_key=EXCLUDED.request_key RETURNING *'),
     [key,input.name,input.phone,input.notes,input.email,input.address,
      input.status,input.clientTier,input.referralStatus,input.clientLabelNote]);
   }else{
@@ -112,8 +112,16 @@ export async function guardedClientAction({
   }
   if(result.rows.length!==1)
    throw new AppError(409,'Карточка клиента изменилась. Обнови экран.');
-  await client.query('COMMIT');
   return {saved:true,item:result.rows[0]};
+}
+// Existing UI path: transaction, rollback and connection lifecycle unchanged.
+export async function guardedClientAction({pool,...args}){
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const result=await guardedClientActionInTransaction({...args,client,strictNew:false});
+  await client.query('COMMIT');
+  return result;
  }catch(error){
   await client.query('ROLLBACK').catch(()=>{});
   throw error;

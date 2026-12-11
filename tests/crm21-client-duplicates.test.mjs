@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {guardedClientAction} from '../crm-client-duplicates.mjs';
+import {guardedClientAction,guardedClientActionInTransaction} from '../crm-client-duplicates.mjs';
 
 const legacy=readFileSync(new URL('./fixtures/legacy/CrmService.snippets.txt',import.meta.url),'utf8');
 const server=readFileSync(new URL('../server.mjs',import.meta.url),'utf8');
@@ -107,4 +107,18 @@ test('Client UI warns before save, offers explicit open, does not pretend loaded
  assert.match(ui,/Сервер проверит всю базу/);
  assert.match(ui,/crmPhoneKey\(x\.phone\)===normalized/);
  assert.match(ui,/x\.status!=='archived'/);
+});
+
+test('caller-owned strict create leaves transaction and connection under caller control',async()=>{
+ const db=fakePool(),client=await db.pool.connect();
+ const res=await guardedClientActionInTransaction({client,type:'client_create',p:{name:'Synthetic',phone:'094111222'},key:'strict-key',...context,strictNew:true});
+ assert.equal(res.saved,true);
+ assert.equal(db.actions.some(x=>['BEGIN','COMMIT','ROLLBACK','RELEASE'].includes(x.sql)),false);
+ assert.match(db.actions.find(x=>x.sql.startsWith('INSERT INTO public.mvp_clients')).sql,/ON CONFLICT\(request_key\) DO NOTHING RETURNING/);
+});
+test('strict caller rejects existing key and update without mutation',async()=>{
+ const db=fakePool({previous:[{id:'existing'}]}),client=await db.pool.connect();
+ await assert.rejects(()=>guardedClientActionInTransaction({client,type:'client_create',p:{name:'Synthetic'},key:'same-key',...context,strictNew:true}),e=>e.status===409);
+ await assert.rejects(()=>guardedClientActionInTransaction({client,type:'client_update',p:{name:'Synthetic',id:'existing',revision:1},key:'same-key',...context,strictNew:true}),e=>e.status===400);
+ assert.equal(db.actions.some(x=>/^(INSERT|UPDATE)/.test(x.sql)),false);
 });
