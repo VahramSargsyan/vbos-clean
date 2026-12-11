@@ -3,7 +3,7 @@ name: Estimator final UX exact browser PG17
 on:
   push:
     branches: [feature/receipt-import-v1-20261206]
-    paths: [.github/workflows/estimator-final-ux-20261209.yml]
+    paths: [.github/workflows/estimator-final-ux-20261209.yml, migrations/estimator_capacity_500_baxi_pending_v1_CANDIDATE.sql]
 permissions:
   contents: read
 jobs:
@@ -317,6 +317,8 @@ jobs:
            const baseline=await save(seed);assert.equal(baseline.status,200,baseline.body.error);assert.equal(baseline.body.totals.knownTotalAMD,'1000.000');
            const beforeMigration=await fingerprint();
            await db.query('BEGIN');try{await db.query(migration('estimator_heating_v1_CANDIDATE_TEST_ONLY.sql'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
+           assert.deepEqual(await fingerprint(),beforeMigration);
+           await db.query('BEGIN');try{await db.query("SET LOCAL vbos.estimator_capacity_migration='on'");await db.query(migration('estimator_capacity_500_baxi_pending_v1_CANDIDATE.sql'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
            assert.deepEqual(await fingerprint(),beforeMigration);
            await db.query('BEGIN');try{await db.query("SET LOCAL vbos.estimator_capacity_migration='on'");await db.query(migration('estimator_capacity_500_baxi_pending_v1_CANDIDATE.sql'));await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
            assert.deepEqual(await fingerprint(),beforeMigration);

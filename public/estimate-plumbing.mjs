@@ -466,11 +466,11 @@ export function calculatePlumbingEstimateBatch(input={}){
  }
  // Preview is read-only: the 50-line limit belongs to canonical estimate_save.
  // Never hide an otherwise valid calculation because its draft transfer is too large.
- const previewLineLimitExceeded=flat.length>50;
+ const previewLineLimitExceeded=flat.length>500;
  return {source:SOURCE,tariff,cards:selected.length,groups,lines:flat,
-  previewLineLimitExceeded,estimateMaxLines:50,
+  previewLineLimitExceeded,estimateMaxLines:500,
   warnings:[...new Set([...warnings,'Объёмы трасс между приборами и текущие цены материалов не определяются автоматически.',
-   ...(previewLineLimitExceeded?['Предпросмотр рассчитан, но для переноса в черновик нужно сократить количество строк до 50.']:[]),
+   ...(previewLineLimitExceeded?['Предпросмотр рассчитан, но для переноса в черновик нужно сократить количество строк до 500.']:[]),
    ...(pricebook?.rules?.length?['Общие цены из PostgreSQL показаны как ориентир; для переноса в смету нужно подтверждение.']:[])])],
   pricingComplete:false,committed:false,sourcePackageSha256:LEGACY_PLUMBING_REFERENCE.packageSha256};
 }

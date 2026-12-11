@@ -11,7 +11,7 @@ BEGIN
  END IF;
  SELECT count(*) INTO new_count FROM pg_constraint WHERE conrelid='public.mvp_estimate_lines'::regclass AND convalidated
   AND conname IN ('mvp_estimate_line_position_500_v1','mvp_estimate_pending_baxi_v1');
- SELECT regexp_replace(pg_get_expr(conbin,conrelid),'[()[:space:]]','','g') INTO old_expr FROM pg_constraint
+ SELECT regexp_replace(pg_get_expr(conbin,conrelid),'[()"[:space:]]','','g') INTO old_expr FROM pg_constraint
  WHERE conrelid='public.mvp_estimate_lines'::regclass AND conname='mvp_estimate_lines_position_check' AND contype='c' AND convalidated;
  IF new_count=2 AND old_expr IS NULL THEN RETURN; END IF;
  IF new_count<>0 OR old_expr IS DISTINCT FROM 'position>=1ANDposition<=50' THEN

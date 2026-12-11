@@ -24,7 +24,7 @@ test('CRM17C Android screenshot case BATH x1 + chasing 1.000 + checked installat
  assert.equal(out.pricingComplete,false);
 });
 
-test('CRM17C all legacy READY cards produce preview even above canonical 50-line storage limit',()=>{
+test('CRM17C all legacy READY cards produce preview above the former 50-line limit without blocking',()=>{
  const cards=listPlumbingItems().map(item=>{
   const standard=plumbingStandardForCard(item.cardKey);
   return {cardKey:item.cardKey,quantity:'1',water:standard.supportsWater,
@@ -36,9 +36,10 @@ test('CRM17C all legacy READY cards produce preview even above canonical 50-line
  assert.equal(result.cards,12);
  assert.equal(result.groups.length,12);
  assert.ok(result.lines.length>50,'A multi-card job must exceed 50 rows in this test');
- assert.equal(result.previewLineLimitExceeded,true);
- assert.equal(result.estimateMaxLines,50);
- assert.ok(result.warnings.some(x=>x.includes('50')));
+ assert.ok(result.lines.length<=500);
+ assert.equal(result.previewLineLimitExceeded,false);
+ assert.equal(result.estimateMaxLines,500);
+ assert.ok(!result.warnings.some(x=>x.includes('сократить количество строк')));
  assert.equal(result.committed,false);
 });
 
@@ -69,7 +70,7 @@ test('CRM17C calculate action scrolls to result, errors adjacent, preview transf
  assert.match(ui,/message\(''\);plumbingScrollToActiveStep\(\);/);
  assert.match(ui,/catch\(err\)\{plumbingShowStepError\(err\);\}/);
  assert.match(ui,/data-pw-error hidden/);
- assert.match(ui,/const transferBlocked=existingLines\+result\.lines\.length>50;/);
+ assert.match(ui,/const transferBlocked=existingLines\+result\.lines\.length>500;/);
  assert.match(ui,/data-pw-add'\+\(transferBlocked\?' disabled/);
  assert.match(ui,/data-pw-calculate/);
  assert.match(css,/\[data-plumbing-wizard\]\{scroll-margin-top:96px\}/);
