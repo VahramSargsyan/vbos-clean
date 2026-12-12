@@ -3,7 +3,7 @@ name: Estimator templates exact browser PG17
 on:
   push:
     branches: [feature/estimator-templates-v1-20261212]
-    paths: [.github/workflows/estimator-templates-v1.yml, public/app.js, public/estimate-template-contract.mjs, estimate-templates.mjs, server.mjs, migrations/estimator_templates_v1_CANDIDATE.sql]
+    paths: [.github/workflows/estimator-templates-v1.yml, public/app.js, public/estimate-template-contract.mjs, estimate-templates.mjs, server.mjs, migrations/estimator_templates_v1_CANDIDATE.sql, tests/estimator-navigation.test.mjs]
 permissions:
   contents: read
 jobs:
