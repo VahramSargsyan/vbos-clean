@@ -318,10 +318,12 @@ test('template recalculation uses changed canonical rates and all three tariffs'
  for(const tariff of profiles.map(x=>x.tariffCode)){
   const saved=normalizeTemplate({cards:{WC:{quantity:'2'}},config:{WC:{install:true,installPrice:'999'}},tariff,includeMaterials:false,useFixedPrices:true});
   const w=instantiateTemplate(saved);
-  const pricebook=amount=>({profiles,rules:[{scopeType:'CARD',actionType:'FIXTURE_INSTALL',cardKey:'WC',economyBaseAMD:amount,standardFloorAMD:null,vipFloorAMD:null}]});
+  const pricebook=amount=>({profiles,rules:[{scopeType:'CARD_ACTION',actionType:'FIXTURE_INSTALL',cardKey:'WC',economyBaseAMD:amount,standardFloorAMD:null,vipFloorAMD:null}]});
   const before=resolveEstimatorUnitPrice(pricebook(12000),{actionType:'FIXTURE_INSTALL',cardKey:'WC',tariff:w.tariff,legacyEconomy:1000});
   const after=resolveEstimatorUnitPrice(pricebook(24000),{actionType:'FIXTURE_INSTALL',cardKey:'WC',tariff:w.tariff,legacyEconomy:1000});
-  assert.notDeepEqual(before,after);
+  assert.equal(before.configured,true);assert.equal(after.configured,true);
+  const multiplier=profiles.find(x=>x.tariffCode===tariff).multiplier;
+  assert.equal(before.price,String(12000*multiplier));assert.equal(after.price,String(24000*multiplier));
   assert.equal(w.config.WC.installPrice,undefined);
   assert.equal(w.tariff,tariff);
  }
