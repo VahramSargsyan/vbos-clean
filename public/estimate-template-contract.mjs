@@ -2,7 +2,7 @@
 const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const assert=(x,m='Неверная комплектация шаблона.')=>{if(!x)throw Error(m);};
 const decimal=(x,max,min=0)=>{const s=String(x??'0').replace(',','.');assert(/^\d{1,5}(?:\.\d{1,3})?$/.test(s)&&Number(s)>=min&&Number(s)<=max);return String(Number(s));};
-const integer=(x,max,min=0)=>{const n=Number(x);assert(Number.isInteger(n)&&n>=min&&n<=max);return n;};
+const integer=(x,max,min=0)=>{assert(typeof x==='number'||(typeof x==='string'&&/^\d+$/.test(x)));const n=Number(x);assert(Number.isInteger(n)&&n>=min&&n<=max);return n;};
 const bool=x=>x===true;
 const cardKey=/^(?:[A-Z][A-Z0-9_]{0,63}|USR:[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})$/;
 const heatCodes=['BAXI','SEC','SECL','PS'];
@@ -24,7 +24,7 @@ export function normalizeTemplate(raw){
  const devices={},routes={},collectors=[];
  for(const k of heatCodes)for(let i=0;i<counts[k];i++){
   const key=k+'_'+i,c=hc.devices?.[key];assert(object(c));
-  assert(['ppr','metal'].includes(c.valves)||c.valves==='metallic');
+  assert(['ppr','metal'].includes(c.valves));
   assert(['external','hidden'].includes(c.mount));
   devices[key]={valves:c.valves,mount:c.mount};
   if(k==='PS'){assert(['last','middle'].includes(c.position));devices[key].position=c.position;}
