@@ -616,6 +616,68 @@ function plumbingNewWizard(){
   quotePrices:{},pricedResult:null,domain:'plumbing',heatSelection:null,heatConfig:{},heatPreview:null,heatMaterialSnapshot:null,combinedQuotePrices:{}};
 }
 let plumbingWizard=plumbingNewWizard();
+let templateUI={items:[],open:false,selected:null,busy:false,pending:null};
+function templateReset(){templateUI={items:[],open:false,selected:null,busy:false,pending:null};}
+function templateMarkup(){
+ const t=templateUI;
+ return '<section class="card" aria-label="Шаблоны калькуляции"><div class="actions"><button type="button" data-template-action="list">Выбрать / управлять шаблонами</button><button type="button" data-template-action="create">Сохранить как шаблон</button>'+
+ (t.selected?'<button type="button" data-template-action="update">Сохранить изменения шаблона: '+esc(t.selected.name)+'</button>':'')+'</div>'+
+ (t.open?'<div class="grid">'+(t.items.length?t.items.map(x=>'<article class="card"><strong>'+esc(x.name)+'</strong><div class="actions"><button type="button" data-template-action="apply" data-template-id="'+esc(x.id)+'">Применить / редактировать</button><button type="button" data-template-action="rename" data-template-id="'+esc(x.id)+'">Переименовать</button><button type="button" data-template-action="delete" data-template-id="'+esc(x.id)+'">Удалить</button></div></article>').join(''):'<p>Нет сохранённых шаблонов.</p>')+'<button type="button" data-template-action="close">Закрыть</button></div>':'')+'</section>';
+}
+async function templateRefresh(){const t=templateUI;const result=await api('/api/estimator/templates');if(t!==templateUI)return; if(!Array.isArray(result.items))throw Error('Не удалось загрузить шаблоны.');t.items=result.items;}
+async function templateAction(button){
+ const t=templateUI;if(t.busy)return;
+ const act=button.dataset.templateAction,item=t.items.find(x=>x.id===button.dataset.templateId);
+ t.busy=true;button.disabled=true;
+ try{
+  const mod=await import('/estimate-template-contract.mjs');if(t!==templateUI)return;
+  if(act==='list'||act==='close'){estimatorSaveVisibleWizard();if(act==='list')await templateRefresh();t.open=act==='list';}
+  else if(act==='apply'){
+   if(!item)return;
+   if(!confirm('Заменить текущую комплектацию шаблоном? Позиции сохранённой сметы и её черновика не изменятся.'))return;
+   const fresh=await api('/api/estimator/cards');if(t!==templateUI)return;
+   if(!fresh.ready||!Array.isArray(fresh.items))throw Error('Каталог недоступен.');
+   const active=plumbingUI.module.listPlumbingItems(fresh.items).map(x=>x.cardKey);
+   const missing=mod.unavailableTemplateCards(item.configuration,active);
+   const configuration=JSON.parse(JSON.stringify(item.configuration));
+   if(missing.length){
+    if(!confirm('Недоступные услуги: '+missing.join(', ')+'. Исключить их из нового расчёта? Исходный шаблон сохранится. Для замены добавь другие карточки на первом этапе.'))return;
+    for(const k of missing){delete configuration.cards[k];delete configuration.config[k];}
+   }
+   const w=mod.instantiateTemplate(configuration);
+   estimateCaptureForm();
+   estimatorCardState.items=fresh.items;estimatorCardState.loaded=true;
+   estimatorPriceState.loaded=false;await loadEstimatorPricebook(true);
+   if(t!==templateUI||!estimatorPriceState.loaded)throw Error('Актуальный прайс недоступен.');
+   plumbingWizard=w;plumbingWizard.step=1;t.selected=item;t.open=false;
+  }else if(['create','update','rename','delete'].includes(act)){
+   const target=act==='update'?t.selected:item;
+   if(act!=='create'&&!target)return;
+   let name=target?.name,configuration=target?.configuration;
+   if(act==='create'||act==='update'){
+    if(plumbingWizard.step===1)throw Error('Сначала настрой комплектацию на этапе 2.');
+    estimatorSaveVisibleWizard();configuration=mod.normalizeTemplate(plumbingWizard);
+   }else estimatorSaveVisibleWizard();
+   if(act==='create'||act==='rename'){name=prompt('Название шаблона',name??'');if(name===null)return;name=name.trim();if(!name)throw Error('Укажи название.');}
+   if(act==='delete'&&!confirm('Удалить шаблон «'+name+'»? Сметы не изменятся.'))return;
+   if(act==='update'&&!confirm('Перезаписать шаблон «'+name+'»?'))return;
+   const type=act==='create'?'create':act==='delete'?'delete':'update';
+   const data={type,name,configuration,revision:target?.revision,id:target?.id};
+   const signature=JSON.stringify(data);
+   if(t.pending&&t.pending.signature!==signature){throw Error('Есть неподтверждённая запись. Повтори исходное действие перед новым запросом.');}
+   if(!t.pending)t.pending={signature,body:{...data,id:data.id??crypto.randomUUID(),requestKey:crypto.randomUUID()}};
+   let response;
+   try{response=await api('/api/estimator/templates',t.pending.body);}catch(error){if(error.status>=400&&error.status<500)t.pending=null;throw error;}
+   t.pending=null;if(t!==templateUI)return;
+   if(type==='delete'){if(t.selected?.id===target.id)t.selected=null;}
+   else if(act==='create'||act==='update'||t.selected?.id===target?.id)t.selected=response.item;
+   await templateRefresh();message(type==='delete'?'Шаблон удалён.':'Шаблон сохранён.');
+  }
+  if(t===templateUI)render();
+ }catch(error){message(String(error.message||error),true);}
+ finally{t.busy=false;button.disabled=false;}
+}
+
 let plumbingDraftPanelOpen=false;
 function plumbingScrollToActiveStep(){
  const wizard=$('[data-plumbing-wizard]');
@@ -1504,7 +1566,7 @@ function estimatorView(){
    (state.editor?estimatorCardEditorMarkup():'')+estimatorBridgeMarkup();
  }
  const lead=estimateUI.leadId?(data.leads||[]).find(x=>x.id===estimateUI.leadId):null;
- if(lead)return head+plumbingWorkspace(lead);
+ if(lead)return head+templateMarkup()+plumbingWorkspace(lead);
  const leads=data.leads||[];
  const chooser='<details class="card estimator-lead-chooser" aria-label="Лид для сохранения"'+(typeof plumbingWizard!=='undefined'&&plumbingWizard.step===3?' open':'')+'>'+
   '<summary>Сохранение и открытие сметы</summary>'+
@@ -1515,7 +1577,7 @@ function estimatorView(){
     '</select></label><button class="primary" type="button" data-estimator-bind>Открыть смету лида</button>':
    '<p class="muted">Лидов пока нет. Создай обращение через CRM, затем вернись сюда для сохранения.</p>')+
   '<button type="button" data-estimator-create-lead>+ Новый лид в CRM</button></details>';
- return head+chooser+plumbingWizardMarkup();
+ return head+templateMarkup()+chooser+plumbingWizardMarkup();
 }
 
 function estimateAMD(x){
@@ -3983,6 +4045,7 @@ $('#content').addEventListener('change',e=>{
  }
 });
 $('#content').addEventListener('click',async e=>{
+ const templateButton=e.target.closest('button[data-template-action]');if(templateButton){await templateAction(templateButton);return;}
  const editLog=e.target.closest('button[data-workflow-edit-log]');
  if(editLog){const id=editLog.dataset.workflowEditLog;
   const item=[...(history.items||[]),...(data.logs||[])].find(x=>x.id===id);
@@ -4510,7 +4573,7 @@ $('#content').addEventListener('click',async e=>{
  }
  if(e.target.closest('button[data-pw-new]')){
   if(!window.confirm('Новый расчёт? Текущий предпросмотр будет очищен. Сохранённая смета не изменится.'))return;
-  estimateCaptureForm();plumbingWizard=plumbingNewWizard();render();plumbingScrollToActiveStep();return;
+  estimateCaptureForm();plumbingWizard=plumbingNewWizard();templateUI.selected=null;render();plumbingScrollToActiveStep();return;
  }
  if(e.target.closest('button[data-combined-reprice]')){
   try{
@@ -5115,7 +5178,7 @@ $('#loginForm').addEventListener('submit',async e=>{
  catch(err){const el=e.target.querySelector('p');if(el)el.remove();const p=document.createElement('p');p.textContent=err.message;p.className='muted';e.target.append(p);}
  finally{btn.disabled=false;}
 });
-$('#logout').addEventListener('click',async()=>{try{await api('/api/logout',{});}finally{knowledgeResetSession();ms1ResetSession();if(analyticsA1Panel){analyticsA1Panel.unmount();analyticsA1Panel=null;}analyticsA1State={monthKey:''};crmWonOrderClose(true);if(historicalOrdersPanel){historicalOrdersPanel.unmount();historicalOrdersPanel=null;}if(financeAuditPanel){financeAuditPanel.unmount();financeAuditPanel=null;}if(financeCorrectionPanel){financeCorrectionPanel.unmount();financeCorrectionPanel=null;}if(financeReviewPanel){financeReviewPanel.unmount();financeReviewPanel=null;}if(financeReviewAuditPanel){financeReviewAuditPanel.unmount();financeReviewAuditPanel=null;}if(financeWorkerPanel){financeWorkerPanel.unmount();financeWorkerPanel=null;}if(financeArchivePanel){financeArchivePanel.unmount();financeArchivePanel=null;}if(financeHistoryPanel){financeHistoryPanel.unmount();financeHistoryPanel=null;}if(referencePanel){referencePanel.unmount();referencePanel=null;}closePreviewSeq++;closePreviewState={id:null,loading:false,result:null,error:''};nativeCloseReceiptSeq++;nativeCloseReceipt={id:null,busy:false,result:null,error:''};tab='today';crmDetailId=null;crmReminderEditorLeadId=null;crmListScrollY=0;clientDetailId=null;objectDetailId=null;orderDetailId=null;clientReturn=null;crmInteractionState={entityType:'',entityId:'',items:[],hasMore:false,nextCursor:null,loaded:false,loading:false,error:''};crmFollowupState={loaded:false,loading:false,result:null,error:''};todayDashboard={date:'',loaded:false,loading:false,work:null,crm:null,plan:null,errors:{}};data=null;worklogDraftSetOwner('');dailyA1=null;workerBenchmarkCache={};benchmarkProposalState={loaded:false,loading:false,error:'',payload:null};schedule.loaded=false;schedule.items=[];schedule.dayFilter='all';schedule.error='';capacity={startDate:'',durationWorkingDays:3,result:null,loading:false,loaded:false,error:''};capacityWorkOrderContext=null;workOrderCapacityOpenSeq++;scheduleCapacityDraft=null;resetHourlyManual();ownerActivity.loaded=false;ownerActivity.active=null;ownerActivity.items=[];presence.loaded=false;presence.active=null;presence.items=[];myWork.snapshot=null;myWork.loaded=false;myWork.selectedOrderId='';myWork.error='';clearDrawingSession();setMenuOpen(false,{restoreFocus:false});$('#menuToggle').hidden=true;$('#loginPanel').hidden=false;$('#appPanel').hidden=true;$('#logout').hidden=true;}});
+$('#logout').addEventListener('click',async()=>{try{await api('/api/logout',{});}finally{templateReset();knowledgeResetSession();ms1ResetSession();if(analyticsA1Panel){analyticsA1Panel.unmount();analyticsA1Panel=null;}analyticsA1State={monthKey:''};crmWonOrderClose(true);if(historicalOrdersPanel){historicalOrdersPanel.unmount();historicalOrdersPanel=null;}if(financeAuditPanel){financeAuditPanel.unmount();financeAuditPanel=null;}if(financeCorrectionPanel){financeCorrectionPanel.unmount();financeCorrectionPanel=null;}if(financeReviewPanel){financeReviewPanel.unmount();financeReviewPanel=null;}if(financeReviewAuditPanel){financeReviewAuditPanel.unmount();financeReviewAuditPanel=null;}if(financeWorkerPanel){financeWorkerPanel.unmount();financeWorkerPanel=null;}if(financeArchivePanel){financeArchivePanel.unmount();financeArchivePanel=null;}if(financeHistoryPanel){financeHistoryPanel.unmount();financeHistoryPanel=null;}if(referencePanel){referencePanel.unmount();referencePanel=null;}closePreviewSeq++;closePreviewState={id:null,loading:false,result:null,error:''};nativeCloseReceiptSeq++;nativeCloseReceipt={id:null,busy:false,result:null,error:''};tab='today';crmDetailId=null;crmReminderEditorLeadId=null;crmListScrollY=0;clientDetailId=null;objectDetailId=null;orderDetailId=null;clientReturn=null;crmInteractionState={entityType:'',entityId:'',items:[],hasMore:false,nextCursor:null,loaded:false,loading:false,error:''};crmFollowupState={loaded:false,loading:false,result:null,error:''};todayDashboard={date:'',loaded:false,loading:false,work:null,crm:null,plan:null,errors:{}};data=null;worklogDraftSetOwner('');dailyA1=null;workerBenchmarkCache={};benchmarkProposalState={loaded:false,loading:false,error:'',payload:null};schedule.loaded=false;schedule.items=[];schedule.dayFilter='all';schedule.error='';capacity={startDate:'',durationWorkingDays:3,result:null,loading:false,loaded:false,error:''};capacityWorkOrderContext=null;workOrderCapacityOpenSeq++;scheduleCapacityDraft=null;resetHourlyManual();ownerActivity.loaded=false;ownerActivity.active=null;ownerActivity.items=[];presence.loaded=false;presence.active=null;presence.items=[];myWork.snapshot=null;myWork.loaded=false;myWork.selectedOrderId='';myWork.error='';clearDrawingSession();setMenuOpen(false,{restoreFocus:false});$('#menuToggle').hidden=true;$('#loginPanel').hidden=false;$('#appPanel').hidden=true;$('#logout').hidden=true;}});
 $('#setupForm').addEventListener('submit',async e=>{
  e.preventDefault();const f=e.target,btn=f.querySelector('button');if(!f.reportValidity())return;
  if(f.elements.password.value!==f.elements.confirmPassword.value){message('Пароли не совпадают.',true);return;}
