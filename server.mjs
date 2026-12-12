@@ -18,6 +18,7 @@ import {crmLeadSignalsRead,crmLeadSignalsSave} from './crm-lead-signals.mjs';
 import {crmScoreHistoryRead,crmScoreHistoryAfterAction} from './crm-score-history.mjs';
 import {crmReminderAction,crmLeadStatusAction} from './crm-reminders.mjs';
 import {estimateRead,estimateDraftAction} from './estimate-drafts.mjs';
+import {estimateTemplatesRead,estimateTemplateAction} from './estimate-templates.mjs';
 import {estimatorBridgeRead,estimatorBridgeAction} from './estimate-service-links.mjs';
 import {estimateAcceptHandoff} from './estimate-handoff.mjs';
 import {estimatorCardsRead,estimatorCardAction} from './estimator-cards.mjs';
@@ -170,6 +171,7 @@ const files = {
  '/order-close-preview-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/order-close-preview-view.mjs',import.meta.url))],
  '/native-close-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/native-order-close-view.mjs',import.meta.url))],
  '/a1.js': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/a1.js',import.meta.url))],
+ '/estimate-template-contract.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-template-contract.mjs',import.meta.url))],
  '/estimate-heating-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-heating-view.mjs',import.meta.url))],
  '/estimate-combined-projection.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-combined-projection.mjs',import.meta.url))],
  '/estimate-heating-draft.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-heating-draft.mjs',import.meta.url))],
@@ -789,6 +791,12 @@ async function handler(req,res){
     return json(res,200,{...signals,history});
    }
    if(pathname==='/api/estimates'&&req.method==='GET')return json(res,200,await estimateRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));
+   if(pathname==='/api/estimator/templates'&&req.method==='GET')return json(res,200,await estimateTemplatesRead({pool,AppError}));
+   if(pathname==='/api/estimator/templates'&&req.method==='POST'){
+    if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    req.setEncoding('utf8');const body=await readBody(req,250000);
+    return json(res,200,await estimateTemplateAction({pool,body,AppError}));
+   }
    if(pathname==='/api/estimator/cards'&&req.method==='GET')return json(res,200,await estimatorCardsRead({pool,AppError,referencePricing:new URL(req.url,'http://localhost').searchParams.get('materialPrices')==='1'}));
    if(req.method==='POST'&&['/api/estimator/cards/recipes/import/preview','/api/estimator/cards/recipes/import/confirm'].includes(pathname)){
     if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
