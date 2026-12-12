@@ -292,3 +292,37 @@ test('compact estimator hides the lead form until needed and preserves existing 
  assert.match(app,/data-heat-pick/);
  assert.match(css,/#pwSelect \.estimator-domain-tabs button\[aria-pressed=true\]/);
 });
+
+test('template contract accepts every canonical card and isolates mutable configurations',async()=>{
+ const {normalizeTemplate,instantiateTemplate,unavailableTemplateCards}=await import('../public/estimate-template-contract.mjs');
+ const keys=listPlumbingItems().map(x=>x.cardKey);
+ const user='USR:DEAC0000-0000-4000-8000-000000000123';
+ const cards=Object.fromEntries([...keys,user].map(k=>[k,{quantity:'2'}]));
+ const config=Object.fromEntries([...keys,user].map(k=>[k,{install:true,installPrice:'12345'}]));
+ const raw={cards,config,tariff:'ECONOM',includeMaterials:true,useFixedPrices:true};
+ const saved=normalizeTemplate(raw);
+ assert.deepEqual(Object.keys(saved.cards).sort(),[...keys,user].sort());
+ assert.ok(Object.hasOwn(saved.cards,'SH+'));assert.ok(Object.hasOwn(saved.cards,'I-HG'));
+ assert.deepEqual(unavailableTemplateCards(saved,keys),[user]);
+ assert.deepEqual(unavailableTemplateCards(saved,[...keys,user]),[]);
+ const reopened=instantiateTemplate(saved);reopened.cards.WC.quantity='5';delete reopened.cards[user];
+ assert.equal(saved.cards.WC.quantity,'2');assert.ok(Object.hasOwn(saved.cards,user));
+ assert.equal(saved.config.WC.installPrice,undefined);
+ assert.throws(()=>normalizeTemplate({...raw,cards:{UNKNOWN:{quantity:'1'}},config:{UNKNOWN:{install:true}}}));
+});
+
+test('template recalculation uses changed canonical rates and all three tariffs',async()=>{
+ const {normalizeTemplate,instantiateTemplate}=await import('../public/estimate-template-contract.mjs');
+ const {resolveEstimatorUnitPrice}=await import('../public/estimate-pricebook.mjs');
+ const profiles=[{tariffCode:'ECONOM',multiplier:1,roundingStep:1},{tariffCode:'STANDARD_PLUS',multiplier:1.25,roundingStep:1},{tariffCode:'VIP',multiplier:1.5,roundingStep:1}];
+ for(const tariff of profiles.map(x=>x.tariffCode)){
+  const saved=normalizeTemplate({cards:{WC:{quantity:'2'}},config:{WC:{install:true,installPrice:'999'}},tariff,includeMaterials:false,useFixedPrices:true});
+  const w=instantiateTemplate(saved);
+  const pricebook=amount=>({profiles,rules:[{scopeType:'CARD',actionType:'FIXTURE_INSTALL',cardKey:'WC',economyBaseAMD:amount,standardFloorAMD:null,vipFloorAMD:null}]});
+  const before=resolveEstimatorUnitPrice(pricebook(12000),{actionType:'FIXTURE_INSTALL',cardKey:'WC',tariff:w.tariff,legacyEconomy:1000});
+  const after=resolveEstimatorUnitPrice(pricebook(24000),{actionType:'FIXTURE_INSTALL',cardKey:'WC',tariff:w.tariff,legacyEconomy:1000});
+  assert.notDeepEqual(before,after);
+  assert.equal(w.config.WC.installPrice,undefined);
+  assert.equal(w.tariff,tariff);
+ }
+});
