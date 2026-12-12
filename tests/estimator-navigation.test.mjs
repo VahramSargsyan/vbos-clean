@@ -22,8 +22,8 @@ function extract(first,last){
  return app.slice(a,b);
 }
 function renderEstimator(subtab='calculator',state={}){
- const script=extract('function estimatorView(){','function estimateAMD(x){');
- const context={estimatorSubtab:subtab,data:picker,estimateUI:{leadId:null},plumbingUI:{module:moduleRef},
+ const script=extract('function templateMarkup(){','async function templateRefresh(){')+extract('function estimatorView(){','function estimateAMD(x){');
+ const context={templateUI:{items:[],open:false,selected:null},estimatorSubtab:subtab,data:picker,estimateUI:{leadId:null},plumbingUI:{module:moduleRef},
   plumbingWorkspace:l=>'<section data-bound-lead="'+esc(l.id)+'"></section>',
   plumbingWizardMarkup:()=>'<section data-plumbing-wizard>Мастер</section>',
   estimateAMD:x=>String(x)+' AMD',esc,label:{qualified:'В работе'},estimatorBridgeMarkup:()=>'',...state};
@@ -58,7 +58,7 @@ test('legacy estimator tabs remain accessible under grouped Tools navigation',()
 test('standalone first screen works without preexisting Lead Estimate and explains saving',()=>{
  const out=renderEstimator();
  for(const text of ['Калькуляция','Расчёт','Цены','Карточки','data-estimator-bind',
-  'data-estimator-create-lead','estimatorLeadId','data-plumbing-wizard'])
+  'data-estimator-create-lead','estimatorLeadId','data-plumbing-wizard','data-template-action="list"','data-template-action="create"'])
   assert.ok(out.includes(text),text);
  assert.ok(out.includes('рассчитать сразу'));
  assert.ok(out.includes('Объект: сантехника'));
