@@ -635,6 +635,7 @@ async function templateAction(button){
   else if(act==='apply'){
    if(!item)return;
    if(!confirm('Заменить текущую комплектацию шаблоном? Позиции сохранённой сметы и её черновика не изменятся.'))return;
+   const previousWizard=plumbingWizard,previousForm=$('#pwSelect')||$('#pwConfig')||$('#pwPriceEditor')||$('#combinedQuoteEditor');
    const fresh=await api('/api/estimator/cards');if(t!==templateUI)return;
    if(!fresh.ready||!Array.isArray(fresh.items))throw Error('Каталог недоступен.');
    const active=plumbingUI.module.listPlumbingItems(fresh.items).map(x=>x.cardKey);
@@ -649,7 +650,8 @@ async function templateAction(button){
    estimatorCardState.items=fresh.items;estimatorCardState.loaded=true;
    estimatorPriceState.loaded=false;await loadEstimatorPricebook(true);
    if(t!==templateUI||!estimatorPriceState.loaded)throw Error('Актуальный прайс недоступен.');
-   plumbingWizard=w;plumbingWizard.step=1;t.selected=item;t.open=false;
+   if(previousWizard!==plumbingWizard||previousForm!==($('#pwSelect')||$('#pwConfig')||$('#pwPriceEditor')||$('#combinedQuoteEditor'))||tab!=='estimator'||estimatorSubtab!=='calculator')throw Error('Расчёт изменился. Повтори применение шаблона.');
+   plumbingWizard=w;plumbingWizard.step=missing.length?1:2;t.selected=item;t.open=false;
   }else if(['create','update','rename','delete'].includes(act)){
    const target=act==='update'?t.selected:item;
    if(act!=='create'&&!target)return;
@@ -657,6 +659,10 @@ async function templateAction(button){
    if(act==='create'||act==='update'){
     if(plumbingWizard.step===1)throw Error('Сначала настрой комплектацию на этапе 2.');
     estimatorSaveVisibleWizard();configuration=mod.normalizeTemplate(plumbingWizard);
+    const fresh=await api('/api/estimator/cards');if(t!==templateUI)return;
+    if(!fresh.ready||!Array.isArray(fresh.items))throw Error('Каталог недоступен.');
+    const missing=mod.unavailableTemplateCards(configuration,plumbingUI.module.listPlumbingItems(fresh.items).map(x=>x.cardKey));
+    if(missing.length)throw Error('Недоступные карточки: '+missing.join(', ')+'. Исключи или замени их.');
    }else estimatorSaveVisibleWizard();
    if(act==='create'||act==='rename'){name=prompt('Название шаблона',name??'');if(name===null)return;name=name.trim();if(!name)throw Error('Укажи название.');}
    if(act==='delete'&&!confirm('Удалить шаблон «'+name+'»? Сметы не изменятся.'))return;
