@@ -1,10 +1,12 @@
+import {listPlumbingItems} from './estimate-plumbing.mjs';
+const systemKeys=new Set(listPlumbingItems().map(x=>x.cardKey));
 // Reusable wizard inputs only; no quote prices or estimate snapshots.
 const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const assert=(x,m='Неверная комплектация шаблона.')=>{if(!x)throw Error(m);};
 const decimal=(x,max,min=0)=>{const s=String(x??'0').replace(',','.');assert(/^\d{1,5}(?:\.\d{1,3})?$/.test(s)&&Number(s)>=min&&Number(s)<=max);return String(Number(s));};
 const integer=(x,max,min=0)=>{assert(typeof x==='number'||(typeof x==='string'&&/^\d+$/.test(x)));const n=Number(x);assert(Number.isInteger(n)&&n>=min&&n<=max);return n;};
 const bool=x=>x===true;
-const cardKey=/^(?:[A-Z][A-Z0-9_]{0,63}|USR:[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})$/;
+const cardKey=/^(?:USR:[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})$/;
 const heatCodes=['BAXI','SEC','SECL','PS'];
 const routeKeys=[20,25,32].flatMap(d=>['external','hidden'].map(m=>d+'_'+m));
 export function normalizeTemplate(raw){
@@ -12,7 +14,7 @@ export function normalizeTemplate(raw){
  const cards={},config={};
  const keys=Object.keys(raw.cards).sort();assert(keys.length<=500);
  for(const key of keys){
-  assert(cardKey.test(key));cards[key]={quantity:String(integer(raw.cards[key]?.quantity,50,1))};
+  assert(systemKeys.has(key)||cardKey.test(key));cards[key]={quantity:String(integer(raw.cards[key]?.quantity,50,1))};
   const c=raw.config[key];assert(object(c));
   config[key]={water:bool(c.water),sewer:bool(c.sewer),install:bool(c.install)};
   assert(config[key].water||config[key].sewer||config[key].install,'Выбери действия для '+key);
