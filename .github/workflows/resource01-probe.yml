@@ -1,0 +1,11 @@
+name: RESOURCE-01 probe
+on:
+  push:
+    branches: [experiment/instant-font-20261218]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: test $((6 * 7)) -eq 42
