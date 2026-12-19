@@ -327,6 +327,22 @@ for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиат�
  const materials=await importPacket('materials',JSON.parse(read('docs/product/heating-v1/materials-create-candidate.json')),22,'public.mvp_material_identities','material_id');
  const newServices=await importPacket('services',JSON.parse(read('docs/product/heating-v1/services-create-candidate.json')),2,'public.mvp_services_catalog','service_id');
  console.log('RECOVERY_SAME_DB_EXACT_22_MATERIAL_2_SERVICE_HTTP_IMPORT_PASS');
+ if(process.env.MAGISTRALS_ONLY==='1'){
+  const {qualifyMagistrals}=await import('./estimator-magistrals.browser.mjs');
+  const result=await qualifyMagistrals({db,q,request,base,migration,estimateId});
+  if(process.env.MAGISTRALS_ROLLBACK_ROOT){
+   const rollbackRoot=resolve(process.env.MAGISTRALS_ROLLBACK_ROOT);
+   const rev=spawnSync('git',['-C',rollbackRoot,'rev-parse','HEAD'],{encoding:'utf8'});
+   assert.equal(rev.stdout.trim(),'bae13ed1559a5992481047661f86a0fd3f39b6e7');
+   await stop();await start(rollbackRoot,src);
+   const priorEstimate=await request('/api/estimates?leadId='+result.lead);
+   assert.equal(priorEstimate.status,200);assert.ok(priorEstimate.body.lines.some(x=>x.description.includes('Монтаж магистрали')));
+   const priorTemplate=await request('/api/estimator/templates');
+   assert.deepEqual(priorTemplate.body.items.find(x=>x.id===result.item.id),result.item);
+   assert.deepEqual(await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[result.newId]),result.historic);
+   console.log('MAGISTRALS_PRIOR_EXACT_SOURCE_READ_ONLY_DATA_PRESERVATION_PASS');
+  }
+ }else{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium'});
  try{
   const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
@@ -522,4 +538,5 @@ for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиат�
   assert.deepEqual(await q('SELECT * FROM public.mvp_estimate_versions ORDER BY estimate_id,revision'),historyAfter);
   console.log('TEMPLATES_RECOVERY_AND_PRIOR_SOURCE_READ_PASS');
  }finally{await browser.close();}
+ }
 }finally{await stop();await db.end().catch(()=>{});}

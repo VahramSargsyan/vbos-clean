@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {verifyMagistralIdentityTx} from './estimate-combined-contract.mjs';
 import {normalizeTemplate} from './public/estimate-template-contract.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail=(AppError,status,message)=>{throw new AppError(status,message);};
@@ -31,14 +32,26 @@ export async function estimateTemplateAction({pool,body,AppError}){
   }
   let item;
   if(type==='create'){
+   for(const m of configuration.magistrals??[])await verifyMagistralIdentityTx(db,m,AppError);
    await db.query('SELECT pg_advisory_xact_lock(151106,20261212)');
    const count=(await db.query('SELECT count(*)::int AS n FROM public.mvp_estimator_templates WHERE deleted_at IS NULL')).rows[0].n;
    if(count>=500)fail(AppError,409,'Достигнут лимит 500 шаблонов.');
    item=(await db.query('INSERT INTO public.mvp_estimator_templates(id,name,configuration) VALUES($1,$2,$3::jsonb) RETURNING id,name,revision,configuration',[id,name,JSON.stringify(configuration)])).rows[0];
   }else{
-   const old=(await db.query('SELECT revision,deleted_at FROM public.mvp_estimator_templates WHERE id=$1 FOR UPDATE',[id])).rows[0];
+   const old=(await db.query('SELECT revision,deleted_at,configuration FROM public.mvp_estimator_templates WHERE id=$1 FOR UPDATE',[id])).rows[0];
    if(!old||old.deleted_at)fail(AppError,404,'Шаблон не найден.');
    if(old.revision!==revision)fail(AppError,409,'Шаблон изменён в другом сеансе. Открой его заново.');
+   if(type==='update'){
+    // A pure rename may keep unavailable historical configurations, but a new or
+    // changed position must be active and canonical at write time.
+    const unchanged=new Map();
+    const key=m=>JSON.stringify([m.system,m.materialId,m.length]);
+    for(const m of old.configuration?.magistrals??[])unchanged.set(key(m),(unchanged.get(key(m))??0)+1);
+    for(const m of configuration.magistrals??[]){
+     const k=key(m),count=unchanged.get(k)??0;
+     if(count)unchanged.set(k,count-1);else await verifyMagistralIdentityTx(db,m,AppError);
+    }
+   }
    item=(type==='delete'?await db.query('UPDATE public.mvp_estimator_templates SET deleted_at=now(),revision=revision+1 WHERE id=$1 RETURNING id,revision',[id]):await db.query('UPDATE public.mvp_estimator_templates SET name=$2,configuration=$3::jsonb,revision=revision+1 WHERE id=$1 RETURNING id,name,revision,configuration',[id,name,JSON.stringify(configuration)])).rows[0];
   }
   const response={saved:true,item,deleted:type==='delete'};

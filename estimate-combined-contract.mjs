@@ -1,7 +1,8 @@
 // Candidate contract for the existing estimate writer. No I/O or mutation authority.
 // A quote is owner-entered, not a procurement fact or a server attestation of historical prices.
 import {createHash} from 'node:crypto';
-import {calculateCombinedHeating,isPendingBaxiMaterial} from './public/estimate-heating-view.mjs';
+import {calculateCombinedHeating,isPendingBaxiMaterial,emptyHeatingProjection} from './public/estimate-heating-view.mjs';
+import {normalizeMagistrals,magistralSystems,magistralWorkDescription} from './public/estimate-magistrals.mjs';
 import {calculatePlumbingEstimateBatch} from './public/estimate-material-pricing.mjs';
 
 import {COMBINED_ESTIMATE_VERSION,id,mat,heatingServices,fail,object,stable,milli,decimal,validateLine,buildCombinedSnapshot} from './public/estimate-combined-projection.mjs';
@@ -13,9 +14,10 @@ const digest=x=>createHash('sha256').update(JSON.stringify(stable(x))).digest('h
 export function prepareCombinedEstimateCandidate({tariff,heatingSelection,heatingConfig,plumbingInput=null,includeMaterials=true,pricebook=null,materialSnapshot=null,quotePrices={},services=[],newServiceBindings={},existingLineCount=0,heatingRecipes=[]}={}){
  if(!['ECONOM','STANDARD_PLUS','VIP'].includes(tariff)||typeof includeMaterials!=='boolean'||!Array.isArray(services)||!object(newServiceBindings)||Object.keys(newServiceBindings).some(k=>!['UNDERFLOOR','RISER'].includes(k))||!Number.isInteger(existingLineCount)||existingLineCount<0||existingLineCount>500)fail('INPUT');
  if(plumbingInput!==null&&(!object(plumbingInput)||plumbingInput.tariff!==tariff||plumbingInput.includeMaterials!==includeMaterials))fail('SHARED_INPUT');
- const heat=calculateCombinedHeating(heatingSelection,heatingConfig,tariff,includeMaterials,pricebook,heatingRecipes);
+ const mains=normalizeMagistrals(plumbingInput?.magistrals);
+ const heat=calculateCombinedHeating(heatingSelection,heatingConfig,tariff,includeMaterials,pricebook,heatingRecipes)??(mains.length?emptyHeatingProjection(tariff,pricebook):null);
  if(!heat)fail('HEATING_REQUIRED');
- const plumbing=plumbingInput===null?null:calculatePlumbingEstimateBatch({...plumbingInput,pricebook});
+ const plumbing=plumbingInput===null?null:calculatePlumbingEstimateBatch({...plumbingInput,pricebook,...(mains.length?{materialSnapshot,materialQuotePrices:materialSnapshot?.prices}: {})});
  const {snapshot,blockers}=buildCombinedSnapshot({heat,plumbing,tariff,heatingSelection,heatingConfig,plumbingInput,includeMaterials,materialSnapshot,quotePrices,services,newServiceBindings,existingLineCount});
  return {status:'CANDIDATE_ONLY',transferAllowed:false,committed:false,snapshot,digest:digest(snapshot),blockers};
 }
@@ -47,6 +49,8 @@ export function validateCombinedSnapshot(snapshot,hash){
   const row=snapshot.rows[0];
   if(row.kind!=='MATERIAL'||row.domain!=='material'||row.manual!==false||row.catalogQuantity!==row.quantity||row.plumbingQuantity!=='0.000'||row.heatingQuantity!=='0.000'||row.unitPriceAMD!==null||row.totalAMD!==null)fail('CATALOG_ADDITION');
  }else if(snapshot.origin!==undefined||!['ECONOM','STANDARD_PLUS','VIP'].includes(snapshot.tariff)||!object(snapshot.heatingSelection)||!object(snapshot.heatingConfig)||typeof snapshot.includeMaterials!=='boolean'||snapshot.rows.length>500)fail('SNAPSHOT_SHAPE');
+ const mains=normalizeMagistrals(snapshot.plumbingInputs?.magistrals);
+ const mainRows=new Set();
  for(const row of snapshot.rows){
   if(!addition&&row.catalogQuantity!==undefined)fail('CATALOG_ADDITION');
   if(row.kind==='WORK'&&row.domain==='heating'){
@@ -56,8 +60,13 @@ export function validateCombinedSnapshot(snapshot,hash){
    if(!id.test(row.serviceId??'')||row.cardKey==='UNDERFLOOR'&&row.serviceId==='SRV-2026-0083')fail('HEATING_LINK');
    if(row.linkStatus!=='CANDIDATE_MATCH'||row.serviceSnapshot?.serviceId!==row.serviceId||row.serviceSnapshot?.serviceName!==rule.name||row.serviceSnapshot?.actionCode!==rule.action||row.serviceSnapshot?.defaultUnit!==rule.unit)fail('HEATING_LINK');
   }else if(row.kind==='WORK'&&row.domain==='plumbing'){
-   if(!['FIXTURE_INSTALL','WATER','SEWER','CHASING'].includes(row.sourceAction)||typeof row.cardKey!=='string'||!/^P:\d+$/.test(row.quoteKey))fail('PLUMBING_ORIGIN');
+   if(!['FIXTURE_INSTALL','WATER','SEWER','CHASING','MAGISTRAL_INSTALL'].includes(row.sourceAction)||typeof row.cardKey!=='string'||!/^P:\d+$/.test(row.quoteKey))fail('PLUMBING_ORIGIN');
    if(row.sourceAction==='CHASING'&&row.cardKey!=='SPECIAL:CHASING')fail('PLUMBING_ORIGIN');
+   if(row.sourceAction==='MAGISTRAL_INSTALL'){
+    const i=row.magistralIndex,m=mains[i];
+    if(!Number.isInteger(i)||!m||mainRows.has(i)||row.cardKey!=='SPECIAL:MAGISTRAL'||row.unit!=='м'||milli(row.quantity)!==milli(m.length)||(!row.ownerOverride&&row.unitPriceAMD!==m.installPrice))fail('MAGISTRAL_ORIGIN');
+    mainRows.add(i);
+   }else if(row.magistralIndex!==undefined)fail('MAGISTRAL_ORIGIN');
    if(row.serviceId!==null||row.serviceSnapshot!==null)fail('PLUMBING_LINK');
   }else if(row.kind==='MATERIAL'&&row.domain==='material'){
    if(row.sourceAction!=='COMBINED_MATERIAL'||!row.quoteKey.startsWith('M:')||typeof row.manual!=='boolean'||row.priceConflict===true)fail('MATERIAL_ORIGIN');
@@ -66,6 +75,12 @@ export function validateCombinedSnapshot(snapshot,hash){
    else if(!mat.test(row.materialId??'')||row.quoteKey!=='M:ID:'+row.materialId)fail('MATERIAL_ID_REQUIRED');
   }else fail('ROW_ORIGIN');
  }
+ if(mainRows.size!==mains.length)fail('MAGISTRAL_ORIGIN');
+ if(snapshot.includeMaterials)for(const materialId of new Set(mains.map(x=>x.materialId))){
+  const quantity=mains.filter(x=>x.materialId===materialId).reduce((n,x)=>n+milli(x.length),0n);
+  const row=snapshot.rows.find(x=>x.kind==='MATERIAL'&&x.materialId===materialId);
+  if(!row||milli(row.plumbingQuantity)<quantity||row.unit!=='м')fail('MAGISTRAL_MATERIAL');
+ }
  return snapshot;
 }
 export function combinedRowCardKey(row){return row.kind==='MATERIAL'?'SPECIAL:COMBINED_MATERIAL':row.cardKey;}
@@ -73,8 +88,24 @@ export function combinedRowOriginal(row){
  return {description:row.description,quantity:String(row.quantity),unit:row.unit,unitPriceAMD:row.unitPriceAMD,priceMode:row.priceMode??''};
 }
 export function isCombinedHeatingAction(action){return typeof action==='string'&&action.startsWith('HEATING_')&&Object.hasOwn(heatingServices,action.slice(8));}
-export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourceTx){
+// Shared write-time guard for new mains, including the template writer.
+export async function verifyMagistralIdentityTx(db,m,E){
  const bad=(msg,status=409)=>{throw new E(status,msg);};
+  const a=(await db.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1 FOR SHARE')).rows[0];
+  if(a?.phase!=='CLEAN'||!(/^[a-f0-9]{64}$/.test(a.snapshot_sha256??''))||!(/^[a-f0-9]{64}$/.test(a.fence_receipt_sha256??'')))bad('Каталог материалов не подтверждён.',503);
+  const item=(await db.query("SELECT material_id,name,base_unit,system_code,category_code,product_type,manufacturing_material,status,is_canonical,EXISTS(SELECT 1 FROM public.mvp_material_specs sp JOIN public.mvp_material_attributes at USING(spec_id) WHERE sp.material_id=m.material_id AND at.attribute_key='MANUFACTURING_MATERIAL' AND at.text_value='PPR' AND at.confidence='confirmed') AS confirmed_ppr,EXISTS(SELECT 1 FROM public.mvp_material_source_refs f WHERE f.material_id=m.material_id AND f.base_unit='м' AND f.original_name=m.name AND f.section LIKE 'Вода%') AS water_pipe_reference FROM public.mvp_material_identities m WHERE material_id=$1 FOR SHARE",[m.materialId])).rows[0];
+ if(!item?.is_canonical||!magistralSystems(item).includes(m.system))bad('Труба магистрали изменилась или недоступна.');
+ return item;
+}
+export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourceTx,snapshot){
+ const bad=(msg,status=409)=>{throw new E(status,msg);};
+ if(row.sourceAction==='MAGISTRAL_INSTALL'){
+  const m=snapshot?.plumbingInputs?.magistrals?.[row.magistralIndex];
+  if(!m)bad('Нет исходной магистрали.');
+  const item=await verifyMagistralIdentityTx(db,m,E);
+  if(row.description!==magistralWorkDescription(m.system,item.name)||line.unit!=='м'||line.serviceId||line.relink)bad('Труба магистрали изменилась или недоступна.');
+  return {actionCode:null,serviceId:null,serviceSnapshot:null};
+ }
  if(row.kind==='WORK'&&row.domain==='heating'){
   const rule=heatingServices[row.cardKey];
   if(line.unit!==rule.quoteUnit||line.relink||line.serviceId&&line.serviceId!==row.serviceId)bad('Связь отопления не совпадает с исходной позицией.');

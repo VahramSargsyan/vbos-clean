@@ -13,7 +13,7 @@ export const BRIDGE_RULES=Object.freeze({
  SEWER:Object.freeze({actionCode:'CONNECT',unit:'point',quantityRule:'SEWER_POINT_COUNT'})
 });
 const ruleFor=x=>Object.hasOwn(BRIDGE_RULES,x)?BRIDGE_RULES[x]:null;
-const actions=new Set(['FIXTURE_INSTALL','WATER','SEWER','CHASING','NODE_CARD_MATERIAL','EXTRA_MATERIALS']);
+const actions=new Set(['FIXTURE_INSTALL','WATER','SEWER','CHASING','MAGISTRAL_INSTALL','NODE_CARD_MATERIAL','EXTRA_MATERIALS']);
 const validHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const bad=(E,m,status=400)=>{throw new E(status,m);};
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -108,7 +108,7 @@ export function validateCalculationBatches(lines,batches,previous,E){
    if(!row||usedQuotes.has(key)||row.kind!==line.kind||combinedRowCardKey(row)!==c.cardKey||row.sourceAction!==c.sourceAction||!same(combinedRowOriginal(row),c.original,E))bad(E,'Исходная строка комбинированного расчёта не совпадает.');
    usedQuotes.add(key);continue;
   }
-  if(c.quoteKey!==undefined||isCombinedHeatingAction(c.sourceAction)||c.sourceAction==='COMBINED_MATERIAL')bad(E,'Отопление требует комбинированного snapshot.');
+  if(c.quoteKey!==undefined||isCombinedHeatingAction(c.sourceAction)||(c.sourceAction==='COMBINED_MATERIAL'||c.sourceAction==='MAGISTRAL_INSTALL'))bad(E,'Отопление требует комбинированного snapshot.');
   if(c.cardKey==='SPECIAL:CHASING'&&c.sourceAction==='CHASING')continue;
   if(c.cardKey==='SPECIAL:EXTRA_MATERIALS'&&c.sourceAction==='EXTRA_MATERIALS')continue;
   const keys=b.mode==='BATCH'?Object.keys(input.cards).map(k=>cardId(k,E)):[cardId(input.cardKey,E)];
@@ -140,14 +140,14 @@ export async function resolveEstimateLineLinks(db,lines,previous,E,batches=[]){
    const row=snapshot.rows.find(x=>x.quoteKey===c.quoteKey);
    if(!row)bad(E,'Исходная позиция комбинированного расчёта не найдена.');
    if(isPendingBaxiMaterial(row)&&line.unitPriceAMD!==null)bad(E,'Позиция BAXI сохраняется без цены.');
-   if(row.domain==='heating'||row.kind==='MATERIAL'){
+   if(row.domain==='heating'||row.kind==='MATERIAL'||row.sourceAction==='MAGISTRAL_INSTALL'){
     const {relink,...rest}=line;
     if(prior){
      if(line.unit!==row.unit||row.kind==='MATERIAL'&&!row.manual&&line.description!==row.description||relink||line.serviceId&&line.serviceId!==prior.service_id)bad(E,'Историческое название материала, единицу или связь менять нельзя.',409);
      if(row.domain==='heating'&&(!prior.service_id||!prior.service_snapshot||prior.service_id!==row.serviceId))bad(E,'Историческая связь отопления повреждена.',409);
      out.push({...rest,actionCode:row.domain==='heating'?row.serviceSnapshot.actionCode:null,serviceId:prior.service_id||null,serviceSnapshot:prior.service_snapshot||null});
     }else{
-     const verified=await verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourceTx);
+     const verified=await verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourceTx,snapshot);
      out.push({...rest,...verified});
     }
     continue;

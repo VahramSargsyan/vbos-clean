@@ -157,6 +157,8 @@ export function readCombinedHeatingConfig(form,s){
  return {devices,routes,collectors};
 }
 function strictHeatCount(v){if(!/^\d{1,5}$/.test(String(v)))throw Error('Неверное количество отопления.');return Number(v);}
+// Empty heating projection permits the same canonical quote writer for plumbing mains only.
+export function emptyHeatingProjection(tariff,pricebook){return {status:'DRAFT_ONLY',transferAllowed:false,groups:[],materials:[],tariffProfile:pricebookProfile(pricebook,tariff),materialsRequested:true};}
 export function calculateCombinedHeating(s,c,tariff,includeMaterials=true,pricebook=null,heatingRecipes=[]){
  if(!hasCombinedHeating(s))return null;
  if(!Object.hasOwn(heatTariffs,tariff))throw Error('Неверный общий тариф.');

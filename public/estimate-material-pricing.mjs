@@ -1,16 +1,21 @@
+import {magistralGroups,normalizeMagistrals} from './estimate-magistrals.mjs';
+import {LEGACY_PLUMBING_REFERENCE} from './estimate-plumbing.mjs';
+export * from './estimate-magistrals.mjs';
 // Non-mutating pricing projection over frozen Estimator norms. Reference prices are not procurement facts.
 import {calculatePlumbingEstimateBatch as baseBatch,summarizePlumbingEstimateBatch as baseSummary,plumbingQuoteRows as baseRows,plumbingApplyQuotePrices as baseApply} from './estimate-plumbing.mjs';
 export * from './estimate-plumbing.mjs';
-export {combinedHeatingSelectionMarkup,readCombinedHeatingSelection,hasCombinedHeating,combinedSelectionCount,combinedHeatingConfigMarkup,readCombinedHeatingConfig,calculateCombinedHeating,combinedHeatingResultMarkup,loadCombinedMaterialSnapshot,consolidateCombinedMaterials,combinedQuoteRows,applyCombinedQuotePrices,readCombinedQuotePrices,combinedQuoteEditorMarkup} from './estimate-heating-view.mjs';
+export {emptyHeatingProjection,combinedHeatingSelectionMarkup,readCombinedHeatingSelection,hasCombinedHeating,combinedSelectionCount,combinedHeatingConfigMarkup,readCombinedHeatingConfig,calculateCombinedHeating,combinedHeatingResultMarkup,loadCombinedMaterialSnapshot,consolidateCombinedMaterials,combinedQuoteRows,applyCombinedQuotePrices,readCombinedQuotePrices,combinedQuoteEditorMarkup} from './estimate-heating-view.mjs';
 const fail=code=>{throw Error('ESTIMATOR_CRM17_'+code);};
 export function calculatePlumbingEstimateBatch(input={}){
- const source=baseBatch(input);
+ const mains=normalizeMagistrals(input.magistrals);
+ const only=mains.length&&!input.cards?.length&&!input.chasing&&!input.extraMaterials;
+ const source=only?{tariff:input.tariff,groups:[],lines:[],warnings:[],sourcePackageSha256:LEGACY_PLUMBING_REFERENCE.packageSha256}:baseBatch(input);
  const previewLineLimitExceeded=source.lines.length>500;
  const result={...source,previewLineLimitExceeded,estimateMaxLines:500,warnings:[
   ...source.warnings.filter(x=>x!=='Предпросмотр рассчитан, но для переноса в черновик нужно сократить количество строк до 50.'),
   ...(previewLineLimitExceeded?['Предпросмотр рассчитан, но для переноса в черновик нужно сократить количество строк до 500.']:[])
  ]};
- if(!input.materialQuotePrices||typeof input.materialQuotePrices!=='object')return result;
+ if(!input.materialQuotePrices||typeof input.materialQuotePrices!=='object'){if(mains.length)fail('MAGISTRAL_CATALOG_REQUIRED');return result;}
  const owners=new Map((input.cardCatalog||[]).filter(x=>x.status==='active').map(x=>[String(x.cardKey).toUpperCase(),x]));
  const groups=result.groups.map(group=>({...group,lines:group.lines.map(line=>{
   if(line.kind!=='MATERIAL'||line.sourceAction!=='NODE_CARD_MATERIAL')return line;
@@ -22,6 +27,7 @@ export function calculatePlumbingEstimateBatch(input={}){
   const unitPriceAMD=quoteMoney(p.priceAMD);
   return {...line,materialId,unitPriceAMD,suggestedUnitPriceAMD:unitPriceAMD,priceMode:'MATERIAL_REFERENCE_PRICE',note:'Справочная цена материала для этого расчёта.'};
  })}));
+ groups.push(...magistralGroups(mains,input.materialSnapshot,input.includeMaterials!==false));
  return {...result,groups,lines:groups.flatMap(g=>g.lines),materialReferencePricing:true,warnings:result.warnings.map(x=>x==='Объёмы трасс между приборами и текущие цены материалов не определяются автоматически.'?'Объёмы трасс между приборами не рассчитаны; отсутствующие или дробные справочные цены нужно проверить вручную.':x)};
 }
 export function summarizePlumbingEstimateBatch(result){

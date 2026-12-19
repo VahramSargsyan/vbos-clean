@@ -1,3 +1,4 @@
+import {normalizeMagistrals} from './estimate-magistrals.mjs';
 import {listPlumbingItems} from './estimate-plumbing.mjs';
 const systemKeys=new Set(listPlumbingItems().map(x=>x.cardKey));
 // Reusable wizard inputs only; no quote prices or estimate snapshots.
@@ -37,11 +38,11 @@ export function normalizeTemplate(raw){
  }
  heatSelection.routes=Object.values(routes).some(r=>Object.values(r).some(v=>Number(v)>0));
  for(let i=0;i<heatSelection.collectors;i++)collectors.push(String(integer(hc.collectors?.[i],100,1)));
- const chasing=bool(raw.chasing),extraMaterials=bool(raw.extraMaterials);
- assert(keys.length||chasing||extraMaterials||heatSelection.routes||Number(heatSelection.floorMeters)||heatSelection.risers||heatSelection.collectors||Object.values(counts).some(Boolean),'Шаблон пуст.');
+ const chasing=bool(raw.chasing),extraMaterials=bool(raw.extraMaterials),magistrals=normalizeMagistrals(raw.magistrals,{template:true});
+ assert(magistrals.length||keys.length||chasing||extraMaterials||heatSelection.routes||Number(heatSelection.floorMeters)||heatSelection.risers||heatSelection.collectors||Object.values(counts).some(Boolean),'Шаблон пуст.');
  assert(['ECONOM','STANDARD_PLUS','VIP'].includes(raw.tariff));
  const extraMaterialsNote=typeof raw.extraMaterialsNote==='string'?raw.extraMaterialsNote.slice(0,180):'';
- return {version:1,cards,config,tariff:raw.tariff,includeMaterials:bool(raw.includeMaterials),useFixedPrices:bool(raw.useFixedPrices),chasing,chasingMeters:chasing?decimal(raw.chasingMeters,10000,0.001):'1',extraMaterials,extraMaterialsNote,heatSelection,heatConfig:{devices,routes,collectors}};
+ return {version:1,cards,config,...(magistrals.length?{magistrals}:{}),tariff:raw.tariff,includeMaterials:bool(raw.includeMaterials),useFixedPrices:bool(raw.useFixedPrices),chasing,chasingMeters:chasing?decimal(raw.chasingMeters,10000,0.001):'1',extraMaterials,extraMaterialsNote,heatSelection,heatConfig:{devices,routes,collectors}};
 }
 export function unavailableTemplateCards(configuration,activeKeys){
  const available=new Set(activeKeys);
@@ -49,5 +50,5 @@ export function unavailableTemplateCards(configuration,activeKeys){
 }
 export function instantiateTemplate(configuration){
  const c=normalizeTemplate(configuration);
- return {...c,step:2,domain:Object.keys(c.cards).length?'plumbing':'heating',chasingPrice:'',extraMaterialsAmount:'0',preview:null,quotePrices:{},pricedResult:null,heatPreview:null,heatMaterialSnapshot:null,combinedQuotePrices:{}};
+ return {...c,step:2,domain:Object.keys(c.cards).length||c.magistrals?.length?'plumbing':'heating',magistrals:normalizeMagistrals(c.magistrals),chasingPrice:'',extraMaterialsAmount:'0',preview:null,quotePrices:{},pricedResult:null,heatPreview:null,heatMaterialSnapshot:null,combinedQuotePrices:{}};
 }

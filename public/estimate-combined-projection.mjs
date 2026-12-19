@@ -75,7 +75,7 @@ export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelectio
   }
   const line=plumbing.lines[Number(r.key.slice(2))];
   if(!line||line.kind!=='WORK')fail('PLUMBING_ORIGIN');
-  return {...base,cardKey:line.cardKey??null,sourceAction:line.sourceAction,serviceId:null,serviceSnapshot:null,linkStatus:'EXISTING_WRITER_RESOLUTION_REQUIRED'};
+  return {...base,cardKey:line.cardKey??null,sourceAction:line.sourceAction,serviceId:null,serviceSnapshot:null,linkStatus:'EXISTING_WRITER_RESOLUTION_REQUIRED',...(line.sourceAction==='MAGISTRAL_INSTALL'?{magistralIndex:line.magistralIndex}:{})};
  });
  for(const r of quote.materials)rows.push({kind:'MATERIAL',description:r.name,unit:r.unit,quantity:r.quantity,unitPriceAMD:r.unitPriceAMD,totalAMD:r.totalAMD,quoteKey:r.key,domain:'material',sourceAction:'COMBINED_MATERIAL',materialId:r.materialId,plumbingQuantity:r.plumbingQuantity,heatingQuantity:r.heatingQuantity,manual:r.manual,ownerOverride:r.ownerOverride,priceConflict:r.priceConflict===true});
  for(const r of rows)validateLine(r);
@@ -87,7 +87,7 @@ export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelectio
  if(rows.some(r=>r.priceConflict))blockers.push('PRICE_CONFLICT');
  // Persist only selected source inputs/line origins, not the entire catalog.
  const snapshot=stable({version:COMBINED_ESTIMATE_VERSION,tariff,heatingSelection,heatingConfig,includeMaterials,tariffProfile:heat.tariffProfile,
-  plumbingInputs:plumbingInput===null?null:{cards:plumbingInput.cards??[],chasing:plumbingInput.chasing??false,chasingMeters:plumbingInput.chasingMeters??null,chasingPrice:plumbingInput.chasingPrice??null,extraMaterials:plumbingInput.extraMaterials??false,extraMaterialsAmount:plumbingInput.extraMaterialsAmount??null,extraMaterialsNote:plumbingInput.extraMaterialsNote??null,applyFixedReferencePrices:plumbingInput.applyFixedReferencePrices??false,sourcePackageSha256:plumbing.sourcePackageSha256},
+  plumbingInputs:plumbingInput===null?null:{...(plumbingInput.magistrals?.length?{magistrals:plumbingInput.magistrals}:{}),cards:plumbingInput.cards??[],chasing:plumbingInput.chasing??false,chasingMeters:plumbingInput.chasingMeters??null,chasingPrice:plumbingInput.chasingPrice??null,extraMaterials:plumbingInput.extraMaterials??false,extraMaterialsAmount:plumbingInput.extraMaterialsAmount??null,extraMaterialsNote:plumbingInput.extraMaterialsNote??null,applyFixedReferencePrices:plumbingInput.applyFixedReferencePrices??false,sourcePackageSha256:plumbing.sourcePackageSha256},
   recipeRevisions:heat.recipeRevisions??[],quotePrices,rows,totals:{laborAMD:quote.knownLaborAMD,materialsAMD:quote.knownMaterialsAMD,totalAMD:quote.knownTotalAMD,unpriced:quote.unpriced},blockers});
  const serialized=JSON.stringify(snapshot);
  if(serialized.length>1000000)fail('SNAPSHOT_LIMIT');

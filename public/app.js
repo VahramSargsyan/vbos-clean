@@ -611,7 +611,7 @@ function plumbingCalculatorView(){
 let estimateWorkspaceOpen=false;
 function plumbingNewWizard(){
  return {step:1,cards:{},config:{},tariff:'STANDARD_PLUS',includeMaterials:true,
-  useFixedPrices:true,chasing:false,chasingMeters:'1.000',chasingPrice:'',
+  useFixedPrices:true,chasing:false,chasingMeters:'1.000',chasingPrice:'',magistrals:[],magistralCatalog:null,magistralEdit:null,
    extraMaterials:false,extraMaterialsAmount:'0',extraMaterialsNote:'',preview:null,
   quotePrices:{},pricedResult:null,domain:'plumbing',heatSelection:null,heatConfig:{},heatPreview:null,heatMaterialSnapshot:null,combinedQuotePrices:{}};
 }
@@ -645,24 +645,40 @@ async function templateAction(button){
     if(!confirm('Недоступные услуги: '+missing.join(', ')+'. Исключить их из нового расчёта? Исходный шаблон сохранится. Для замены добавь другие карточки на первом этапе.'))return;
     for(const k of missing){delete configuration.cards[k];delete configuration.config[k];}
    }
-   const w=mod.instantiateTemplate(configuration);
+   let mainsCatalog=null,mainsMissing=[];
+   if(configuration.magistrals?.length){
+    mainsCatalog=await loadMagistralCatalog();
+    if(t!==templateUI)return;
+    mainsMissing=plumbingUI.module.unavailableMagistrals(configuration.magistrals,mainsCatalog.items);
+    if(mainsMissing.length){
+     if(!confirm('Недоступные трубы: '+mainsMissing.map(x=>x.materialId).join(', ')+'. Исключить их из нового расчёта? Исходный шаблон сохранится.'))return;
+     const unavailable=new Set(mainsMissing.map(x=>x.system+'|'+x.materialId));
+     configuration.magistrals=configuration.magistrals.filter(x=>!unavailable.has(x.system+'|'+x.materialId));
+    }
+   }
+   // If every chosen item has been excluded, return to a new, empty configuration.
+   let w;
+   try{w=mod.instantiateTemplate(configuration);}catch(error){if(!missing.length&&!mainsMissing.length||error.message!=='Шаблон пуст.')throw error;w=plumbingNewWizard();w.tariff=configuration.tariff;}
+   w.magistralCatalog=mainsCatalog;
    estimateCaptureForm();
    estimatorCardState.items=fresh.items;estimatorCardState.loaded=true;
    estimatorPriceState.loaded=false;await loadEstimatorPricebook(true);
    if(t!==templateUI||!estimatorPriceState.loaded)throw Error('Актуальный прайс недоступен.');
    if(previousWizard!==plumbingWizard||previousForm!==($('#pwSelect')||$('#pwConfig')||$('#pwPriceEditor')||$('#combinedQuoteEditor'))||tab!=='estimator'||estimatorSubtab!=='calculator')throw Error('Расчёт изменился. Повтори применение шаблона.');
-   plumbingWizard=w;plumbingWizard.step=missing.length?1:2;t.selected=item;t.open=false;
+   plumbingWizard=w;plumbingWizard.step=missing.length||mainsMissing.length?1:2;t.selected=item;t.open=false;
   }else if(['create','update','rename','delete'].includes(act)){
    const target=act==='update'?t.selected:item;
    if(act!=='create'&&!target)return;
    let name=target?.name,configuration=target?.configuration;
    if(act==='create'||act==='update'){
     if(plumbingWizard.step===1)throw Error('Сначала настрой комплектацию на этапе 2.');
+    if(plumbingWizard.magistralEdit!=null)throw Error('Сохрани редактируемую магистраль или отмени изменение.');
     estimatorSaveVisibleWizard();configuration=mod.normalizeTemplate(plumbingWizard);
     const fresh=await api('/api/estimator/cards');if(t!==templateUI)return;
     if(!fresh.ready||!Array.isArray(fresh.items))throw Error('Каталог недоступен.');
     const missing=mod.unavailableTemplateCards(configuration,plumbingUI.module.listPlumbingItems(fresh.items).map(x=>x.cardKey));
     if(missing.length)throw Error('Недоступные карточки: '+missing.join(', ')+'. Исключи или замени их.');
+    if(configuration.magistrals?.length){const snapshot=await loadMagistralCatalog();if(t!==templateUI)return;if(plumbingUI.module.unavailableMagistrals(configuration.magistrals,snapshot.items).length)throw Error('Есть недоступные трубы. Исключи или замени их.');}
    }else estimatorSaveVisibleWizard();
    if(act==='create'||act==='rename'){name=prompt('Название шаблона',name??'');if(name===null)return;name=name.trim();if(!name)throw Error('Укажи название.');}
    if(act==='delete'&&!confirm('Удалить шаблон «'+name+'»? Сметы не изменятся.'))return;
@@ -684,6 +700,31 @@ async function templateAction(button){
  finally{t.busy=false;button.disabled=false;}
 }
 
+async function loadMagistralCatalog(){
+ const fresh=await api('/api/estimator/cards?materialPrices=1');
+ if(!fresh?.ready||!fresh.materialQuotePrices)throw Error('Справочник материалов не подтверждён.');
+ const snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);
+ if(snapshot.authority!=='CLEAN')throw Error('Каталог материалов не подтверждён.');
+ return snapshot;
+}
+async function magistralAction(button){
+ const w=plumbingWizard,root=button.closest('[data-magistrals]'),mod=plumbingUI.module;
+ const show=error=>{const el=root.querySelector('[data-mag-error]');if(el){el.hidden=false;el.textContent=String(error.message??error);}};
+ try{
+  if(button.hasAttribute('data-mag-load')){
+   button.disabled=true;
+   try{const snapshot=await loadMagistralCatalog();if(w!==plumbingWizard||!root.isConnected)return;w.magistralCatalog=snapshot;}finally{button.disabled=false;}
+  }else if(button.hasAttribute('data-mag-add')){
+   const row=mod.normalizeMagistrals([{system:root.querySelector('[data-mag-system]').value,materialId:root.querySelector('[data-mag-material]').value,length:root.querySelector('[data-mag-length]').value,installPrice:root.querySelector('[data-mag-price]').value}])[0];
+   if(mod.unavailableMagistrals([row],w.magistralCatalog?.items).length)throw Error('Труба недоступна.');
+   const next=[...(w.magistrals??[])];if(w.magistralEdit==null)next.push(row);else next[w.magistralEdit]=row;
+   w.magistrals=mod.normalizeMagistrals(next);w.magistralEdit=null;
+  }else if(button.hasAttribute('data-mag-edit'))w.magistralEdit=Number(button.dataset.magEdit);
+  else if(button.hasAttribute('data-mag-remove')){w.magistrals=w.magistrals.filter((_,i)=>i!==Number(button.dataset.magRemove));w.magistralEdit=null;}
+  else if(button.hasAttribute('data-mag-cancel'))w.magistralEdit=null;
+  root.outerHTML=mod.magistralsMarkup(w);
+ }catch(error){show(error);}
+}
 let plumbingDraftPanelOpen=false;
 function plumbingScrollToActiveStep(){
  const wizard=$('[data-plumbing-wizard]');
@@ -800,7 +841,7 @@ function plumbingWizardMarkup(){
     [['ECONOM','Economy'],['STANDARD_PLUS','Standard+'],['VIP','VIP']].map(p=>
      '<option value="'+p[0]+'"'+(w.tariff===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+
    '</select></label></div>'+
-   '<div data-pw-domain-panel="plumbing"'+(combined&&w.domain==='heating'?' hidden':'')+'><label>Поиск<input type="search" data-pw-search placeholder="Найти работу или прибор"></label><div class="plumbing-pick-grid">'+rows+'</div></div>'+
+   '<div data-pw-domain-panel="plumbing"'+(combined&&w.domain==='heating'?' hidden':'')+'><label>Поиск<input type="search" data-pw-search placeholder="Найти работу или прибор"></label><div class="plumbing-pick-grid">'+rows+'</div>'+(mod.magistralsMarkup?.(w)??'')+'</div>'+
    (combined?'<div data-pw-domain-panel="heating"'+(w.domain!=='heating'?' hidden':'')+'>'+mod.combinedHeatingSelectionMarkup(w.heatSelection??undefined)+'</div>':'')+
    check('pwExtraMaterials','Доп. материалы · ручная сумма',w.extraMaterials)+
    (typeof tab!=='undefined'&&tab==='estimator'&&typeof estimatorCardState!=='undefined'?'<div class="actions"><button type="button" class="primary" data-estimator-quick-card'+(estimatorCardState.loading||estimatorCardState.saving?' disabled':'')+'>+ Добавить прибор</button></div>'+ (estimatorCardState.error?'<p class="error" role="status">'+esc(estimatorCardState.error)+'</p>':''):'')+
@@ -829,8 +870,9 @@ function plumbingWizardMarkup(){
    '<form id="pwConfig"><div class="plumbing-pick-grid">'+list+'</div>'+
    (w.extraMaterials?'<div class="plumbing-special-fields"><h3>Доп. материалы</h3><label>Сумма, AMD<input name="pwExtraAmount" type="text" inputmode="numeric" value="'+esc(w.extraMaterialsAmount)+'" required></label>'+
     '<label>Что входит (необязательно)<textarea name="pwExtraNote" maxlength="180">'+esc(w.extraMaterialsNote)+'</textarea></label></div>':'')+
+   (mod.magistralsMarkup?.(w)??'')+
    (combined?mod.combinedHeatingConfigMarkup(w.heatSelection,w.heatConfig):'')+
-   check('pwMaterials','Добавить материалы по готовым карточкам',w.includeMaterials)+
+   check('pwMaterials','Добавить материалы по карточкам и магистралям',w.includeMaterials)+
    check('pwFixed','Подставить действующий прайс и фиксированные справочные цены (цены «от» требуют подтверждения)',w.useFixedPrices)+
    '<p class="error" role="alert" data-pw-error hidden></p>'+
    '<div class="actions"><button type="button" data-pw-prev>← Изменить выбор</button>'+
@@ -946,7 +988,7 @@ function plumbingCaptureSelection(){
  const extraMaterials=f.querySelector('[name=pwExtraMaterials]')?.checked===true;
  const mod=plumbingUI.module,heat=mod?.readCombinedHeatingSelection?.(f)??null;
  if(heat)heat.routes=Object.values(plumbingWizard.heatConfig?.routes??{}).some(r=>Object.values(r).some(v=>String(v).trim()!==''&&Number(String(v).replace(',','.'))!==0));
- if(!Object.keys(cards).length&&!chasing&&!extraMaterials&&!mod?.hasCombinedHeating?.(heat)&&!(heat&&plumbingWizard.domain==='heating'))throw Error('Выбери сантехнику, отопление, штробление или доп. материалы.');
+ if(!Object.keys(cards).length&&!chasing&&!extraMaterials&&!plumbingWizard.magistrals?.length&&!mod?.hasCombinedHeating?.(heat)&&!(heat&&plumbingWizard.domain==='heating'))throw Error('Выбери сантехнику, отопление, штробление или доп. материалы.');
  plumbingWizard.heatSelection=heat;plumbingWizard.heatPreview=null;
  plumbingWizard.cards=cards;plumbingWizard.tariff=f.querySelector('[name=pwTariff]').value;
  plumbingWizard.chasing=chasing;plumbingWizard.extraMaterials=extraMaterials;plumbingWizard.preview=null;
@@ -1404,7 +1446,7 @@ function estimatorSaveVisibleWizard(){
   const anyCard=[...form.querySelectorAll('[data-pw-pick]')].some(node=>node.checked);
   const anySpecial=form.querySelector('[name=pwChasing]')?.checked||form.querySelector('[name=pwExtraMaterials]')?.checked;
   const heat=plumbingUI.module?.readCombinedHeatingSelection?.(form);
-  if(anyCard||anySpecial||plumbingUI.module?.hasCombinedHeating?.(heat)||Object.values(plumbingWizard.heatConfig?.routes??{}).some(r=>Object.values(r).some(v=>Number(v)>0)))plumbingCaptureSelection();
+  if(anyCard||anySpecial||plumbingWizard.magistrals?.length||plumbingUI.module?.hasCombinedHeating?.(heat)||Object.values(plumbingWizard.heatConfig?.routes??{}).some(r=>Object.values(r).some(v=>Number(v)>0)))plumbingCaptureSelection();
   else{
    plumbingWizard.cards={};plumbingWizard.tariff=form.querySelector('[name=pwTariff]').value;
    plumbingWizard.chasing=false;plumbingWizard.extraMaterials=false;plumbingWizard.heatSelection=heat??null;plumbingWizard.heatPreview=null;
@@ -3016,7 +3058,7 @@ function historyView(){
    editText('unit','Единица',x.unit,'text','maxlength="30"')+
    editText('notes','Примечание',x.notes,'textarea');
   return '<details class="record history-record"><summary><b>'+esc(x.title)+'</b><span class="meta">'+esc(short(x.day_date))+' · '+fmt(x.minutes)+' мин'+(x.quantity!==null?' · '+fmt(x.quantity)+' '+esc(x.unit):'')+'</span></summary>'+
-  '<p class="small muted">Заказ: '+esc(x.order_title||'Без заказа')+'</p>'+ 
+  '<p class="small muted">Заказ: '+esc(x.order_title||'Без заказа')+'</p>'+
   (x.detail?'<p class="small muted">'+esc(x.detail.location)+' · '+esc(x.detail.start_clock?.slice(0,5))+'–'+esc(x.detail.end_clock?.slice(0,5))+
     ' · чистое время '+esc(x.detail.clean_minutes)+' мин · '+esc(x.detail.performer_mode)+'</p>':
    '<p class="small muted">Сокращённая запись: исполнитель, часы и потери не указаны.</p>')+
@@ -3238,9 +3280,9 @@ async function mountHistoricalOrders(){
 }
 function financeCapitalView(mode){
  if(mode==='finance')return '<h1>Финансы</h1>'+
-  '<section class="card" id="financeP1Mount" role="region" aria-label="Текущая финансовая сводка и история PostgreSQL"><p class="muted">Загрузка подтверждённого финансового реестра…</p></section>'+ 
-  '<div id="financeP3Mount" role="region" aria-label="Изменение нативной финансовой операции"></div>'+ 
-  '<details class="card" id="financeP4Details" open><summary><strong>Результаты объектов и работников · PostgreSQL</strong></summary>'+ 
+  '<section class="card" id="financeP1Mount" role="region" aria-label="Текущая финансовая сводка и история PostgreSQL"><p class="muted">Загрузка подтверждённого финансового реестра…</p></section>'+
+  '<div id="financeP3Mount" role="region" aria-label="Изменение нативной финансовой операции"></div>'+
+  '<details class="card" id="financeP4Details" open><summary><strong>Результаты объектов и работников · PostgreSQL</strong></summary>'+
   '<section id="financeP4Mount" role="region" aria-label="Результаты объектов и работников нового учёта">Загружаю финансовую аналитику…</section></details>'+
    '<section class="card" id="financeNativeMount" role="region" aria-label="Новые операции PostgreSQL"><p class="muted">Загрузка новых операций…</p></section>'+
   '<section class="card" id="financeMonthlyMount" role="region" aria-label="Дополнительная прибыль бизнеса за месяц"><p class="muted">Загрузка месячных итогов…</p></section>'+
@@ -3786,6 +3828,7 @@ document.addEventListener('keydown',e=>{
 });
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){crmWonOrderClose(true);workFlowModalClose({force:true});estimatorBridgePanel=null;tab=b.dataset.tab;crmClientLeadContext=null;crmDetailId=null;crmReminderEditorLeadId=null;clientDetailId=null;objectDetailId=null;orderDetailId=null;clientReturn=null;objectReturnId=null;objectReturnTab=null;setMenuOpen(false);message('');render();if(tab==='today')void loadTodayDashboard();if(tab==='crm'&&!crmFollowupState.loaded)void loadCrmFollowups();if(tab==='masters'){ms1.openId='';ms1.newOpen=false;void loadMs1(false);}if(tab==='history'&&!history.loaded)loadHistory();if(tab==='catalog'&&!catalog.loaded)loadCatalog();if(tab==='myWork'){loadMyWork();loadPresence(false);loadOwnerActivity(false);}if(tab==='schedule'){capacity.loaded=false;capacity.result=null;capacity.error='';loadSchedule(false);}else resetHourlyManual();if(tab==='engineering'){loadEngineeringCalculation();loadEngineeringDrawing();loadEngineeringFloor();}if(tab==='estimator'){estimatorSubtab='calculator';void ensurePlumbingCalculator();void loadEstimatorCards();void loadEstimatorPricebook();}}});
 $('#content').addEventListener('change',async e=>{
+ if(e.target.matches?.('[data-mag-system]')){plumbingUI.module.refreshMagistralOptions(e.target.closest('[data-magistrals]'),plumbingWizard.magistralCatalog);return;}
  if(e.target.form?.id==='ms1Filters'&&e.target.name==='category'){const services=e.target.form.elements.namedItem('serviceId');services.innerHTML=ms1ServiceOptions(e.target.value);services.disabled=!e.target.value;return;}
   if(tab==='estimator'&&e.target?.matches?.('[data-est-price-card-select]')){
    estimatorPriceState.selectedCardKey=e.target.value;render();return;
@@ -4501,6 +4544,8 @@ $('#content').addEventListener('click',async e=>{
   window.scrollTo(0,0);
   return;
  }
+ const magistralButton=e.target.closest('button[data-mag-load],button[data-mag-add],button[data-mag-edit],button[data-mag-remove],button[data-mag-cancel]');
+ if(magistralButton){await magistralAction(magistralButton);return;}
  const domainButton=e.target.closest('button[data-pw-domain]');
  if(domainButton){
   const f=$('#pwSelect'),domain=domainButton.dataset.pwDomain;
@@ -4522,13 +4567,13 @@ $('#content').addEventListener('click',async e=>{
  const qtyStep=e.target.closest('button[data-pw-delta]');
  if(qtyStep){if(!qtyStep.disabled){const row=qtyStep.closest('[data-pw-item]');plumbingSyncQuantity(row,Number(qtyStep.dataset.pwDelta));row?.querySelector('[data-pw-qty]')?.dispatchEvent(new Event('input',{bubbles:true}));}return;}
  if(e.target.closest('button[data-pw-next]')){
-  try{plumbingCaptureSelection();estimateCaptureForm();plumbingWizard.step=2;render();plumbingScrollToActiveStep();}
+  try{if(plumbingWizard.magistralEdit!=null)throw Error('Сохрани редактируемую магистраль или отмени изменение.');plumbingCaptureSelection();estimateCaptureForm();plumbingWizard.step=2;render();plumbingScrollToActiveStep();}
   catch(err){plumbingShowStepError(err);}
   return;
  }
  if(e.target.closest('button[data-pw-prev]')){
   if(plumbingWizard.step===2){
-   try{plumbingCaptureConfig();}catch(err){message(String(err.message||err),true);return;}
+   try{if(plumbingWizard.magistralEdit!=null)throw Error('Сохрани редактируемую магистраль или отмени изменение.');plumbingCaptureConfig();}catch(err){message(String(err.message||err),true);return;}
   }
   plumbingWizard.step=1;plumbingWizard.preview=null;estimateCaptureForm();render();plumbingScrollToActiveStep();return;
  }
@@ -4536,9 +4581,10 @@ $('#content').addEventListener('click',async e=>{
   try{
    if(!plumbingUI.module)throw Error('Источник расчёта не загружен.');
    const w=plumbingWizard,form=$('#pwConfig'),button=e.target.closest('button[data-pw-calculate]');
+   if(w.magistralEdit!=null)throw Error('Сохрани редактируемую магистраль или отмени изменение.');
    if(button.disabled)return;
    if(!estimatorPriceState.loaded)throw Error('Общий прайс ещё не загружен. Открой «Цены» и проверь подключение.');
-   if(!Object.keys(w.cards).length&&!w.chasing&&!w.extraMaterials){
+   if(!Object.keys(w.cards).length&&!w.chasing&&!w.extraMaterials&&!w.magistrals?.length){
     plumbingCaptureConfig();
     button.disabled=true;let snapshot=null,fresh=null;
     try{if(w.includeMaterials){fresh=await api('/api/estimator/cards?materialPrices=1');if(!fresh?.ready)throw Error('Справочник материалов не подтверждён.');snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}}finally{button.disabled=false;}
@@ -4552,7 +4598,7 @@ $('#content').addEventListener('click',async e=>{
    }
    if(button.disabled)return;plumbingCaptureConfig();button.disabled=true;let fresh;
    let snapshot=null;
-   try{fresh=await api('/api/estimator/cards?materialPrices=1');if(fresh?.ready&&plumbingUI.module.hasCombinedHeating?.(w.heatSelection)&&form?.querySelector('[name=pwMaterials]')?.checked)snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}finally{button.disabled=false;}
+   try{fresh=await api('/api/estimator/cards?materialPrices=1');if(fresh?.ready&&(w.magistrals?.length||plumbingUI.module.hasCombinedHeating?.(w.heatSelection)&&form?.querySelector('[name=pwMaterials]')?.checked))snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}finally{button.disabled=false;}
    if(w!==plumbingWizard||w.step!==2||form!==$('#pwConfig'))return;
    if(!fresh?.ready||!Array.isArray(fresh.items)||!fresh.materialQuotePrices)throw Error('Справочник материалов не подтверждён.');
    estimatorCardState.items=fresh.items;estimatorCardState.heatingRecipes=fresh.heatingRecipes??[];estimatorCardState.loaded=true;
@@ -4561,13 +4607,14 @@ $('#content').addEventListener('click',async e=>{
     cardKey,quantity:r.quantity,...w.config[cardKey]
    }));
    const result=plumbingUI.module.calculatePlumbingEstimateBatch({
-    tariff:w.tariff,cards,cardCatalog:fresh.items,materialQuotePrices:fresh.materialQuotePrices,pricebook:estimatorPricebookSnapshot(),
+    tariff:w.tariff,cards,cardCatalog:fresh.items,materialQuotePrices:fresh.materialQuotePrices,pricebook:estimatorPricebookSnapshot(),magistrals:w.magistrals,materialSnapshot:snapshot,
     chasing:w.chasing,chasingMeters:w.chasingMeters,
     chasingPrice:w.chasingPrice,extraMaterials:w.extraMaterials,
     extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote,
     includeMaterials:w.includeMaterials,applyFixedReferencePrices:w.useFixedPrices
    });
-   const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot(),fresh.heatingRecipes??[])??null;
+   const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot(),fresh.heatingRecipes??[])??(w.magistrals?.length?plumbingUI.module.emptyHeatingProjection(w.tariff,estimatorPricebookSnapshot()):null);
+   if(w.magistrals?.length)w.magistralCatalog=snapshot;
    w.heatMaterialSnapshot=heat?snapshot:null;w.combinedQuotePrices={};
    estimateCaptureForm();w.preview=result;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();
    message('');plumbingScrollToActiveStep();
@@ -4605,7 +4652,7 @@ $('#content').addEventListener('click',async e=>{
  if(combinedAdd){
   try{
    const w=plumbingWizard,mod=plumbingUI.module,editor=estimateUI.editor,estimate=estimateUI.result?.estimate,form=$('#combinedQuoteEditor');
-   if(combinedAdd.disabled||(tab!=='estimator'&&!estimateWorkspaceOpen)||estimate?.status!=='draft'||!editor||!form||w.step!==3||!w.heatPreview||!estimatorPriceState.combinedEstimateReady)throw Error('Доступен только активный черновик с установленным сохранением отопления.');
+   if(combinedAdd.disabled||(tab!=='estimator'&&!estimateWorkspaceOpen)||estimate?.status!=='draft'||!editor||!form||w.step!==3||!w.heatPreview||!estimatorPriceState.combinedEstimateReady)throw Error('Доступен только активный черновик с установленным сохранением комбинированного расчёта.');
    estimateCaptureForm();
    const rows=mod.combinedQuoteRows(w.heatPreview,w.preview?.lines??[],w.heatMaterialSnapshot??null);
    const prices=mod.readCombinedQuotePrices(form,rows);mod.applyCombinedQuotePrices(rows,prices);
@@ -4614,8 +4661,8 @@ $('#content').addEventListener('click',async e=>{
    combinedAdd.disabled=true;
    try{
     const projection=await import('/estimate-combined-projection.mjs');
-    const services=await projection.readCombinedServices(api);
-    const plumbingInput=w.preview?{tariff:w.tariff,cards:Object.entries(w.cards).map(([cardKey,r])=>({cardKey,quantity:r.quantity,...w.config[cardKey]})),chasing:w.chasing,chasingMeters:w.chasingMeters,chasingPrice:w.chasingPrice,extraMaterials:w.extraMaterials,extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote,includeMaterials:w.includeMaterials,applyFixedReferencePrices:w.useFixedPrices}:null;
+    const services=w.heatPreview.groups.length?await projection.readCombinedServices(api):[];
+    const plumbingInput=w.preview?{tariff:w.tariff,...(w.magistrals?.length?{magistrals:w.magistrals}:{}),cards:Object.entries(w.cards).map(([cardKey,r])=>({cardKey,quantity:r.quantity,...w.config[cardKey]})),chasing:w.chasing,chasingMeters:w.chasingMeters,chasingPrice:w.chasingPrice,extraMaterials:w.extraMaterials,extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote,includeMaterials:w.includeMaterials,applyFixedReferencePrices:w.useFixedPrices}:null;
     const input=JSON.parse(JSON.stringify({tariff:w.tariff,heatingSelection:w.heatSelection,heatingConfig:w.heatConfig,plumbingInput,includeMaterials:w.includeMaterials,quotePrices:prices,existingLineCount:editor.lines.length}));
     const prepared=await projection.prepareCombinedDraftAppend({...input,heat:w.heatPreview,plumbing:w.preview,materialSnapshot:w.heatMaterialSnapshot,services,newServiceBindings:projection.resolveNewHeatingServiceBindings(services)},estimateUsedBatches(editor));
     if(w!==plumbingWizard||w.step!==3||editor!==estimateUI.editor||estimate!==estimateUI.result?.estimate||form!==$('#combinedQuoteEditor')||(tab!=='estimator'&&!estimateWorkspaceOpen)||!estimatorPriceState.combinedEstimateReady)return;
