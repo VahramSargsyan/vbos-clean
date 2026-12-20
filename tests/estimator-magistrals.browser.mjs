@@ -3,12 +3,11 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {randomUUID} from 'node:crypto';
 import {normalizeMaterialLookup} from '../material-catalog-contract.mjs';
-export async function qualifyMagistrals({db,q,request,base,migration,estimateId}){
- const hot='MAT-2026-0005',sewer='MAT-2099-9990',future='MAT-2099-9991';
+export async function qualifyMagistrals({db,q,request,base,migration,estimateId,sewerPipes}){
+ const hot='MAT-2026-0005',sewer=sewerPipes.find(x=>x.name.endsWith('Ø110')).material_id,sewer50=sewerPipes.find(x=>x.name.endsWith('Ø50')).material_id,future='MAT-2099-9991';
  await db.query(migration('estimator_templates_v1_CANDIDATE.sql'));
  await db.query(migration('material_reference_prices_v1_CANDIDATE.sql'));
  const insert=async(id,name,system)=>db.query("INSERT INTO public.mvp_material_identities(material_id,name,base_unit,system_code,product_type,status,origin) VALUES($1,$2,'м',$3,'PIPE','active','SYNTHETIC_CI')",[id,name,system]);
- await insert(sewer,'Труба канализационная Ø110','SEWER');
  await insert(future,'Труба Ø42','COLD_WATER');
  const price=async(name,amt)=>db.query("INSERT INTO public.mvp_estimator_material_reference_prices(name,unit,name_key,unit_key,price_amd) VALUES($1,'м',$2,$3,$4) ON CONFLICT(name_key,unit_key) DO UPDATE SET price_amd=excluded.price_amd,revision=mvp_estimator_material_reference_prices.revision+1",[name,normalizeMaterialLookup(name),normalizeMaterialLookup('м'),amt]);
  await price('Труба Ø20',500);
@@ -38,11 +37,13 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId}
   await p.check('[data-pw-pick="WC"]');
   await p.click('[data-magistrals] summary');await p.click('[data-mag-load]');await p.locator('[data-mag-material]').waitFor();
   assert.ok(await p.locator('[data-mag-material] option[value="'+sewer+'"]').count());
+  assert.ok(await p.locator('[data-mag-material] option[value="'+sewer50+'"]').count());
   assert.equal(await p.locator('[data-mag-material] option[value="'+hot+'"]').count(),0);
   await p.selectOption('[data-mag-system]','COLD_WATER');
   assert.ok(await p.locator('[data-mag-material] option[value="'+future+'"]').count());
   assert.equal(await p.locator('[data-mag-material] option[value="'+sewer+'"]').count(),0);
-  await p.selectOption('[data-mag-system]','HOT_WATER');assert.equal(await p.locator('[data-mag-material] option[value="'+future+'"]').count(),0);
+  assert.equal(await p.locator('[data-mag-material] option[value="'+sewer50+'"]').count(),0);
+  await p.selectOption('[data-mag-system]','HOT_WATER');assert.equal(await p.locator('[data-mag-material] option[value="'+sewer+'"]').count(),0);assert.equal(await p.locator('[data-mag-material] option[value="'+sewer50+'"]').count(),0);assert.equal(await p.locator('[data-mag-material] option[value="'+future+'"]').count(),0);
   await add(p,'COLD_WATER',hot,'2.5','1200');await add(p,'HOT_WATER',hot,'1.25','0');await add(p,'SEWER',sewer,'4','100');
   await p.click('[data-mag-edit="2"]');await p.fill('[data-mag-length]','3');await p.click('[data-mag-add]');
   await add(p,'COLD_WATER',future,'1','50');await p.click('[data-mag-remove="3"]');

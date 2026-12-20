@@ -329,7 +329,11 @@ for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиат�
  console.log('RECOVERY_SAME_DB_EXACT_22_MATERIAL_2_SERVICE_HTTP_IMPORT_PASS');
  if(process.env.MAGISTRALS_ONLY==='1'){
   const {qualifyMagistrals}=await import('./estimator-magistrals.browser.mjs');
-  const result=await qualifyMagistrals({db,q,request,base,migration,estimateId});
+  const sewerPipes=await importPacket('materials',JSON.parse(read('docs/product/magistrals-v1/materials-create-candidate.json')),2,'public.mvp_material_identities','material_id');
+  assert.deepEqual(sewerPipes.map(x=>x.name).sort(),['Труба канализационная Ø110','Труба канализационная Ø50']);
+  assert.ok(sewerPipes.every(x=>x.status==='active'&&x.system_code==='SEWER'&&x.product_type==='PIPE'&&x.base_unit==='м'));
+  console.log('MAGISTRALS_SEWER_CANONICAL_IMPORT_TWO_ROWS_REPLAY_EXISTING_UNCHANGED_PASS');
+  const result=await qualifyMagistrals({db,q,request,base,migration,estimateId,sewerPipes});
   if(process.env.MAGISTRALS_ROLLBACK_ROOT){
    const rollbackRoot=resolve(process.env.MAGISTRALS_ROLLBACK_ROOT);
    const rev=spawnSync('git',['-C',rollbackRoot,'rev-parse','HEAD'],{encoding:'utf8'});

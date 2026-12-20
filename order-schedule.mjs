@@ -4,7 +4,8 @@ import {validateOrderLeadContext} from './crm-lead-conversion.mjs';
 
 const dateKey=v=>{
  if(v===null||v===undefined||v==='')return '';
- if(v instanceof Date)return v.toISOString().slice(0,10);
+ // pg decodes SQL DATE as host-local midnight, not a UTC instant. Preserve the civil date.
+ if(v instanceof Date)return String(v.getFullYear()).padStart(4,'0')+'-'+String(v.getMonth()+1).padStart(2,'0')+'-'+String(v.getDate()).padStart(2,'0');
  return String(v).slice(0,10);
 };
 const localTime=v=>new Date(new Date(v).getTime()+14400000).toISOString().slice(11,16);

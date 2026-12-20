@@ -919,14 +919,14 @@ try{
  assert.equal(afterOrder.objects[0].name,'Corrected object');
  assert.equal(afterOrder.clients.find(x=>x.id===client.id)?.name,'Corrected client',
   'CRM01 must preserve the exact related Client regardless of list sort order');
- const currentAuto=(await database.query('SELECT * FROM public.mvp_schedule_order_items WHERE order_id=$1',[order.id])).rows[0];
+ const currentAuto=(await database.query('SELECT *,schedule_date::text AS schedule_date FROM public.mvp_schedule_order_items WHERE order_id=$1',[order.id])).rows[0];
  assert.equal(currentAuto.order_id,order.id);
  assert.equal(currentAuto.auto_source_key,'WORKORDER|'+order.id);
  assert.equal(currentAuto.source_kind,'work_order');
  assert.equal(currentAuto.status,'planned');
- assert.equal(String(currentAuto.schedule_date instanceof Date?currentAuto.schedule_date.toISOString():currentAuto.schedule_date).slice(0,10),now);
- assert.equal(new Date(currentAuto.start_at).toISOString().slice(11,16),'05:00');
- assert.equal(new Date(currentAuto.end_at).toISOString().slice(11,16),'06:00');
+ assert.equal(currentAuto.schedule_date,now);
+ assert.equal(new Date(currentAuto.start_at).toISOString(),now+'T05:00:00.000Z');
+ assert.equal(new Date(currentAuto.end_at).toISOString(),now+'T06:00:00.000Z');
  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_schedule_items')).rows[0].n,0);
  // V13b: preview never implies an order has confirmed finance or a close writer.
  const closeNative=await request('/api/orders/close-preview?id='+order.id,undefined,cookie);
@@ -1535,10 +1535,10 @@ try{
  const setOn={type:'order_update',payload:{id:undated.id,revision:1,title:'Заказ на январь',plannedOn:'2027-01-05',notes:'Сначала дата',requestKey:planOnKey}};
  const setOnResult=await request('/api/action',setOn,cookie);
  assert.equal(setOnResult.status,200,setOnResult.body.error);
- const linkedAutomatic=(await database.query('SELECT * FROM public.mvp_schedule_order_items WHERE order_id=$1',[undated.id])).rows[0];
+ const linkedAutomatic=(await database.query('SELECT *,schedule_date::text AS schedule_date FROM public.mvp_schedule_order_items WHERE order_id=$1',[undated.id])).rows[0];
  assert.ok(linkedAutomatic.id);
  assert.equal(linkedAutomatic.status,'planned');
- assert.equal(String(linkedAutomatic.schedule_date instanceof Date?linkedAutomatic.schedule_date.toISOString():linkedAutomatic.schedule_date).slice(0,10),'2027-01-05');
+ assert.equal(linkedAutomatic.schedule_date,'2027-01-05');
  assert.equal((await request('/api/action',setOn,cookie)).body.deduplicated,true);
  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_schedule_order_items WHERE order_id=$1',[undated.id])).rows[0].n,1);
  assert.equal((await request('/api/action',{type:'order_update',payload:{...setOn.payload,title:'Другой заказ'}},cookie)).status,409);
@@ -1572,9 +1572,10 @@ try{
  assert.equal(cancelled.status,'cancelled');
  assert.equal((await database.query('SELECT status FROM public.mvp_schedule_order_items WHERE order_id=$1',[cancelledOrder.id])).rows[0].status,'cancelled');
  const noDateKey=await create('order_update',{id:order.id,revision:changedOrder.revision,title:'Без даты на сегодня',plannedOn:'',notes:'Удалено из графика'},cookie);
- const noDateAuto=(await database.query('SELECT status,id FROM public.mvp_schedule_order_items WHERE order_id=$1',[order.id])).rows[0];
+ const noDateAuto=(await database.query('SELECT status,id,schedule_date::text AS day FROM public.mvp_schedule_order_items WHERE order_id=$1',[order.id])).rows[0];
  assert.equal(noDateAuto.status,'cancelled');
  assert.equal(noDateAuto.id,currentAuto.id);
+ assert.equal(noDateAuto.day,now);
  assert.equal((await database.query('SELECT status,title FROM public.mvp_schedule_items WHERE id=$1',[linked.id])).rows[0].status,'cancelled');
  const invalidAuto=(await request('/api/action',{type:'order_create',payload:{objectId:object.id,title:'Плохая дата',plannedOn:'2027-02-31'}},cookie));
  assert.equal(invalidAuto.status,400);

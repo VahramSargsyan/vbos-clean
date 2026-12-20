@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "operation": "materials.create",
+  "rows": [
+    {
+      "name": "Труба канализационная Ø50",
+      "baseUnit": "м",
+      "systemCode": "SEWER",
+      "productType": "PIPE",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7881264949"
+    },
+    {
+      "name": "Труба канализационная Ø110",
+      "baseUnit": "м",
+      "systemCode": "SEWER",
+      "productType": "PIPE",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7881264949"
+    }
+  ]
+}
