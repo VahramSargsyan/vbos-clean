@@ -182,7 +182,9 @@ async function withTransaction(pool,work,mode='synthetic',context=null){
  }finally{client.release();}
 }
 function day(value){
- return value instanceof Date?value.toISOString().slice(0,10):String(value);
+ // pg decodes SQL DATE as host-local midnight, not a UTC instant. Preserve the civil date.
+ if(value instanceof Date)return String(value.getFullYear()).padStart(4,'0')+'-'+String(value.getMonth()+1).padStart(2,'0')+'-'+String(value.getDate()).padStart(2,'0');
+ return String(value);
 }
 function requireActive(g,dateKey){
  if(g.phase!=='ACTIVE'||g.financial_write_authority!=='POSTGRES'||

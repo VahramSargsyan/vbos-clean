@@ -51,7 +51,7 @@ const ledger=async()=> (await pool.query(
  'native_profit_delta_base::text as "profitDelta",'+
  'native_worker_payable_delta_base::text as "workerDelta" FROM mvp_finance_native.v_cash_ledger')).rows[0];
 const row=async id=>(await pool.query(
- 'SELECT status,revision,archived_at,amount_base::text AS amount,'+
+ 'SELECT status,revision,archived_at,transaction_date_key::text AS day,amount_base::text AS amount,'+
  'cash_effect_base::text AS cash FROM mvp_finance_native.transactions '+
  'WHERE finance_transaction_id=$1',[id])).rows[0];
 const error=code=>e=>e instanceof NativeFinanceWriterError&&e.code===code;
@@ -108,6 +108,7 @@ test('Finance B14 synthetic PostgreSQL writer: idempotent CRUD, atomic balance a
    assert.equal(Number((await ledger()).cash),5200);
    assert.equal(Number((await ledger()).profitDelta),200);
    assert.equal((await row(firstId)).revision,2);
+   assert.equal((await row(firstId)).day,day);
    const before=await count();
    const replay=await call('FINANCE_EDIT',payload,key);
    assert.equal(replay.replayed,true);
@@ -158,6 +159,7 @@ test('Finance B14 synthetic PostgreSQL writer: idempotent CRUD, atomic balance a
    const out=await call('FINANCE_CANCEL',p,key);
    assert.equal(out.statusAfter,'archived');
    assert.equal((await row(id)).revision,3);
+   assert.equal((await row(id)).day,day);
    assert.ok((await row(id)).archived_at);
    assert.equal(Number((await ledger()).cash),Number(before.cash)-250);
    assert.equal((await count()).tx,n.tx);
@@ -177,6 +179,7 @@ test('Finance B14 synthetic PostgreSQL writer: idempotent CRUD, atomic balance a
    assert.equal(restored.statusAfter,'active');
    assert.equal(Number((await ledger()).cash),Number(before.cash));
    assert.equal((await row(id)).archived_at,null);
+   assert.equal((await row(id)).day,day);
    assert.equal((await count()).tx,n.tx);
   });
   await t.test('two competing edits on stale revision: one wins, other fails',async()=>{

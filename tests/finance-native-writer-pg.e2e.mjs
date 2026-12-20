@@ -58,6 +58,16 @@ const snapshotCounts=async()=>{
   '(SELECT count(*)::int FROM mvp_finance_native.audit_events) audits');
  return r.rows[0];
 };
+// Compare complete persisted rows, not just counts, for failed operations.
+async function snapshotRows(tables){
+ return Object.fromEntries(await Promise.all(tables.map(async table=>[
+  table,(await pool.query('SELECT to_jsonb(t) AS row FROM mvp_finance_native.'+table+
+   ' t ORDER BY to_jsonb(t)::text')).rows.map(x=>x.row)
+ ])));
+}
+const immutableTables=['opening_snapshot','fund_openings','cutover_control'];
+const financialTables=[...immutableTables,'funds','transactions','fincap_batches',
+ 'fund_movements','fund_effects','request_receipts','audit_events'];
 async function cash(){
  const r=await pool.query(
   'SELECT opening_cash_base::text,native_cash_delta_base::text,'+
@@ -120,6 +130,7 @@ test('Finance B10: single synthetic native Finance + Capital writer on B9 schema
    'cutover_date_key=$1,snapshot_id=$2,manifest_sha256=$3,crm_bridge_sha256=$4,'+
    'owner_identity_approved=true,google_frozen_confirmed=true WHERE id=1',
    [date,snapshot,'d'.repeat(64),'e'.repeat(64)]);
+  const openingAtActivation=await snapshotRows(immutableTables);
   await t.test('new income and expense use native opening+delta without rebooking history',async()=>{
    const first=await invoke('FINANCE_CREATE',fCreate());
    assert.equal(first.sourceSystem,'CLEAN_NATIVE_FINANCE');
@@ -319,6 +330,53 @@ test('Finance B10: single synthetic native Finance + Capital writer on B9 schema
    await assert.rejects(invoke('CAPITAL_FUND_SETTINGS',{...payload,balanceBase:'999'}),isError('B10_UNEXPECTED_PAYLOAD_FIELD'));
    await assert.rejects(invoke('CAPITAL_FUND_SETTINGS',{fundId:byCode.OPERATING_RESERVE,expected:{status:'active',targetBase:'1000',allocationSharePct:'0'},settings:{status:'active',targetBase:'1000',allocationSharePct:'1'}}),isError('P7_PROTECTIVE_SHARE_FIXED'));
    assert.deepEqual(await snapshotCounts(),{...before,receipts:before.receipts+1,audits:before.audits+1});
+  });
+  await t.test('civil cutover boundary, prior-day denials and reversal preserve financial history',async()=>{
+   const next='2026-11-12',cashBefore=await cash();
+   for(const transactionDate of [date,next]){
+    const posted=await invoke('FINANCE_CREATE',fCreate({transactionDate,amountOriginal:'1'}));
+    const saved=(await pool.query(
+     'SELECT transaction_date_key::text AS day,normalized FROM mvp_finance_native.transactions WHERE finance_transaction_id=$1',
+     [posted.financeTransactionId])).rows[0];
+    assert.equal(saved.day,transactionDate);
+    assert.equal(saved.normalized.transactionDateKey,transactionDate);
+   }
+   assert.equal(Number((await cash()).current_cash_balance_base),Number(cashBefore.current_cash_balance_base)+2);
+   assert.equal(Number((await cash()).native_profit_delta_base),Number(cashBefore.native_profit_delta_base)+2);
+   const transferPayload=transfer({toFundId:byCode.GROWTH_BETA,amountBase:'1'});
+   const balancesBeforeTransfer=await Promise.all(['GROWTH_GAMMA','GROWTH_BETA'].map(fundBalance));
+   const source=await invoke('CAPITAL_TRANSFER',transferPayload);
+   const movement=async id=>(await pool.query(
+    'SELECT to_jsonb(m) AS row FROM mvp_finance_native.fund_movements m WHERE movement_id=$1',[id])).rows[0].row;
+   const original=await movement(source.movementId);
+   assert.equal(original.transaction_date_key,date);
+   const effects=async id=>(await pool.query(
+    'SELECT to_jsonb(e) AS row FROM mvp_finance_native.fund_effects e WHERE movement_id=$1 ORDER BY fund_id',[id])).rows;
+   const originalEffects=await effects(source.movementId);
+   const reversal={fundTransactionId:source.movementId,transactionDateKey:next,reason:'Date boundary regression'};
+   const before=await snapshotRows(financialTables),ledger=await cash();
+   for(const [action,payload] of [
+    ['FINANCE_CREATE',fCreate({transactionDate:asOf})],
+    ['CAPITAL_TRANSFER',{...transferPayload,transactionDateKey:asOf}],
+    ['CAPITAL_SPEND',spend({fromFundId:byCode.GROWTH_BETA,transactionDateKey:asOf})],
+    ['CAPITAL_REVERSE',{...reversal,transactionDateKey:asOf}]
+   ]){
+    await assert.rejects(invoke(action,payload),isError('B10_BEFORE_CUTOVER_DATE'));
+    assert.deepEqual(await snapshotRows(financialTables),before);
+    assert.deepEqual(await cash(),ledger);
+   }
+   const undo=await invoke('CAPITAL_REVERSE',reversal);
+   assert.equal(undo.reversalOf,source.movementId);
+   const reversed=await movement(source.movementId);
+   assert.deepEqual(reversed,{...original,status:'reversed'});
+   assert.deepEqual(await effects(source.movementId),originalEffects);
+   const undoRow=await movement(undo.movementId);
+   assert.equal(undoRow.transaction_date_key,next);
+   assert.equal(undoRow.reversal_of,source.movementId);
+   assert.equal(undoRow.amount_base,original.amount_base);
+   assert.deepEqual(await Promise.all(['GROWTH_GAMMA','GROWTH_BETA'].map(fundBalance)),balancesBeforeTransfer);
+   assert.deepEqual(await cash(),ledger);
+   assert.deepEqual(await snapshotRows(immutableTables),openingAtActivation);
   });
   await t.test('PAUSED keeps PostgreSQL authority but denies fresh money writes',async()=>{
    await pool.query(

@@ -142,6 +142,16 @@ test('Finance B21 source-verified post-fence attestation is separate from histor
    try {
     const positive=await hostedFinancePostingReadiness(pool,c,g);
     assert.deepEqual(positive,{ready:true,reason:'SIGNED_SINGLE_WRITER_READY'});
+    // Real pg DATE decoder, not merely a preformatted string. Keep the exact
+    // accepted cutover and reject neighboring dates in every host timezone.
+    for(const date of ['2026-09-30','2026-10-01','2026-10-02']){
+     const civil=(await c.query('SELECT $1::date AS day',[date])).rows[0].day;
+     assert.ok(civil instanceof Date);
+     const readiness=await hostedFinancePostingReadiness(pool,c,{...g,cutover_date_key:civil});
+     assert.deepEqual(readiness,date==='2026-10-01'?
+      {ready:true,reason:'SIGNED_SINGLE_WRITER_READY'}:
+      {ready:false,reason:'B17_SOURCE_AUTHORITY_NOT_APPROVED'});
+    }
     const wrongOwner=await hostedFinancePostingReadiness(pool,c,{...g,owner_identity_approved:false});
     assert.deepEqual(wrongOwner,{ready:false,reason:'B17_SOURCE_AUTHORITY_NOT_APPROVED'});
     const disabled=await hostedFinancePostingReadiness(pool,c,{...g,google_frozen_confirmed:false});
