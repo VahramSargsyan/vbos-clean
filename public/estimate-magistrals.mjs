@@ -30,6 +30,19 @@ export function normalizeMagistrals(raw,{template=false}={}){
  });
 }
 export const magistralOptions=(items,system)=>(items??[]).filter(x=>magistralSystems(x).includes(system));
+// Display only: keep canonical IDs/names untouched for pricing and persisted estimates.
+function magistralDiameter(name){
+ const text=String(name??''),match=text.match(/[Øø⌀]\s*(\d+(?:[.,]\d+)?)/u)??text.match(/^Труба\s+(\d+(?:[.,]\d+)?)(?=\s|$)/iu);
+ return match?Number(match[1].replace(',','.')):null;
+}
+export function magistralDisplayOptions(items,system){
+ const list=magistralOptions(items,system).map(item=>({item,diameter:magistralDiameter(item.name)}));
+ const counts=new Map();
+ for(const {diameter} of list)if(diameter!==null)counts.set(diameter,(counts.get(diameter)??0)+1);
+ return list.sort((a,b)=>(a.diameter??Infinity)-(b.diameter??Infinity)||a.item.name.localeCompare(b.item.name,'ru',{numeric:true}))
+  .map(({item,diameter})=>({...item,label:diameter!==null&&counts.get(diameter)===1?
+   'Труба '+(system==='SEWER'?'канализационная':'водопроводная')+' Ø'+diameter:item.name}));
+}
 export const unavailableMagistrals=(rows,items)=>normalizeMagistrals(rows,{template:true}).filter(r=>!magistralOptions(items,r.system).some(x=>x.material_id===r.materialId));
 export const magistralWorkDescription=(system,name)=>'Монтаж магистрали · '+MAGISTRAL_SYSTEMS[system]+' · '+name;
 export function magistralGroups(rows,snapshot,includeMaterials){
@@ -51,14 +64,15 @@ export function magistralGroups(rows,snapshot,includeMaterials){
 }
 export function magistralsMarkup(w){
  const snapshot=w.magistralCatalog, rows=w.magistrals??[],edit=w.magistralEdit??null,r=edit===null?{system:'SEWER',materialId:'',length:'',installPrice:'0'}:rows[edit];
- const options=magistralOptions(snapshot?.items,r.system);
- const opts=options.map(x=>'<option value="'+esc(x.material_id)+'"'+(r.materialId===x.material_id?' selected':'')+'>'+esc(x.name)+'</option>').join('');
+ const bySystem=Object.fromEntries(Object.keys(MAGISTRAL_SYSTEMS).map(system=>[system,magistralDisplayOptions(snapshot?.items,system)]));
+ const options=bySystem[r.system]??[];
+ const opts=options.map(x=>'<option value="'+esc(x.material_id)+'"'+(r.materialId===x.material_id?' selected':'')+'>'+esc(x.label)+'</option>').join('');
  return '<details class="plumbing-special-fields" data-magistrals'+(snapshot||rows.length?' open':'')+'><summary><strong>Магистрали</strong>'+(rows.length?' · '+rows.length+' поз.':'')+'</summary>'+
  (snapshot?'<div class="plumbing-pick-grid"><label>Система<select data-mag-system>'+Object.entries(MAGISTRAL_SYSTEMS).map(([k,label])=>'<option value="'+k+'"'+(r.system===k?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Диаметр / труба<select data-mag-material><option value="">Выбрать</option>'+opts+'</select></label><label>Длина, м<input data-mag-length type="text" inputmode="decimal" value="'+esc(r.length)+'"></label><label>Монтаж, AMD/м<input data-mag-price type="text" inputmode="numeric" value="'+esc(r.installPrice)+'"></label></div><div class="actions"><button type="button" data-mag-add>'+ (edit===null?'Добавить':'Сохранить позицию')+'</button>'+(edit!==null?'<button type="button" data-mag-cancel>Отмена</button>':'')+'<button type="button" data-mag-load>Обновить каталог</button></div><p class="muted small" data-mag-empty'+(options.length?' hidden':'')+'>Нет доступных труб этой системы в каталоге.</p>':'<button type="button" data-mag-load>Загрузить трубы из каталога</button>')+
- rows.map((x,i)=>'<article class="plumbing-pick"><strong>'+esc(MAGISTRAL_SYSTEMS[x.system])+' · '+esc(snapshot?.items?.find(y=>y.material_id===x.materialId)?.name??x.materialId)+'</strong><p>'+esc(x.length)+' м · '+esc(x.installPrice)+' AMD/м</p><div class="actions"><button type="button" data-mag-edit="'+i+'">Редактировать</button><button type="button" data-mag-remove="'+i+'">Удалить</button></div></article>').join('')+'<p class="error" data-mag-error role="alert" hidden></p></details>';
+ rows.map((x,i)=>'<article class="plumbing-pick"><strong>'+esc(MAGISTRAL_SYSTEMS[x.system])+' · '+esc(bySystem[x.system]?.find(y=>y.material_id===x.materialId)?.label??snapshot?.items?.find(y=>y.material_id===x.materialId)?.name??x.materialId)+'</strong><p>'+esc(x.length)+' м · '+esc(x.installPrice)+' AMD/м</p><div class="actions"><button type="button" data-mag-edit="'+i+'">Редактировать</button><button type="button" data-mag-remove="'+i+'">Удалить</button></div></article>').join('')+'<p class="error" data-mag-error role="alert" hidden></p></details>';
 }
 export function refreshMagistralOptions(root,snapshot){
- const system=root.querySelector('[data-mag-system]').value,select=root.querySelector('[data-mag-material]'),items=magistralOptions(snapshot?.items,system);
- select.innerHTML='<option value="">Выбрать</option>'+items.map(x=>'<option value="'+esc(x.material_id)+'">'+esc(x.name)+'</option>').join('');
+ const system=root.querySelector('[data-mag-system]').value,select=root.querySelector('[data-mag-material]'),items=magistralDisplayOptions(snapshot?.items,system);
+ select.innerHTML='<option value="">Выбрать</option>'+items.map(x=>'<option value="'+esc(x.material_id)+'">'+esc(x.label)+'</option>').join('');
  root.querySelector('[data-mag-empty]').hidden=items.length>0;
 }
