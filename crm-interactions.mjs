@@ -32,7 +32,12 @@ function normalizedPayload(p,deps){
  if(nextActionOn&&!nextAction)throw new AppError(400,'Для даты следующего контакта укажи действие.');
  return {scope,kind,summary,nextAction,notes,contactOn,nextActionOn};
 }
-const dateOnly=value=>value==null?null:value instanceof Date?value.toISOString().slice(0,10):String(value).slice(0,10);
+const dateOnly=value=>{
+ if(value==null)return null;
+ // pg decodes SQL DATE as host-local midnight, not a UTC instant. Preserve the civil date.
+ if(value instanceof Date)return String(value.getFullYear()).padStart(4,'0')+'-'+String(value.getMonth()+1).padStart(2,'0')+'-'+String(value.getDate()).padStart(2,'0');
+ return String(value).slice(0,10);
+};
 function present(row){
  return {id:row.id,entityType:row.entity_type,entityId:row.lead_id||row.client_id,
   interactionType:row.interaction_type,contactOn:dateOnly(row.contact_on),summary:row.summary,

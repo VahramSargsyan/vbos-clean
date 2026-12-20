@@ -2395,14 +2395,25 @@ try{
   const first=await request('/api/action',{type:'crm_interaction_add',payload},cookie);
   assert.equal(first.status,200,first.body.error);
   assert.equal(first.body.saved,true);assert.equal(first.body.item.entityId,lead.id);
-  assert.equal(first.body.item.nextActionOn,'2026-11-09');
+  assert.equal(first.body.item.contactOn,payload.contactOn);
+  assert.equal(first.body.item.nextActionOn,payload.nextActionOn);
+  const stored=(await database.query(
+   'SELECT contact_on::text AS contact_on,next_action_on::text AS next_action_on FROM public.mvp_crm_interactions WHERE id=$1',
+   [first.body.item.id])).rows[0];
+  assert.deepEqual(stored,{contact_on:payload.contactOn,next_action_on:payload.nextActionOn});
   const repeated=await request('/api/action',{type:'crm_interaction_add',payload},cookie);
   assert.equal(repeated.status,200,repeated.body.error);
   assert.equal(repeated.body.deduplicated,true);assert.equal(repeated.body.item.id,first.body.item.id);
+  assert.equal(repeated.body.item.contactOn,payload.contactOn);
+  assert.equal(repeated.body.item.nextActionOn,payload.nextActionOn);
+  assert.equal(repeated.body.item.createdAt,first.body.item.createdAt);
   assert.equal((await request('/api/action',{type:'crm_interaction_add',payload:{...payload,summary:'different'}},cookie)).status,409);
   const reopened=await request('/api/crm/interactions?entityType=Lead&entityId='+lead.id,undefined,cookie);
   assert.equal(reopened.status,200,reopened.body.error);assert.equal(reopened.body.items.length,1);
   assert.equal(reopened.body.items[0].summary,payload.summary);
+  assert.equal(reopened.body.items[0].contactOn,payload.contactOn);
+  assert.equal(reopened.body.items[0].nextActionOn,payload.nextActionOn);
+  assert.equal(reopened.body.items[0].createdAt,first.body.item.createdAt);
   for(let i=0;i<4;i++)await create('crm_interaction_add',{entityType:'Lead',entityId:lead.id,contactOn:'2026-11-07',interactionType:'note',summary:'Contact '+i,nextAction:'',nextActionOn:''},cookie);
   const page1=await request('/api/crm/interactions?entityType=Lead&entityId='+lead.id+'&limit=2',undefined,cookie);
   assert.equal(page1.status,200,page1.body.error);assert.equal(page1.body.items.length,2);assert.equal(page1.body.hasMore,true);
@@ -2413,8 +2424,11 @@ try{
   assert.equal((await request('/api/crm/interactions?entityType=Lead&entityId='+lead.id+'&limit=41',undefined,cookie)).status,400);
   const c=await create('crm_interaction_add',{entityType:'Client',entityId:client.id,interactionType:'message',contactOn:'2026-11-07',summary:'Client confirmed'},cookie);
   assert.equal(c.entityId,client.id);
+  assert.equal(c.contactOn,'2026-11-07');assert.equal(c.nextActionOn,null);
   const clientPage=await request('/api/crm/interactions?entityType=Client&entityId='+client.id,undefined,cookie);
   assert.equal(clientPage.status,200,clientPage.body.error);assert.equal(clientPage.body.items.length,1);
+  assert.equal(clientPage.body.items[0].contactOn,'2026-11-07');
+  assert.equal(clientPage.body.items[0].nextActionOn,null);
   assert.equal((await request('/api/action',{type:'crm_interaction_add',payload:{...payload,requestKey:randomUUID(),entityType:'Object'}},cookie)).status,400);
   assert.equal((await request('/api/action',{type:'crm_interaction_add',payload:{...payload,requestKey:randomUUID(),entityId:randomUUID()}},cookie)).status,404);
   assert.equal((await request('/api/action',{type:'crm_interaction_add',payload:{...payload,requestKey:randomUUID(),contactOn:'2026-02-31'}},cookie)).status,400);
@@ -2472,6 +2486,7 @@ try{
   assert.equal(merged.body.coverage,'CLEAN_LINKED_INTERACTIONS_ONLY');
   assert.equal(merged.body.historicalGoogleImported,false);
   assert.equal(merged.body.items.length,4,'one direct + two converted Lead + one repeat Lead');
+  assert.ok(merged.body.items.every(x=>x.contactOn==='2026-11-07'&&x.nextActionOn===null));
   assert.deepEqual(new Set(merged.body.items.map(x=>x.id)),new Set(records.map(x=>x.id)));
   assert.equal(merged.body.items.filter(x=>x.historyStage==='converted_lead').length,2);
   assert.equal(merged.body.items.filter(x=>x.historyStage==='repeat_lead').length,1);
