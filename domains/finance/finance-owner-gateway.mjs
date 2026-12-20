@@ -40,7 +40,11 @@ function decimal(n){
 }
 function canonicalMoney(v,label){return decimal(micro(v,label));}
 const sha=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
-const date=v=>v instanceof Date?v.toISOString().slice(0,10):String(v??'');
+const date=v=>{
+ // pg decodes SQL DATE as host-local midnight, not a UTC instant. Preserve the civil date.
+ if(v instanceof Date)return String(v.getFullYear()).padStart(4,'0')+'-'+String(v.getMonth()+1).padStart(2,'0')+'-'+String(v.getDate()).padStart(2,'0');
+ return String(v??'');
+};
 function readonlyArchive(archive){
  if(!obj(archive)||archive.source!==LEGACY||archive.readonly!==true||
     archive.counts?.financeTransactions!==24||archive.counts?.funds!==8||

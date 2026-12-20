@@ -25,6 +25,7 @@ const SNAP='FINANCE_CAPITAL_GOOGLE_SNAPSHOT_20261106_R1',
 const beforeDay='2026-11-10',cutover='2026-11-11';
 const uuid=()=>randomUUID();
 let asOfVerified=false,sourceStale=false;
+let attestedDay=beforeDay;
 const fundRows=Array.from({length:8},(_,i)=>({
  id:uuid(),legacySourceId:'LEGACY-FUND-'+(i+1),
  code:i===0?'OPERATING_RESERVE':i===1?'WARRANTY_RESERVE':'GROWTH_'+i,
@@ -38,7 +39,7 @@ const legacy=async()=>({
   profitBase:'2000.000000',workerPayableBase:'0.000000'},
  capital:{funds:fundRows.map(f=>({fundId:f.legacySourceId,code:f.code,
   balanceBase:f.opening}))},
- ...(asOfVerified?{attestedAsOfDate:beforeDay,attestedManifestSha256:SHA}:{})
+ ...(asOfVerified?{attestedAsOfDate:attestedDay,attestedManifestSha256:SHA}:{})
 });
 async function counts(){
  const r=await pool.query(
@@ -200,15 +201,29 @@ test('Finance B11: owner gateway + immutable historical/native overview',async t
   });
   await t.test('trusted synthetic bridge combines opening ONCE; never 2x historical cash',async()=>{
    asOfVerified=true;
+   const before=await counts();
    const p=await get('/api/finance/native-ledger-preview');
    assert.equal(p.status,200);
    assert.equal(p.body.phase,'RECONCILED');
+   assert.equal(p.body.native.cutoverDateKey,cutover);
+   assert.deepEqual(p.body.reconciliationIssues,[]);
    assert.equal(p.body.combined.cashBalanceBase,'5300.000000');
    assert.equal(p.body.combined.profitBase,'2300.000000');
    assert.equal(p.body.combined.workerPayableBase,'0.000000');
    assert.notEqual(p.body.combined.cashBalanceBase,'10300.000000');
    assert.equal(p.body.combined.source,'VERIFIED_NATIVE_OPENING_PLUS_POST_CUTOVER_ONLY');
    assert.equal(p.body.history.cashBalanceBase,'5000.000000');
+   assert.deepEqual(await counts(),before);
+   // A wrong attested calendar date must still fail closed with correct money/hash.
+   attestedDay=cutover;
+   try{
+    const wrong=await get('/api/finance/native-ledger-preview');
+    assert.equal(wrong.status,200);
+    assert.equal(wrong.body.phase,'UNRECONCILED');
+    assert.equal(wrong.body.combined,null);
+    assert.deepEqual(wrong.body.reconciliationIssues,['AS_OF_CUTOVER']);
+    assert.deepEqual(await counts(),before);
+   }finally{attestedDay=beforeDay;}
   });
   await t.test('even trusted date/hash cannot reconcile a stale historical cash figure',async()=>{
    sourceStale=true;
