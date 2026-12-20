@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeMagistrals,magistralOptions,unavailableMagistrals,magistralGroups} from '../public/estimate-magistrals.mjs';
+import {normalizeMagistrals,magistralOptions,unavailableMagistrals,magistralGroups,magistralDisplayOptions,magistralsMarkup,refreshMagistralOptions} from '../public/estimate-magistrals.mjs';
 import {calculatePlumbingEstimateBatch} from '../public/estimate-material-pricing.mjs';
 import {emptyHeatingProjection,combinedQuoteRows,applyCombinedQuotePrices} from '../public/estimate-heating-view.mjs';
 import {prepareCombinedDraftAppend,buildCombinedSnapshot} from '../public/estimate-combined-projection.mjs';
@@ -56,4 +56,29 @@ test('old templates omit new key, new templates retain only reusable inputs and 
  const template=normalizeTemplate({...base,chasing:false,magistrals:mains});
  assert.deepEqual(template.magistrals,normalizeMagistrals(mains,{template:true}));
  assert.ok(instantiateTemplate(template).magistrals.every(r=>r.installPrice==='0'));
+});
+
+test('display sorts numeric pipe diameter, uses consistent labels and preserves actual identities',()=>{
+ const p20=tube('0010','Труба Ø20',null,{water_pipe_reference:true});
+ const p25=tube('0011','Труба 25 ППР Henco с фольгой',null);
+ const p32=tube('0012','Труба водопроводная Ø32','WATER'),p40=tube('0013','Труба водопроводная Ø40','WATER'),p50=tube('0014','Труба водопроводная Ø50','WATER');
+ const s32=tube('0015','Труба канализационная Ø32','SEWER'),s40=tube('0016','Труба канализационная Ø40','SEWER'),s50=tube('0017','Труба канализационная Ø50','SEWER'),s110=tube('0018','Труба канализационная Ø110','SEWER');
+ const items=[s50,s110,s32,s40,p20,p25,p32,p40,p50,dead,unknown],before=structuredClone(items);
+ const labels=(system)=>magistralDisplayOptions(items,system).map(x=>[x.material_id,x.label]);
+ assert.deepEqual(labels('SEWER'),[s32,s40,s50,s110].map(x=>[x.material_id,x.name]));
+ const expected=[p20,p25,p32,p40,p50].map((x,i)=>[x.material_id,'Труба водопроводная Ø'+[20,25,32,40,50][i]]);
+ assert.deepEqual(labels('COLD_WATER'),expected);assert.deepEqual(labels('HOT_WATER'),expected);
+ assert.deepEqual(items,before);
+ const w={magistralCatalog:{authority:'CLEAN',items},magistrals:[m('COLD_WATER',p25.material_id,'3')],magistralEdit:0};
+ const markup=magistralsMarkup(w);
+ assert.ok(markup.includes('value="'+p25.material_id+'" selected>Труба водопроводная Ø25</option>'));
+ assert.ok(markup.includes('Холодная вода · Труба водопроводная Ø25'));
+ const select={innerHTML:''},hidden={hidden:false},root={querySelector:q=>({'[data-mag-system]':{value:'SEWER'},'[data-mag-material]':select,'[data-mag-empty]':hidden}[q])};
+ refreshMagistralOptions(root,w.magistralCatalog);
+ assert.deepEqual([...select.innerHTML.matchAll(/<option value="(MAT-[^"]+)"/g)].map(x=>x[1]),[s32,s40,s50,s110].map(x=>x.material_id));
+ assert.equal(magistralGroups([m('COLD_WATER',p25.material_id,'3')],w.magistralCatalog,true)[0].lines[1].description,p25.name);
+ const another25=tube('0019','Труба 25 ППР другой марки','WATER');
+ assert.deepEqual(new Set(magistralDisplayOptions([p25,another25],'COLD_WATER').map(x=>x.label)),new Set([p25.name,another25.name]));
+ const unmeasured=tube('0020','Труба специальная','WATER');
+ assert.equal(magistralDisplayOptions([unmeasured,p20],'HOT_WATER').at(-1).label,unmeasured.name);
 });
