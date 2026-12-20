@@ -123,7 +123,7 @@ function heatingFormDefaults(s,c){
  const mountTypes=new Set([...existing.map(x=>x.mount),...occupied.map(x=>x.mount)].filter(Boolean));
  return {valves:[...valveTypes][0]??'ppr',mount:[...mountTypes][0]??'external',mixed:valveTypes.size>1||mountTypes.size>1};
 }
-export function combinedHeatingConfigMarkup(s,c={}){
+export function combinedHeatingConfigMarkup(s,c={}, {unified=false}={}){
  s=s??defaultHeat();
  const common=heatingFormDefaults(s,c);
  const legacy=common.mixed;
@@ -140,9 +140,9 @@ export function combinedHeatingConfigMarkup(s,c={}){
  }).join('');
  const collectors=Array.from({length:Number(s.collectors??0)},(_,i)=>'<article class="heating-config-block"><h4>Коллектор '+(i+1)+'</h4>'+field('hc_'+i,'Количество выходов',c.collectors?.[i]??'5')+'</article>').join('');
  const parameters=legacy?'<p class="muted small" data-heating-legacy>Сохранённые индивидуальные варианты: исходные вентили и монтаж сохранены без автоматического объединения.</p>':'<div class="heating-common">'+choice('heatSystemValves','Вентили',valves,common.valves)+choice('heatSystemMount','Монтаж',mounts,common.mount)+'</div>';
- return '<section class="heating-system-config" data-heating-config><h3>Отопление · комплектация</h3>'+parameters+devices+collectors+'<h3>Магистрали по диаметрам</h3><p class="muted small">Фактические длины каждой трубы без длин из рецептов приборов. Обход пары труб — 2 обхода, его повороты повторно не вводить.</p><div class="heating-route-grid">'+routes+'</div><p class="muted small">Тёплый пол: '+esc(s.floorMeters)+' м · стояки: '+esc(s.risers)+' пар. Коллекторы: стандартный комплект на каждый узел. Указывай отдельно только дополнительную длину трасс, без 6 м трубы из комплекта каждого коллектора. BAXI сохраняет собственный рецепт; исключения корректируются в черновике.</p></section>';
+ return '<section class="heating-system-config" data-heating-config><h3>Отопление · комплектация</h3>'+parameters+devices+collectors+(unified?'':'<h3>Магистрали по диаметрам</h3><p class="muted small">Фактические длины каждой трубы без длин из рецептов приборов. Обход пары труб — 2 обхода, его повороты повторно не вводить.</p><div class="heating-route-grid">'+routes+'</div>')+'<p class="muted small">Тёплый пол: '+esc(s.floorMeters)+' м · стояки: '+esc(s.risers)+' пар. Коллекторы: стандартный комплект на каждый узел. Указывай отдельно только дополнительную длину трасс, без 6 м трубы из комплекта каждого коллектора. BAXI сохраняет собственный рецепт; исключения корректируются в черновике.</p></section>';
 }
-export function readCombinedHeatingConfig(form,s){
+export function readCombinedHeatingConfig(form,s,{unified=false}={}){
  s=s??defaultHeat();
  const devices={},routes={},collectors=[];
  const common=form.querySelector('[name="heatSystemMount"]');
@@ -151,7 +151,7 @@ export function readCombinedHeatingConfig(form,s){
  for(const {code,key} of deviceKeys(s))devices[key]={valves:common?valve:value(form,'hv_'+key),mount:common?mount:value(form,'hm_'+key),...(code==='PS'?{position:value(form,'hp_'+key)}:{})};
  for(const {key,diameter,mount:routeMount} of heatRoutes){
   const suffix=common?String(diameter):key;
-  routes[key]=common&&routeMount!==mount?zeroRoute():{meters:value(form,'hl_'+suffix).replace(',','.'),corners90:value(form,'h90_'+suffix),corners45:value(form,'h45_'+suffix),beams:value(form,'hb_'+suffix)};
+  routes[key]=unified||common&&routeMount!==mount?zeroRoute():{meters:value(form,'hl_'+suffix).replace(',','.'),corners90:value(form,'h90_'+suffix),corners45:value(form,'h45_'+suffix),beams:value(form,'hb_'+suffix)};
  }
  for(let i=0;i<Number(s.collectors??0);i++)collectors.push(value(form,'hc_'+i));
  return {devices,routes,collectors};
@@ -245,15 +245,7 @@ function materialPrice(v){
  const s=String(v);return /^(0|[1-9]\d{0,9})$/.test(s)&&BigInt(s)<=1000000000n?s:null;
 }
 const scaledMaterial=n=>String(n/1000n)+'.'+String(n%1000n).padStart(3,'0');
-export function consolidateCombinedMaterials(heat,plumbingLines,snapshot){
- const index=new Map(),names=new Map(),rows=new Map();
- if(!Array.isArray(snapshot?.items)||!snapshot?.prices||!Array.isArray(plumbingLines)||!Array.isArray(heat?.materials))throw Error('COMBINED_MATERIAL_SNAPSHOT_INVALID');
- for(const x of snapshot.items){
-  if(x.status!=='active'||!materialIdPattern.test(x.material_id)||typeof x.name!=='string'||typeof x.base_unit!=='string'||index.has(x.material_id))throw Error('COMBINED_MATERIAL_IDENTITY_INVALID');
-  index.set(x.material_id,x);
-  const key=materialKey(x.name,x.base_unit),list=names.get(key)||[];list.push(x);names.set(key,list);
- }
- function findHeat(x){
+function findHeatingIdentity(x,index,names){
   if(x.materialId){const item=index.get(x.materialId);return item?.base_unit===x.unit&&item.name===x.name?item:null;}
   const mapped=heatingCandidates.find(([name,,,unit])=>x.name===name&&x.unit===unit);
   if(mapped){
@@ -263,6 +255,31 @@ export function consolidateCombinedMaterials(heat,plumbingLines,snapshot){
   if(!exactNewNames.has(x.name))return null;
   const hits=names.get(materialKey(x.name,x.unit))||[];return hits.length===1?hits[0]:null;
  }
+// Unified magistrals use the same canonical heating mappings. Additional
+// sizes are bound only by the exact approved create-only catalog names.
+export function resolveRouteHeatingMaterial(x,items){
+ const index=new Map(),names=new Map();
+ for(const item of items??[]){
+  if(item.status!=='active'||!materialIdPattern.test(item.material_id))continue;
+  index.set(item.material_id,item);
+  const key=materialKey(item.name,item.base_unit),list=names.get(key)||[];
+  list.push(item);names.set(key,list);
+ }
+ const existing=findHeatingIdentity(x,index,names);
+ if(existing)return existing;
+ if(!/^(?:Угольник (40×40|50×50) (90|45)°|Клипса (40|50))$/.test(x.name))return null;
+ const hits=names.get(materialKey(x.name,x.unit))||[];
+ return hits.length===1&&!['SEWER','SEWERAGE','DRAINAGE'].includes(String(hits[0].system_code??'').toUpperCase())?hits[0]:null;
+}
+export function consolidateCombinedMaterials(heat,plumbingLines,snapshot){
+ const index=new Map(),names=new Map(),rows=new Map();
+ if(!Array.isArray(snapshot?.items)||!snapshot?.prices||!Array.isArray(plumbingLines)||!Array.isArray(heat?.materials))throw Error('COMBINED_MATERIAL_SNAPSHOT_INVALID');
+ for(const x of snapshot.items){
+  if(x.status!=='active'||!materialIdPattern.test(x.material_id)||typeof x.name!=='string'||typeof x.base_unit!=='string'||index.has(x.material_id))throw Error('COMBINED_MATERIAL_IDENTITY_INVALID');
+  index.set(x.material_id,x);
+  const key=materialKey(x.name,x.base_unit),list=names.get(key)||[];list.push(x);names.set(key,list);
+ }
+ const findHeat=x=>findHeatingIdentity(x,index,names);
  function add({domain,name,unit,quantity,identity,price,manual=false}){
   const key=identity?'ID:'+identity.material_id:JSON.stringify([domain,manual?'MANUAL':'UNRESOLVED',name,unit]);
   const r=rows.get(key)||{materialId:identity?.material_id??null,name:identity?.name??name,unit,plumbingMilli:0n,heatingMilli:0n,prices:new Set(),manual};
@@ -373,12 +390,13 @@ export function readCombinedQuotePrices(form,rows){
 }
 export function combinedQuoteEditorMarkup(heat,lines=[],snapshot=null,prices={},transferReady=false){
  const rows=combinedQuoteRows(heat,lines,snapshot),q=applyCombinedQuotePrices(rows,prices);
+ const hasMains=lines.some(x=>x.sourceAction==='MAGISTRAL_INSTALL');
  const pending=q.works.filter(r=>r.priceMode==='FROM'&&r.unitPriceAMD===null&&r.referenceUnitPriceAMD!==null&&!Object.hasOwn(prices,r.key));
  const preview=applyCombinedQuotePrices(rows,{...prices,...Object.fromEntries(pending.map(r=>[r.key,r.referenceUnitPriceAMD]))});
  const row=(r,i)=>{
-  const label=r.domain==='material'?(r.manual?'Ручная сумма':r.materialId?esc(r.materialId):isPendingBaxiMaterial(r)?'BAXI: ожидает ID · без цены':'ID не подтверждён')+' · сантехника '+num(Number(r.plumbingQuantity))+' / отопление '+num(Number(r.heatingQuantity)):(r.domain==='plumbing'?'Сантехника':'Отопление');
+  const label=r.domain==='material'?(r.manual?'Ручная сумма':r.materialId?esc(r.materialId):isPendingBaxiMaterial(r)?'BAXI: ожидает ID · без цены':'ID не подтверждён')+(hasMains?'':' · сантехника '+num(Number(r.plumbingQuantity))+' / отопление '+num(Number(r.heatingQuantity))):(r.domain==='plumbing'?(lines[Number(r.key.slice(2))]?.sourceAction==='MAGISTRAL_INSTALL'?'Магистраль':'Сантехника'):'Отопление');
   const reference=r.referenceUnitPriceAMD===null||r.referenceUnitPriceAMD===undefined?'': ' · справочно '+num(Number(r.referenceUnitPriceAMD))+' AMD/ед.'+(r.priceMode==='FROM'?' (от)':'');
   return '<div class="plumbing-price-line"><div><strong>'+esc(r.name)+'</strong><small>'+label+' · '+num(Number(r.quantity))+' '+esc(r.unit)+reference+(r.priceConflict?' · конфликт цен':'')+'</small><small>Сумма: '+(r.totalAMD===null?(pending.some(x=>x.key===r.key)?'от '+num(Number(r.quantity)*Number(r.referenceUnitPriceAMD))+' AMD · не подтверждено':'не оценено'):num(Number(r.totalAMD))+' AMD')+'</small></div><label>Цена AMD/ед.<input name="combinedPrice_'+i+'" type="text" inputmode="numeric" autocomplete="off" maxlength="10"'+(isPendingBaxiMaterial(r)?' disabled':'')+' value="'+esc(r.unitPriceAMD??'')+'" placeholder="'+(pending.some(x=>x.key===r.key)?'от '+esc(r.referenceUnitPriceAMD):'Без цены')+'"></label></div>';
  };
- return '<section class="plumbing-special-fields" aria-label="Общая смета · предварительно"><h3>Общий предварительный итог</h3><div class="plumbing-summary-grid"><div class="plumbing-summary-box"><span>Работы</span><strong>'+num(Number(preview.knownLaborAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Материалы</span><strong>'+num(Number(q.knownMaterialsAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Известный итог</span><strong>'+num(Number(preview.knownTotalAMD))+' AMD</strong></div></div><p data-combined-labor-summary>Работы сантехники: '+num(Number(preview.plumbingLaborAMD))+' AMD · отопления: '+num(Number(preview.heatingLaborAMD))+' AMD.</p><p class="muted small">Без цены: '+preview.unpriced+' · минимальных цен требуют подтверждения: '+pending.length+' · материалов без подтверждённого ID: '+q.unresolved+'. Справочные цены и нормы не являются окончательной сметой. Пустая цена — не ноль. Цены меняются только для текущего расчёта.</p><form id="combinedQuoteEditor">'+(pending.length?'<p class="muted small">Предварительный итог включает цены «от». Без подтверждения они останутся пустыми в сохранённой смете. Подтверждённый итог сейчас: '+num(Number(q.knownTotalAMD))+' AMD.</p><label class="plumbing-choice"><input type="checkbox" name="confirmFromPrices">Подтверждаю справочные минимальные цены для этой сметы</label>':'')+'<h3>Работы</h3>'+(q.works.map(row).join('')||'<p>Нет работ.</p>')+'<h3>Общая ведомость материалов</h3>'+(q.materials.map((r,i)=>row(r,i+q.works.length)).join('')||'<p>Нет материалов.</p>')+'<p class="error" data-combined-quote-error role="alert" hidden></p><button type="button" class="primary wide" data-combined-reprice>Пересчитать по моим ценам</button></form>'+(transferReady?'<p class="muted small">Перенос доступен в черновик после проверки идентификаторов. Два ожидающих подтверждения материала BAXI можно сохранить без цены; остальные неподтверждённые материалы блокируют перенос.</p>':'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p>')+'</section>';
+ return '<section class="plumbing-special-fields" aria-label="Общая смета · предварительно"><h3>Общий предварительный итог</h3><div class="plumbing-summary-grid"><div class="plumbing-summary-box"><span>Работы</span><strong>'+num(Number(preview.knownLaborAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Материалы</span><strong>'+num(Number(q.knownMaterialsAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Известный итог</span><strong>'+num(Number(preview.knownTotalAMD))+' AMD</strong></div></div><p data-combined-labor-summary>'+(hasMains?'Карточки сантехники и магистрали: ':'Работы сантехники: ')+num(Number(preview.plumbingLaborAMD))+' AMD · '+(hasMains?'остальные работы отопления: ':'отопления: ')+num(Number(preview.heatingLaborAMD))+' AMD.</p><p class="muted small">Без цены: '+preview.unpriced+' · минимальных цен требуют подтверждения: '+pending.length+' · материалов без подтверждённого ID: '+q.unresolved+'. Справочные цены и нормы не являются окончательной сметой. Пустая цена — не ноль. Цены меняются только для текущего расчёта.</p><form id="combinedQuoteEditor">'+(pending.length?'<p class="muted small">Предварительный итог включает цены «от». Без подтверждения они останутся пустыми в сохранённой смете. Подтверждённый итог сейчас: '+num(Number(q.knownTotalAMD))+' AMD.</p><label class="plumbing-choice"><input type="checkbox" name="confirmFromPrices">Подтверждаю справочные минимальные цены для этой сметы</label>':'')+'<h3>Работы</h3>'+(q.works.map(row).join('')||'<p>Нет работ.</p>')+'<h3>Общая ведомость материалов</h3>'+(q.materials.map((r,i)=>row(r,i+q.works.length)).join('')||'<p>Нет материалов.</p>')+'<p class="error" data-combined-quote-error role="alert" hidden></p><button type="button" class="primary wide" data-combined-reprice>Пересчитать по моим ценам</button></form>'+(transferReady?'<p class="muted small">Перенос доступен в черновик после проверки идентификаторов. Два ожидающих подтверждения материала BAXI можно сохранить без цены; остальные неподтверждённые материалы блокируют перенос.</p>':'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p>')+'</section>';
 }

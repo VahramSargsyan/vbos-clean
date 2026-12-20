@@ -2,7 +2,7 @@
 // A quote is owner-entered, not a procurement fact or a server attestation of historical prices.
 import {createHash} from 'node:crypto';
 import {calculateCombinedHeating,isPendingBaxiMaterial,emptyHeatingProjection} from './public/estimate-heating-view.mjs';
-import {normalizeMagistrals,magistralSystems,magistralWorkDescription} from './public/estimate-magistrals.mjs';
+import {normalizeMagistrals,magistralSystems,magistralWorkDescription,permittedMagistralDiameter,magistralAccessories} from './public/estimate-magistrals.mjs';
 import {calculatePlumbingEstimateBatch} from './public/estimate-material-pricing.mjs';
 
 import {COMBINED_ESTIMATE_VERSION,id,mat,heatingServices,fail,object,stable,milli,decimal,validateLine,buildCombinedSnapshot} from './public/estimate-combined-projection.mjs';
@@ -94,8 +94,29 @@ export async function verifyMagistralIdentityTx(db,m,E){
   const a=(await db.query('SELECT phase,snapshot_sha256,fence_receipt_sha256 FROM public.mvp_material_authority WHERE id=1 FOR SHARE')).rows[0];
   if(a?.phase!=='CLEAN'||!(/^[a-f0-9]{64}$/.test(a.snapshot_sha256??''))||!(/^[a-f0-9]{64}$/.test(a.fence_receipt_sha256??'')))bad('Каталог материалов не подтверждён.',503);
   const item=(await db.query("SELECT material_id,name,base_unit,system_code,category_code,product_type,manufacturing_material,status,is_canonical,EXISTS(SELECT 1 FROM public.mvp_material_specs sp JOIN public.mvp_material_attributes at USING(spec_id) WHERE sp.material_id=m.material_id AND at.attribute_key='MANUFACTURING_MATERIAL' AND at.text_value='PPR' AND at.confidence='confirmed') AS confirmed_ppr,EXISTS(SELECT 1 FROM public.mvp_material_source_refs f WHERE f.material_id=m.material_id AND f.base_unit='м' AND f.original_name=m.name AND f.section LIKE 'Вода%') AS water_pipe_reference FROM public.mvp_material_identities m WHERE material_id=$1 FOR SHARE",[m.materialId])).rows[0];
- if(!item?.is_canonical||!magistralSystems(item).includes(m.system))bad('Труба магистрали изменилась или недоступна.');
+ if(!item?.is_canonical||(!magistralSystems(item).includes(m.system)||m.mount&&!permittedMagistralDiameter(item,m.system)))bad('Труба магистрали изменилась или недоступна.');
  return item;
+}
+// In a NEW write, independently verify required fitting/fixing identities and
+// minimal quantities against the current canonical catalogue. Historical
+// snapshots never pass through this mutable-catalog gate.
+export async function verifyMagistralAccessoriesTx(db,mains,E,snapshot=null){
+ const extended=normalizeMagistrals(mains,{template:true}).filter(m=>m.mount);
+ if(!extended.length||snapshot?.includeMaterials===false)return;
+ const bad=msg=>{throw new E(409,msg);};
+ // The existing material catalogue remains the only authority; do not invent
+ // fits based on name fragments or allow an archived dependent material.
+ const items=(await db.query("SELECT material_id,name,base_unit,status,system_code,category_code,product_type,manufacturing_material,EXISTS(SELECT 1 FROM public.mvp_material_specs sp JOIN public.mvp_material_attributes at USING(spec_id) WHERE sp.material_id=m.material_id AND at.attribute_key='MANUFACTURING_MATERIAL' AND at.text_value='PPR' AND at.confidence='confirmed') AS confirmed_ppr,EXISTS(SELECT 1 FROM public.mvp_material_source_refs f WHERE f.material_id=m.material_id AND f.base_unit='м' AND f.original_name=m.name AND f.section LIKE 'Вода%') AS water_pipe_reference FROM public.mvp_material_identities m WHERE is_canonical AND status='active' ORDER BY material_id LIMIT 5001 FOR SHARE")).rows;
+ if(items.length>5000)bad('Каталог слишком велик для подтверждения магистралей.');
+ let required;
+ try{required=magistralAccessories(extended,items);}catch(e){bad(e.message);}
+ if(!snapshot)return;
+ const totals=new Map();
+ for(const {item,quantity} of required)totals.set(item.material_id,(totals.get(item.material_id)??0n)+milli(String(quantity)));
+ for(const [materialId,quantity] of totals){
+  const row=snapshot.rows.find(r=>r.kind==='MATERIAL'&&r.materialId===materialId);
+  if(!row||milli(row.plumbingQuantity)<quantity)bad('В исходной смете отсутствуют необходимые количества фитингов или креплений.');
+ }
 }
 export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourceTx,snapshot){
  const bad=(msg,status=409)=>{throw new E(status,msg);};

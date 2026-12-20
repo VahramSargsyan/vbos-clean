@@ -640,20 +640,25 @@ async function templateAction(button){
    if(!fresh.ready||!Array.isArray(fresh.items))throw Error('Каталог недоступен.');
    const active=plumbingUI.module.listPlumbingItems(fresh.items).map(x=>x.cardKey);
    const missing=mod.unavailableTemplateCards(item.configuration,active);
-   const configuration=JSON.parse(JSON.stringify(item.configuration));
+   let configuration=JSON.parse(JSON.stringify(item.configuration));
    if(missing.length){
     if(!confirm('Недоступные услуги: '+missing.join(', ')+'. Исключить их из нового расчёта? Исходный шаблон сохранится. Для замены добавь другие карточки на первом этапе.'))return;
     for(const k of missing){delete configuration.cards[k];delete configuration.config[k];}
    }
    let mainsCatalog=null,mainsMissing=[];
-   if(configuration.magistrals?.length){
+   const legacyRoutes=Object.values(configuration.heatConfig?.routes??{}).some(r=>Object.values(r).some(v=>Number(v)>0));
+   if(configuration.magistrals?.length||legacyRoutes){
     mainsCatalog=await loadMagistralCatalog();
     if(t!==templateUI)return;
-    mainsMissing=plumbingUI.module.unavailableMagistrals(configuration.magistrals,mainsCatalog.items);
+    const adapted=legacyRoutes?plumbingUI.module.adaptLegacyHeatingRoutes(configuration,mainsCatalog.items):{configuration,missing:[]};
+    configuration=adapted.configuration;
+    const unavailable=plumbingUI.module.unavailableMagistrals(configuration.magistrals,mainsCatalog.items);
+    mainsMissing=[...adapted.missing,...unavailable];
     if(mainsMissing.length){
-     if(!confirm('Недоступные трубы: '+mainsMissing.map(x=>x.materialId).join(', ')+'. Исключить их из нового расчёта? Исходный шаблон сохранится.'))return;
-     const unavailable=new Set(mainsMissing.map(x=>x.system+'|'+x.materialId));
-     configuration.magistrals=configuration.magistrals.filter(x=>!unavailable.has(x.system+'|'+x.materialId));
+     if(!confirm('Недоступные материалы магистралей: '+mainsMissing.map(x=>x.materialId+' ('+x.length+' м)').join(', ')+'. Исключить эти позиции из нового расчёта? Исходный шаблон сохранится.'))return;
+     const key=x=>JSON.stringify([x.system,x.materialId,x.length,x.mount??null,x.corners90??null,x.corners45??null,x.beams??null]);
+     const invalid=new Set(unavailable.map(key));
+     configuration.magistrals=configuration.magistrals.filter(x=>!invalid.has(key(x)));
     }
    }
    // If every chosen item has been excluded, return to a new, empty configuration.
@@ -715,8 +720,8 @@ async function magistralAction(button){
    button.disabled=true;
    try{const snapshot=await loadMagistralCatalog();if(w!==plumbingWizard||!root.isConnected)return;w.magistralCatalog=snapshot;}finally{button.disabled=false;}
   }else if(button.hasAttribute('data-mag-add')){
-   const row=mod.normalizeMagistrals([{system:root.querySelector('[data-mag-system]').value,materialId:root.querySelector('[data-mag-material]').value,length:root.querySelector('[data-mag-length]').value,installPrice:root.querySelector('[data-mag-price]').value}])[0];
-   if(mod.unavailableMagistrals([row],w.magistralCatalog?.items).length)throw Error('Труба недоступна.');
+   const row=mod.normalizeMagistrals([{system:root.querySelector('[data-mag-system]').value,materialId:root.querySelector('[data-mag-material]').value,length:root.querySelector('[data-mag-length]').value,installPrice:root.querySelector('[data-mag-price]').value,mount:root.querySelector('[data-mag-mount]').value,corners90:root.querySelector('[data-mag-90]').value,corners45:root.querySelector('[data-mag-45]').value,beams:root.querySelector('[data-mag-beams]').value}])[0];
+   if(mod.unavailableMagistrals([row],w.magistralCatalog?.items).length)throw Error('Труба или необходимые фитинги/крепления недоступны в каталоге.');
    const next=[...(w.magistrals??[])];if(w.magistralEdit==null)next.push(row);else next[w.magistralEdit]=row;
    w.magistrals=mod.normalizeMagistrals(next);w.magistralEdit=null;
   }else if(button.hasAttribute('data-mag-edit'))w.magistralEdit=Number(button.dataset.magEdit);
@@ -841,7 +846,7 @@ function plumbingWizardMarkup(){
     [['ECONOM','Economy'],['STANDARD_PLUS','Standard+'],['VIP','VIP']].map(p=>
      '<option value="'+p[0]+'"'+(w.tariff===p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+
    '</select></label></div>'+
-   '<div data-pw-domain-panel="plumbing"'+(combined&&w.domain==='heating'?' hidden':'')+'><label>Поиск<input type="search" data-pw-search placeholder="Найти работу или прибор"></label><div class="plumbing-pick-grid">'+rows+'</div>'+(mod.magistralsMarkup?.(w)??'')+'</div>'+
+   '<div data-pw-domain-panel="plumbing"'+(combined&&w.domain==='heating'?' hidden':'')+'><label>Поиск<input type="search" data-pw-search placeholder="Найти работу или прибор"></label><div class="plumbing-pick-grid">'+rows+'</div></div>'+ (mod.magistralsMarkup?.(w)??'')+
    (combined?'<div data-pw-domain-panel="heating"'+(w.domain!=='heating'?' hidden':'')+'>'+mod.combinedHeatingSelectionMarkup(w.heatSelection??undefined)+'</div>':'')+
    check('pwExtraMaterials','Доп. материалы · ручная сумма',w.extraMaterials)+
    (typeof tab!=='undefined'&&tab==='estimator'&&typeof estimatorCardState!=='undefined'?'<div class="actions"><button type="button" class="primary" data-estimator-quick-card'+(estimatorCardState.loading||estimatorCardState.saving?' disabled':'')+'>+ Добавить прибор</button></div>'+ (estimatorCardState.error?'<p class="error" role="status">'+esc(estimatorCardState.error)+'</p>':''):'')+
@@ -871,7 +876,7 @@ function plumbingWizardMarkup(){
    (w.extraMaterials?'<div class="plumbing-special-fields"><h3>Доп. материалы</h3><label>Сумма, AMD<input name="pwExtraAmount" type="text" inputmode="numeric" value="'+esc(w.extraMaterialsAmount)+'" required></label>'+
     '<label>Что входит (необязательно)<textarea name="pwExtraNote" maxlength="180">'+esc(w.extraMaterialsNote)+'</textarea></label></div>':'')+
    (mod.magistralsMarkup?.(w)??'')+
-   (combined?mod.combinedHeatingConfigMarkup(w.heatSelection,w.heatConfig):'')+
+   (combined?mod.combinedHeatingConfigMarkup(w.heatSelection,w.heatConfig,{unified:true}):'')+
    check('pwMaterials','Добавить материалы по карточкам и магистралям',w.includeMaterials)+
    check('pwFixed','Подставить действующий прайс и фиксированные справочные цены (цены «от» требуют подтверждения)',w.useFixedPrices)+
    '<p class="error" role="alert" data-pw-error hidden></p>'+
@@ -1012,7 +1017,7 @@ function plumbingCaptureConfig(){
  plumbingWizard.extraMaterialsNote=f.querySelector('[name=pwExtraNote]')?.value??'';
  const mod=plumbingUI.module;
  if(mod?.readCombinedHeatingConfig&&f.querySelector('[data-heating-config]')){
-  plumbingWizard.heatConfig=mod.readCombinedHeatingConfig(f,plumbingWizard.heatSelection);
+  plumbingWizard.heatConfig=mod.readCombinedHeatingConfig(f,plumbingWizard.heatSelection,{unified:true});
   if(plumbingWizard.heatSelection)plumbingWizard.heatSelection.routes=Object.values(plumbingWizard.heatConfig.routes).some(r=>Object.values(r).some(v=>String(v).trim()!==''&&Number(String(v).replace(',','.'))!==0));
  }
 }

@@ -82,3 +82,72 @@ test('display sorts numeric pipe diameter, uses consistent labels and preserves 
  const unmeasured=tube('0020','Труба специальная','WATER');
  assert.equal(magistralDisplayOptions([unmeasured,p20],'HOT_WATER').at(-1).label,unmeasured.name);
 });
+
+import {adaptLegacyHeatingRoutes,magistralAccessories,magistralSystems} from '../public/estimate-magistrals.mjs';
+import {verifyMagistralAccessoriesTx} from '../estimate-combined-contract.mjs';
+const canonical=(i,name,unit,extras={})=>({material_id:'MAT-2026-'+i,name,base_unit:unit,status:'active',...extras});
+const p20=canonical('0005','Труба Ø20','м',{water_pipe_reference:true});
+const p32=canonical('0084','Труба 32','м');
+const h40=canonical('0200','Труба отопления Ø40','м',{system_code:'HEATING',product_type:'PIPE'});
+const h50=canonical('0201','Труба отопления Ø50','м',{system_code:'HEATING',product_type:'PIPE'});
+const s50=canonical('0098','Труба канализационная Ø50','м',{system_code:'SEWER',product_type:'PIPE'});
+const v2items=[p20,p32,h40,h50,s50,
+ canonical('0019','Угольник Ø20 90°','шт'),canonical('0047','Угольник 20 20 45°','шт'),
+ canonical('0012','Угольник Ø50 90°','шт'),canonical('0013','Угольник Ø50 45°','шт'),
+ canonical('0078','Клипса 20','шт'),canonical('0080','Клипса 32','шт'),canonical('0081','Дюбель-гвоздь 6×37','шт'),canonical('0087','Перфолента','рул'),
+ canonical('0202','Угольник 40×40 90°','шт'),canonical('0203','Угольник 50×50 45°','шт'),canonical('0204','Клипса 40','шт')];
+const v2=(system,x,length,installPrice='0',mount='external',corners90='0',corners45='0',beams='0')=>({system,materialId:x.material_id,length,installPrice,mount,corners90,corners45,beams});
+const v2rows=[v2('COLD_WATER',p20,'2.5','1200','external','1','2','1'),v2('HOT_WATER',p20,'1.25','0','hidden','0','1','1'),v2('HEATING',p20,'0.5','0','external','1'),v2('HEATING',h40,'3','100','external','2','0','1'),v2('HEATING',h50,'30.001','0','hidden','0','2'),v2('SEWER',s50,'3','100','hidden','2','1','2')];
+const v2snap={authority:'CLEAN',items:v2items,prices:{[p20.material_id]:{unit:'м',priceAMD:'500'}}};
+test('V2 four systems: actual length, 8 sewer 45 vs 4 PPR 90, pooled open and hidden fixings, all tariffs and stable price',()=>{
+ assert.deepEqual(magistralSystems(p20),['COLD_WATER','HOT_WATER','HEATING']);
+ assert.deepEqual(magistralSystems(p32),['HEATING']);
+ assert.deepEqual(magistralSystems(h40),['HEATING']);
+ assert.equal(magistralDisplayOptions([h50,h40,p32,p20],'HEATING',{unified:true}).map(x=>x.label).join('|'),'Труба отопления Ø20|Труба отопления Ø32|Труба отопления Ø40|Труба отопления Ø50');
+ for(const tariff of ['ECONOM','STANDARD_PLUS','VIP']){
+  const input={tariff,includeMaterials:true,cards:[],magistrals:v2rows,materialSnapshot:v2snap,materialQuotePrices:v2snap.prices};
+  const p=calculatePlumbingEstimateBatch(input),heat=emptyHeatingProjection(tariff,null);
+  // Simulate exact recipe line; material consolidation must sum by canonical ID, not label.
+  p.lines.unshift({kind:'MATERIAL',materialId:p20.material_id,description:'WC · '+p20.name,quantity:'0.500',unit:'м',unitPriceAMD:'500'});
+  const q=applyCombinedQuotePrices(combinedQuoteRows(heat,p.lines,v2snap)),amount=id=>q.materials.find(r=>r.materialId==='MAT-2026-'+id)?.quantity;
+  assert.equal(q.knownLaborAMD,'3600.000');assert.equal(amount('0005'),'4.750');assert.equal(amount('0019'),'10.000');assert.equal(amount('0047'),'3.000');
+  assert.equal(amount('0012'),'2.000');assert.equal(amount('0013'),'17.000');assert.equal(amount('0098'),'3.000');
+  assert.equal(amount('0078'),'12.000');assert.equal(amount('0204'),'12.000');assert.equal(amount('0087'),'2.000');assert.equal(amount('0081'),'129.000');
+  assert.equal(amount('0200'),'3.000');assert.equal(amount('0201'),'30.001');
+  assert.equal(amount('0202'),'6.000');assert.equal(amount('0203'),'2.000');
+  assert.equal(q.materials.find(r=>r.materialId===s50.material_id).unitPriceAMD,null);
+  const {snapshot:s}=buildCombinedSnapshot({heat,plumbing:p,plumbingInput:input,tariff,heatingSelection:{},heatingConfig:{},includeMaterials:true,materialSnapshot:v2snap});
+  validateCombinedSnapshot(s,combinedSnapshotDigest(s));
+ }
+ const old=m('COLD_WATER',p20.material_id,'1','0');assert.equal(magistralGroups([old],v2snap,true)[0].lines.length,2);
+ assert.throws(()=>normalizeMagistrals([{...v2rows[0],beams:'-1'}]));
+ assert.throws(()=>normalizeMagistrals([{...v2rows[0],mount:'invalid'}]));
+ assert.throws(()=>magistralGroups([v2rows[0]],{...v2snap,items:v2items.filter(x=>x.material_id!=='MAT-2026-0019')},true),/недоступен/);
+ assert.equal(unavailableMagistrals([v2rows[0]],v2items.filter(x=>x.material_id!=='MAT-2026-0019')).length,1);
+ assert.equal(magistralGroups(v2rows,v2snap,false).flatMap(x=>x.lines).length,v2rows.length);
+});
+test('V2 template conversion of historical heating routes clears only the applied copy; V1 pipe-only unchanged',()=>{
+ const legacy=normalizeTemplate({cards:{},config:{},tariff:'ECONOM',includeMaterials:true,useFixedPrices:true,heatSelection:{routes:true},heatConfig:{routes:{'20_external':{meters:'1.5',corners90:'1',beams:'1'},'32_hidden':{meters:'2.5'}}}});
+ const baseline=structuredClone(legacy),a=adaptLegacyHeatingRoutes(legacy,v2items);
+ assert.deepEqual(legacy,baseline);assert.deepEqual(a.missing,[]);
+ assert.equal(a.configuration.magistrals.length,2);assert.equal(a.configuration.heatSelection.routes,false);
+ assert.ok(Object.values(a.configuration.heatConfig.routes).every(r=>Object.values(r).every(v=>v==='0')));
+ const applied=instantiateTemplate(a.configuration);
+ assert.ok(applied.magistrals.every(x=>x.installPrice==='0'));
+ assert.equal(applied.magistrals[0].mount,'external');assert.equal(applied.magistrals[0].beams,'1');assert.equal(applied.magistrals[1].mount,'hidden');
+ const template=normalizeTemplate({cards:{},config:{},tariff:'VIP',includeMaterials:true,magistrals:v2rows});
+ assert.ok(template.magistrals.every(x=>!Object.hasOwn(x,'installPrice')&&x.mount));
+ assert.ok(instantiateTemplate(template).magistrals.every(x=>x.installPrice==='0'));
+ assert.equal(adaptLegacyHeatingRoutes(legacy,v2items.filter(x=>x!==p32)).missing.length,1);
+});
+test('new writer rechecks accessory identities and rejects missing quantities while legacy-only bypasses new guard',async()=>{
+ class E extends Error{constructor(status,message){super(message);this.status=status;}}
+ const db={query:async()=>({rows:v2items})};
+ const required=magistralAccessories(normalizeMagistrals(v2rows),v2items);
+ const totals=new Map();for(const r of required)totals.set(r.item.material_id,(totals.get(r.item.material_id)??0)+r.quantity);
+ const rows=[...totals].map(([materialId,quantity])=>({materialId,kind:'MATERIAL',plumbingQuantity:String(quantity)}));
+ await verifyMagistralAccessoriesTx(db,v2rows,E,{includeMaterials:true,rows});
+ await assert.rejects(()=>verifyMagistralAccessoriesTx(db,v2rows,E,{includeMaterials:true,rows:rows.filter(x=>x.materialId!=='MAT-2026-0013')}),e=>e.status===409);
+ await assert.rejects(()=>verifyMagistralAccessoriesTx({query:async()=>({rows:v2items.filter(x=>x.material_id!=='MAT-2026-0013')})},v2rows,E),e=>e.status===409);
+ await verifyMagistralAccessoriesTx({query:()=>{throw Error('historical V1 should not read');}},[m('COLD_WATER',p20.material_id,'1')],E);
+});

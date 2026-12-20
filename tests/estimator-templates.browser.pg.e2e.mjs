@@ -311,6 +311,11 @@ for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиат�
   ["Американка 20×20 ППР–ВР гайковая","0027","Американка Ø20","шт"],
   ["Американка 25×25 ППР–ВР гайковая","0030","Американка 25 25 ППР ВР","шт"]
  ];
+ if(process.env.MAGISTRALS_ONLY==='1')bindings.push(
+  ['Угольник Ø50 90°','0012','Угольник Ø50 90°','шт'],
+  ['Угольник Ø50 45°','0013','Угольник Ø50 45°','шт'],
+  ['Угольник Ø110 45°','0028','Угольник Ø110 45°','шт'],
+  ['Угольник 110 110 90°','0062','Угольник 110 110 90°','шт']);
  const identities=new Map();
  for(const [,suffix,name,unit] of bindings)identities.set(JSON.stringify([name,unit]),'MAT-2026-'+suffix);
  for(const [key,id] of identities){const [name,unit]=JSON.parse(key);await db.query("INSERT INTO public.mvp_material_identities(material_id,name,base_unit,status,origin) VALUES($1,$2,$3,'active','SYNTHETIC_CI')",[id,name,unit]);}
@@ -333,11 +338,15 @@ for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиат�
   assert.deepEqual(sewerPipes.map(x=>x.name).sort(),['Труба канализационная Ø110','Труба канализационная Ø50']);
   assert.ok(sewerPipes.every(x=>x.status==='active'&&x.system_code==='SEWER'&&x.product_type==='PIPE'&&x.base_unit==='м'));
   console.log('MAGISTRALS_SEWER_CANONICAL_IMPORT_TWO_ROWS_REPLAY_EXISTING_UNCHANGED_PASS');
-  const result=await qualifyMagistrals({db,q,request,base,migration,estimateId,sewerPipes});
+  const currentPipes={version:1,operation:'materials.create',rows:[...['32','40'].map(d=>({name:'Труба канализационная Ø'+d,baseUnit:'м',systemCode:'SEWER',productType:'PIPE',evidenceRef:'Synthetic copy of accepted V1 catalog'})),...['32','40','50'].map(d=>({name:'Труба водопроводная Ø'+d,baseUnit:'м',systemCode:'WATER',productType:'PIPE',evidenceRef:'Synthetic copy of accepted V1 catalog'}))]};
+  const otherPipes=await importPacket('materials',currentPipes,5,'public.mvp_material_identities','material_id');
+  const v2Materials=await importPacket('materials',JSON.parse(read('docs/product/magistrals-v2/materials-create-candidate.json')),12,'public.mvp_material_identities','material_id');
+  console.log('MAGISTRALS_V2_12_ROW_IMPORT_PREVIEW_REPLAY_EXISTING_UNCHANGED_PASS');
+  const result=await qualifyMagistrals({db,q,request,base,migration,estimateId,sewerPipes,otherPipes,v2Materials,materials});
   if(process.env.MAGISTRALS_ROLLBACK_ROOT){
    const rollbackRoot=resolve(process.env.MAGISTRALS_ROLLBACK_ROOT);
    const rev=spawnSync('git',['-C',rollbackRoot,'rev-parse','HEAD'],{encoding:'utf8'});
-   assert.equal(rev.stdout.trim(),'bae13ed1559a5992481047661f86a0fd3f39b6e7');
+   assert.equal(rev.stdout.trim(),'15c3a1fe060fee5eb710e9a7a714a50b511f8152');
    await stop();await start(rollbackRoot,src);
    const priorEstimate=await request('/api/estimates?leadId='+result.lead);
    assert.equal(priorEstimate.status,200);assert.ok(priorEstimate.body.lines.some(x=>x.description.includes('Монтаж магистрали')));

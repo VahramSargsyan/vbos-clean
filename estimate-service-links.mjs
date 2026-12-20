@@ -5,7 +5,7 @@ import {mastersServicesAuthority,requireMastersServicesAuthority} from './master
 import {REFERENCE_BATCH} from './service-reference.mjs';
 import {listPlumbingItems} from './public/estimate-plumbing.mjs';
 import {isPendingBaxiMaterial} from './public/estimate-heating-view.mjs';
-import {validateCombinedSnapshot,combinedRowCardKey,combinedRowOriginal,isCombinedHeatingAction,verifyCombinedNewLineTx} from './estimate-combined-contract.mjs';
+import {validateCombinedSnapshot,combinedRowCardKey,combinedRowOriginal,isCombinedHeatingAction,verifyCombinedNewLineTx,verifyMagistralAccessoriesTx} from './estimate-combined-contract.mjs';
 
 export const BRIDGE_RULES=Object.freeze({
  FIXTURE_INSTALL:Object.freeze({actionCode:'INSTALL',unit:'item',quantityRule:'ITEM_QUANTITY'}),
@@ -128,7 +128,7 @@ async function serviceTx(db,source,id,rule,E){
 // A new or explicitly relinked position must use the current verified source.
 export async function resolveEstimateLineLinks(db,lines,previous,E,batches=[]){
  const old=new Map(previous.map(x=>[x.line_key,x])),combined=new Map(batches.filter(x=>x.mode==='COMBINED_V1').map(x=>[x.id,x.inputSnapshot]));let source;
- const out=[];
+ const out=[],verifiedMains=new Set();
  for(const line of lines){
   const prior=old.get(line.lineKey),c=line.calculation;
   const priorContext=prior?.calculation_context;
@@ -147,6 +147,10 @@ export async function resolveEstimateLineLinks(db,lines,previous,E,batches=[]){
      if(row.domain==='heating'&&(!prior.service_id||!prior.service_snapshot||prior.service_id!==row.serviceId))bad(E,'Историческая связь отопления повреждена.',409);
      out.push({...rest,actionCode:row.domain==='heating'?row.serviceSnapshot.actionCode:null,serviceId:prior.service_id||null,serviceSnapshot:prior.service_snapshot||null});
     }else{
+     if(row.sourceAction==='MAGISTRAL_INSTALL'&&!verifiedMains.has(c.batchId)){
+      await verifyMagistralAccessoriesTx(db,snapshot.plumbingInputs?.magistrals,E,snapshot);
+      verifiedMains.add(c.batchId);
+     }
      const verified=await verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourceTx,snapshot);
      out.push({...rest,...verified});
     }
