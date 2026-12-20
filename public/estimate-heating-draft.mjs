@@ -70,6 +70,39 @@ recipeVariants.push({key:'HEAT_COLLECTOR',label:'Коллектор · стан�
 export function heatingRecipeDefinitions(){
  return recipeVariants.map(v=>({cardKey:v.key,displayName:v.label,category:'HEATING',unit:'шт',sourceType:'SYSTEM',status:'active',supportsWater:false,supportsSewer:false,supportsInstall:true,waterPoints:0,sewerPoints:0,notes:'Комплект на один узел. Трассы вводятся отдельно.',recipeMode:'SOURCE',revision:0,materialStatus:'READY',materials:(v.row.cardKey==='COLLECTOR'?collectorDraftMaterials():deviceRecipe(v.row)).map(x=>({...x,section:''}))}));
 }
+
+// Owner-confirmed for heating and cold/hot water: one beam bypass
+// contributes four 90-degree elbows, never additional pipe length.
+export function pprRouteBends(row){
+ const corners90=integer(row.corners90??0,10000),corners45=integer(row.corners45??0,10000),beams=integer(row.beams??0,10000);
+ return {corners90:corners90+4*beams,corners45};
+}
+// Shared approved PPR route norms. The legacy heating calculator keeps its
+// original diameter boundary; the unified estimator can opt into 40/50.
+export function heatingRouteGroups(routes,{extended=false}={}){
+ const diameters=extended?[20,25,32,40,50]:[20,25,32];
+ let hiddenMm=0;
+ const exteriorMm=new Map(),groups=[];
+ const add=(key,materials)=>groups.push({key,materials});
+ for(const row of array(routes)){
+  const d=options(row.diameter,diameters),mount=options(row.mount,['external','hidden']),length=mm(row.meters);
+  const {corners90,corners45}=pprRouteBends(row);
+  if(!length&&(corners90||corners45))fail('ROUTE_LENGTH_REQUIRED');
+  if(!length)continue;
+  const materials=[m(pipe(d),length/1000,'м')];
+  if(corners90)materials.push(m(elbow(d,90),corners90));
+  if(corners45)materials.push(m(elbow(d,45),corners45));
+  if(mount==='external')exteriorMm.set(d,(exteriorMm.get(d)??0)+length);else hiddenMm+=length;
+  add('ROUTE:'+d+':'+mount,materials);
+ }
+ // lengths are actual summed pipe lengths, not centreline lengths. Beams/corners count per pipe.
+ for(const [d,length] of exteriorMm){
+  const n=2*Math.ceil(length/500);
+  add('FIXING:'+d,[m(clip(d),n),m(dowel,n)]);
+ }
+ if(hiddenMm)add('FIXING:HIDDEN',[m('Перфолента',Math.ceil(hiddenMm/30000),'рул'),m(dowel,Math.ceil(hiddenMm*100/30000))]);
+ return groups;
+}
 export function calculateHeatingDraft(input={}){
  const factor=factors[options(input.tariff,Object.keys(factors))],groups=[],totals=new Map(),revisions=new Map(),overlays=new Map();
  const allowed=new Set(recipeVariants.map(x=>x.key));
@@ -101,25 +134,7 @@ export function calculateHeatingDraft(input={}){
   const quantity=integer(row.quantity,50,1),recipe=recipeFor(row);
   add(row.cardKey,recipe.map(x=>({...x,quantity:Math.round(x.quantity*quantity*1000)/1000})),[work(row.cardKey,quantity,'шт',row.cardKey==='BAXI'?30000:10000)]);
  }
- let hiddenMm=0;
- const exteriorMm=new Map();
- for(const row of array(input.routes)){
-  const d=options(row.diameter,[20,25,32]),mount=options(row.mount,['external','hidden']),length=mm(row.meters);
-  const corners90=integer(row.corners90??0,10000),corners45=integer(row.corners45??0,10000),beams=integer(row.beams??0,10000);
-  if(!length&&(corners90||corners45||beams))fail('ROUTE_LENGTH_REQUIRED');
-  if(!length)continue;
-  const materials=[m(pipe(d),length/1000,'м')];
-  if(corners90||beams)materials.push(m(elbow(d,90),corners90+4*beams));
-  if(corners45)materials.push(m(elbow(d,45),corners45));
-  if(mount==='external')exteriorMm.set(d,(exteriorMm.get(d)??0)+length);else hiddenMm+=length;
-  add('ROUTE:'+d+':'+mount,materials);
- }
- // lengths are actual summed pipe lengths, not centreline lengths. Beams/corners count per pipe.
- for(const [d,length] of exteriorMm){
-  const n=2*Math.ceil(length/500);
-  add('FIXING:'+d,[m(clip(d),n),m(dowel,n)]);
- }
- if(hiddenMm)add('FIXING:HIDDEN',[m('Перфолента',Math.ceil(hiddenMm/30000),'рул'),m(dowel,Math.ceil(hiddenMm*100/30000))]);
+ for(const g of heatingRouteGroups(input.routes))add(g.key,g.materials);
  const floor=mm(input.floorMeters??0);
  if(floor)add('UNDERFLOOR',[],[work('UNDERFLOOR',floor/1000,'м',600)]);
  const risers=integer(input.risers??0,100);

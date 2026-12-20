@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "operation": "materials.create",
+  "rows": [
+    {
+      "name": "Труба отопления Ø40",
+      "baseUnit": "м",
+      "systemCode": "HEATING",
+      "productType": "PIPE",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Угольник 40×40 90°",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Угольник 40×40 45°",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Клипса 40",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Труба отопления Ø50",
+      "baseUnit": "м",
+      "systemCode": "HEATING",
+      "productType": "PIPE",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Угольник 50×50 90°",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Угольник 50×50 45°",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Клипса 50",
+      "baseUnit": "шт",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Угольник канализационный Ø32 90°",
+      "baseUnit": "шт",
+      "systemCode": "SEWER",
+      "productType": "ELBOW",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Угольник канализационный Ø32 45°",
+      "baseUnit": "шт",
+      "systemCode": "SEWER",
+      "productType": "ELBOW",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Угольник канализационный Ø40 90°",
+      "baseUnit": "шт",
+      "systemCode": "SEWER",
+      "productType": "ELBOW",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    },
+    {
+      "name": "Угольник канализационный Ø40 45°",
+      "baseUnit": "шт",
+      "systemCode": "SEWER",
+      "productType": "ELBOW",
+      "evidenceRef": "https://github.com/VahramSargsyan/vbos-clean/pull/48#issuecomment-7889861183"
+    }
+  ]
+}

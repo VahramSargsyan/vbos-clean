@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {calculateHeatingDraft,collectorDraftMaterials} from '../public/estimate-heating-draft.mjs';
+import {calculateHeatingDraft,collectorDraftMaterials,heatingRouteGroups,pprRouteBends} from '../public/estimate-heating-draft.mjs';
 const calc=(x={})=>calculateHeatingDraft({tariff:'ECONOM',...x});
 const device=(cardKey,valves='ppr',mount='external',extra={})=>({cardKey,valves,mount,quantity:1,...extra});
 const quantity=(r,name)=>r.materials.find(x=>x.name===name)?.quantity??0;
@@ -80,4 +80,21 @@ test('21 independent immutable heating recipe identities, owner override does no
  const empty=calc({collectors:[{outlets:8}],heatingRecipes:[{...defs.find(x=>x.cardKey==='HEAT_COLLECTOR'),recipeMode:'OWNER_OVERRIDE',revision:1,materials:[]}]});
  assert.equal(empty.materials.length,0);assert.equal(empty.laborAMD,40000);
  assert.throws(()=>calc({heatingRecipes:[{...override,cardKey:'WC'}]}),/RECIPE_INVALID/);
+});
+
+test('shared approved beam conversion; actual pipe length unchanged and new heating sizes use original fixing norms',()=>{
+ assert.deepEqual(pprRouteBends({corners90:2,corners45:3,beams:2}),{corners90:10,corners45:3});
+ assert.throws(()=>pprRouteBends({beams:1.1}),/COUNT_INVALID/);
+ const routes=[{diameter:40,mount:'external',meters:'0.501',beams:1},{diameter:40,mount:'external',meters:'0.499',corners90:1},{diameter:50,mount:'hidden',meters:'30.001',corners45:2}];
+ assert.throws(()=>heatingRouteGroups(routes),/OPTION_REQUIRED/);
+ const materials=heatingRouteGroups(routes,{extended:true}).flatMap(g=>g.materials);
+ const sum=name=>materials.filter(x=>x.name===name).reduce((n,x)=>n+x.quantity,0);
+ assert.equal(sum('Труба 40'),1);
+ assert.equal(sum('Труба 50'),30.001);
+ assert.equal(sum('Угольник 40×40 90°'),5);
+ assert.equal(sum('Угольник 50×50 45°'),2);
+ assert.equal(sum('Клипса 40'),4);
+ assert.equal(sum('Клипса 50'),0);
+ assert.equal(sum('Перфолента'),2);
+ assert.equal(sum('Дюбель-гвоздь 6×37'),105);
 });
