@@ -1,4 +1,4 @@
-import {CLIENT_RESULT_SECTIONS,serializeClientEstimateCsv} from './estimate-client-export.mjs';
+import {CLIENT_RESULT_SECTIONS,defaultClientExportSections,serializeClientEstimateCsv} from './estimate-client-export.mjs';
 // Heating V1: independent read-only preview; no network requests or estimate writer.
 import {calculateHeatingDraft} from './estimate-heating-draft.mjs';
 import {magistralAccessories} from './estimate-magistrals.mjs';
@@ -472,8 +472,13 @@ function plumbingResultMaterialAmounts(sourceLines,materialKey){
  }
  return amounts;
 }
-const clientExportButton='<button type="button" class="wide" data-est-client-export title="CSV для Excel, без цен отдельных работ">Скачать для клиента (Excel)</button><p class="muted small">CSV для Excel · без цен отдельных работ</p>';
-export function plumbingGroupedClientEstimateCsv(result,rows,priced,materialKey,{snapshot=null,cardCatalog=[]}={}){
+function clientExportControls(groups,selectedSections=defaultClientExportSections(groups.heating.length>0)){
+ const blocked=!selectedSections.some(key=>groups[key]?.length);
+ return '<fieldset class="plumbing-special-fields" data-est-client-options><legend>Разделы выгрузки</legend><div class="plumbing-pick-grid">'+
+  CLIENT_RESULT_SECTIONS.map(([key,label])=>'<label class="plumbing-choice"><input type="checkbox" data-est-client-section="'+key+'" data-has-rows="'+(groups[key].length?'1':'0')+'"'+(selectedSections.includes(key)?' checked':'')+'>'+label+'</label>').join('')+
+  '</div><button type="button" class="wide" data-est-client-export title="CSV для Excel, без цен отдельных работ"'+(blocked?' disabled':'')+'>Скачать для клиента (Excel)</button><p class="muted small" data-est-client-selection-empty'+(blocked?'':' hidden')+'>Отметь раздел с позициями.</p><p class="muted small">CSV для Excel · без цен отдельных работ</p></fieldset>';
+}
+export function plumbingGroupedClientEstimateCsv(result,rows,priced,materialKey,{snapshot=null,cardCatalog=[],selectedSections}={}){
  const use=resultMaterialEvidence(result.lines,snapshot,[],cardCatalog,result.groups??[],materialKey);
  const amounts=plumbingResultMaterialAmounts(priced.lines,materialKey);
  const materials=rows.materials.map(r=>{
@@ -483,27 +488,26 @@ export function plumbingGroupedClientEstimateCsv(result,rows,priced,materialKey,
   return {section,name:a.manual?'Доп. материалы':r.name,quantity:r.quantity,unit:r.unit,
    unitPriceAMD:!a.missing&&a.prices.size===1?[...a.prices][0]:null,totalAMD:a.known?scaledMaterial(a.amount):null,
    warning:[warning,a.unresolved?'Материал требует уточнения':'',a.missing?'Без полной цены':'',a.prices.size>1?'Цена требует уточнения':''].filter(Boolean).join(' · '),
-   unresolved:a.unresolved||warning==='Назначение не подтверждено'};
+   unresolved:a.unresolved||warning==='Назначение не подтверждено',incomplete:a.missing>0||a.prices.size>1};
  });
  return serializeClientEstimateCsv({works:rows.works,materials,knownLaborAMD:priced.totals.laborKnownAMD,
-  knownMaterialsAMD:priced.totals.materialsKnownAMD,knownTotalAMD:priced.totals.knownTotalAMD,
-  incomplete:!priced.totals.pricingComplete,unresolved:materials.some(r=>r.unresolved)});
+  workIncomplete:priced.lines.some(l=>l.kind==='WORK'&&materialPrice(l.unitPriceAMD)===null)},selectedSections);
 }
-export function combinedClientEstimateCsv(heat,lines=[],snapshot=null,prices={}, {magistrals=[],cardCatalog=[],plumbingGroups=[]}={}){
+export function combinedClientEstimateCsv(heat,lines=[],snapshot=null,prices={}, {magistrals=[],cardCatalog=[],plumbingGroups=[],selectedSections}={}){
  const q=applyCombinedQuotePrices(combinedQuoteRows(heat,lines,snapshot),prices);
  const sections=combinedMaterialSections(q.materials,lines,snapshot,magistrals,cardCatalog,plumbingGroups);
  const materials=q.materials.map((r,i)=>{
   const {section,warning}=sections[i];
   return {section,name:r.manual?'Доп. материалы':r.name,quantity:r.quantity,unit:r.unit,unitPriceAMD:r.unitPriceAMD,totalAMD:r.totalAMD,
    warning:[warning,!r.materialId&&!r.manual?'Материал требует уточнения':'',r.priceConflict?'Цена требует уточнения':'',r.unitPriceAMD===null?'Без цены':''].filter(Boolean).join(' · '),
-   unresolved:!r.materialId&&!r.manual||warning==='Назначение не подтверждено'};
+   unresolved:!r.materialId&&!r.manual||warning==='Назначение не подтверждено',incomplete:r.unitPriceAMD===null||r.priceConflict};
  });
  return serializeClientEstimateCsv({works:q.works,materials,knownLaborAMD:q.knownLaborAMD,
-  knownMaterialsAMD:q.knownMaterialsAMD,knownTotalAMD:q.knownTotalAMD,incomplete:!q.pricingComplete,unresolved:materials.some(r=>r.unresolved)});
+  workIncomplete:q.works.some(r=>r.unitPriceAMD===null)},selectedSections);
 }
 // The plumbing-only editor keeps its own W:/M: quote keys and per-card writer.
 // This adapter reads the existing rows/source lines, never converts to COMBINED_V1.
-export function plumbingGroupedQuoteEditorMarkup(result,rows,prices,materialKey,{snapshot=null,cardCatalog=[],priced=null,openSections=[]}={}){
+export function plumbingGroupedQuoteEditorMarkup(result,rows,prices,materialKey,{snapshot=null,cardCatalog=[],priced=null,openSections=[],selectedSections}={}){
  const groups=resultGroups(),use=resultMaterialEvidence(result.lines,snapshot,[],cardCatalog,result.groups??[],materialKey);
  const value=r=>Object.hasOwn(prices,r.key)?prices[r.key]:r.currentUnitPriceAMD??'';
  const money=n=>num(Number(scaledMaterial(n)))+' AMD';
@@ -524,9 +528,9 @@ export function plumbingGroupedQuoteEditorMarkup(result,rows,prices,materialKey,
   const warnings=[warning,amount.unresolved?'ID не подтверждён':'',amount.missing?(amount.known?'Не все количества оценены':'Без цены'):''];
   groups[section].push(compactResultRow(r,{inputName:'pwMaterialPrice_'+i,value:value(r),warnings,total:amount.known?money(amount.amount):'—'}));
  }
- return '<p class="muted small">Справочные цены подставляются для связанных материалов. Цена — AMD/ед.; пустая цена не равна нулю. Изменения только для текущей сметы. Цены «от» нужно указать вручную.</p><form id="pwPriceEditor">'+compactResultSections(groups,openSections)+'<p class="error" role="alert" data-pw-price-error hidden></p><button class="primary wide" type="button" data-pw-reprice>Пересчитать по моим ценам</button>'+clientExportButton+'</form>';
+ return '<p class="muted small">Справочные цены подставляются для связанных материалов. Цена — AMD/ед.; пустая цена не равна нулю. Изменения только для текущей сметы. Цены «от» нужно указать вручную.</p><form id="pwPriceEditor">'+compactResultSections(groups,openSections)+'<p class="error" role="alert" data-pw-price-error hidden></p><button class="primary wide" type="button" data-pw-reprice>Пересчитать по моим ценам</button>'+clientExportControls(groups,selectedSections)+'</form>';
 }
-export function combinedQuoteEditorMarkup(heat,lines=[],snapshot=null,prices={},transferReady=false,{magistrals=[],cardCatalog=[],plumbingGroups=[],openSections=[]}={}){
+export function combinedQuoteEditorMarkup(heat,lines=[],snapshot=null,prices={},transferReady=false,{magistrals=[],cardCatalog=[],plumbingGroups=[],openSections=[],selectedSections}={}){
  const rows=combinedQuoteRows(heat,lines,snapshot),q=applyCombinedQuotePrices(rows,prices);
  const pending=q.works.filter(r=>r.priceMode==='FROM'&&r.unitPriceAMD===null&&r.referenceUnitPriceAMD!==null&&!Object.hasOwn(prices,r.key));
  const pendingKeys=new Set(pending.map(r=>r.key));
@@ -542,5 +546,5 @@ export function combinedQuoteEditorMarkup(heat,lines=[],snapshot=null,prices={},
  const sectionsByMaterial=combinedMaterialSections(q.materials,lines,snapshot,magistrals,cardCatalog,plumbingGroups);
  q.materials.forEach((r,i)=>{const {section,warning}=sectionsByMaterial[i];groups[section].push(row(r,i+q.works.length,warning));});
  const sections=compactResultSections(groups,openSections);
- return '<section class="plumbing-special-fields combined-result" aria-label="Общая смета · предварительно"><h3>Общий предварительный итог</h3><div class="plumbing-summary-grid"><div class="plumbing-summary-box"><span>Работы</span><strong>'+num(Number(preview.knownLaborAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Материалы</span><strong>'+num(Number(q.knownMaterialsAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Известный итог</span><strong>'+num(Number(preview.knownTotalAMD))+' AMD</strong></div></div><p class="muted small">Без цены: '+preview.unpriced+' · минимальных цен требуют подтверждения: '+pending.length+' · материалов без подтверждённого ID: '+q.unresolved+'. Цена — AMD/ед.; пустая цена не равна нулю. Изменения только для текущей сметы.</p><form id="combinedQuoteEditor">'+(pending.length?'<p class="muted small">Предварительный итог включает цены «от». Без подтверждения они останутся пустыми в сохранённой смете. Подтверждённый итог сейчас: '+num(Number(q.knownTotalAMD))+' AMD.</p><label class="plumbing-choice"><input type="checkbox" name="confirmFromPrices">Подтверждаю справочные минимальные цены для этой сметы</label>':'')+sections+'<p class="error" data-combined-quote-error role="alert" hidden></p><button type="button" class="primary wide" data-combined-reprice>Пересчитать по моим ценам</button>'+clientExportButton+'</form>'+(transferReady?'<p class="muted small">Перенос доступен в черновик после проверки идентификаторов. Два ожидающих подтверждения материала BAXI можно сохранить без цены; остальные неподтверждённые материалы блокируют перенос.</p>':'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p>')+'</section>';
+ return '<section class="plumbing-special-fields combined-result" aria-label="Общая смета · предварительно"><h3>Общий предварительный итог</h3><div class="plumbing-summary-grid"><div class="plumbing-summary-box"><span>Работы</span><strong>'+num(Number(preview.knownLaborAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Материалы</span><strong>'+num(Number(q.knownMaterialsAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Известный итог</span><strong>'+num(Number(preview.knownTotalAMD))+' AMD</strong></div></div><p class="muted small">Без цены: '+preview.unpriced+' · минимальных цен требуют подтверждения: '+pending.length+' · материалов без подтверждённого ID: '+q.unresolved+'. Цена — AMD/ед.; пустая цена не равна нулю. Изменения только для текущей сметы.</p><form id="combinedQuoteEditor">'+(pending.length?'<p class="muted small">Предварительный итог включает цены «от». Без подтверждения они останутся пустыми в сохранённой смете. Подтверждённый итог сейчас: '+num(Number(q.knownTotalAMD))+' AMD.</p><label class="plumbing-choice"><input type="checkbox" name="confirmFromPrices">Подтверждаю справочные минимальные цены для этой сметы</label>':'')+sections+'<p class="error" data-combined-quote-error role="alert" hidden></p><button type="button" class="primary wide" data-combined-reprice>Пересчитать по моим ценам</button>'+clientExportControls(groups,selectedSections)+'</form>'+(transferReady?'<p class="muted small">Перенос доступен в черновик после проверки идентификаторов. Два ожидающих подтверждения материала BAXI можно сохранить без цены; остальные неподтверждённые материалы блокируют перенос.</p>':'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p>')+'</section>';
 }

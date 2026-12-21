@@ -751,7 +751,7 @@ function plumbingShowStepError(error){
 function plumbingPriceEditorMarkup(result){
  const mod=plumbingUI.module,w=plumbingWizard;
  return mod.plumbingResultEditorMarkup(result,w.quotePrices??{},{snapshot:w.plumbingResultMaterialSnapshot??null,
-  cardCatalog:w.combinedResultCardCatalog??[],priced:w.pricedResult,openSections:w.combinedResultOpen??[]});
+  cardCatalog:w.combinedResultCardCatalog??[],priced:w.pricedResult,openSections:w.combinedResultOpen??[],selectedSections:w.clientExportSections});
 }
 function readPlumbingQuotePrices(f,rows){
  const prices={};
@@ -865,7 +865,7 @@ function plumbingWizardMarkup(){
   const cap=existing+rows.works.length+rows.materials.length>500;
   const ready=typeof estimatorPriceState!=='undefined'&&estimatorPriceState.combinedEstimateReady===true&&((typeof tab!=='undefined'&&tab==='estimator')||(typeof estimateWorkspaceOpen!=='undefined'&&estimateWorkspaceOpen))&&estimateUI.result?.estimate?.status==='draft'&&!!estimateUI.editor;
   const canTransfer=ready&&!cap&&!rows.unresolvedBlocking&&rows.works.length+rows.materials.length>0;
-  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{},ready,{magistrals:w.magistrals??[],cardCatalog:w.combinedResultCardCatalog??[],plumbingGroups:result?.groups??[],openSections:w.combinedResultOpen??[]})+
+  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{},ready,{magistrals:w.magistrals??[],cardCatalog:w.combinedResultCardCatalog??[],plumbingGroups:result?.groups??[],openSections:w.combinedResultOpen??[],selectedSections:w.clientExportSections})+
    (cap?'<p class="error">Лимит 500 строк сохранённой сметы будет превышен.</p>':'')+
    '<p class="error" role="alert" data-pw-error hidden></p><div class="actions"><button type="button" data-pw-edit>← Изменить действия</button>'+
    (ready?'<button type="button" class="primary" data-combined-add'+(canTransfer?'':' disabled aria-disabled="true"')+'>Добавить все позиции в черновик</button>':result?'<button type="button" data-pw-add disabled aria-disabled="true">Добавить все позиции в черновик</button>':'')+
@@ -4036,6 +4036,16 @@ $('#content').addEventListener('input',e=>{
  });
 });
 $('#content').addEventListener('change',e=>{
+ if(e.target.matches?.('[data-est-client-section]')){
+  const form=e.target.closest('#combinedQuoteEditor,#pwPriceEditor');
+  if(!form)return;
+  const checks=[...form.querySelectorAll('[data-est-client-section]')];
+  plumbingWizard.clientExportSections=checks.filter(x=>x.checked).map(x=>x.dataset.estClientSection);
+  const blocked=!checks.some(x=>x.checked&&x.dataset.hasRows==='1');
+  form.querySelector('[data-est-client-export]').disabled=blocked;
+  form.querySelector('[data-est-client-selection-empty]').hidden=!blocked;
+  return;
+ }
  const full=e.target.closest('form[data-full-worklog-form]');
  if(full){fullWorkLogFormUpdated(full);fullWorkLogGapSchedule(full);worklogDraftAutosave(full);}
  const scheduleForm=e.target.closest('form[data-act="schedule_save"]');
@@ -4555,7 +4565,7 @@ $('#content').addEventListener('click',async e=>{
     if(w.includeMaterials&&!fresh)throw Error('Повтори расчёт с материалами.');
     const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot(),fresh?.heatingRecipes??[]);
     if(!heat)throw Error('Выбери работы.');
-    w.heatMaterialSnapshot=snapshot;w.combinedQuotePrices={};
+    w.heatMaterialSnapshot=snapshot;w.combinedQuotePrices={};w.clientExportSections=undefined;
     estimateCaptureForm();w.preview=null;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();plumbingScrollToActiveStep();return;
    }
    if(button.disabled)return;plumbingCaptureConfig();button.disabled=true;let fresh;
@@ -4584,7 +4594,7 @@ $('#content').addEventListener('click',async e=>{
    });
    const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot(),fresh.heatingRecipes??[])??(w.magistrals?.length?plumbingUI.module.emptyHeatingProjection(w.tariff,estimatorPricebookSnapshot()):null);
    if(w.magistrals?.length)w.magistralCatalog=snapshot;
-   w.heatMaterialSnapshot=heat?snapshot:null;w.plumbingResultMaterialSnapshot=plumbingResultSnapshot;w.combinedResultCardCatalog=fresh.items;w.combinedQuotePrices={};
+   w.heatMaterialSnapshot=heat?snapshot:null;w.plumbingResultMaterialSnapshot=plumbingResultSnapshot;w.combinedResultCardCatalog=fresh.items;w.combinedQuotePrices={};w.clientExportSections=undefined;
    estimateCaptureForm();w.preview=result;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();
    message('');plumbingScrollToActiveStep();
   }catch(err){plumbingShowStepError(err);}
@@ -4598,17 +4608,21 @@ $('#content').addEventListener('click',async e=>{
   estimateCaptureForm();plumbingWizard=plumbingNewWizard();templateUI.selected=null;render();plumbingScrollToActiveStep();return;
  }
  if(e.target.closest('button[data-est-client-export]')){
+  if(e.target.closest('button[data-est-client-export]').disabled)return;
   const w=plumbingWizard,mod=plumbingUI.module,combinedForm=$('#combinedQuoteEditor'),plumbingForm=$('#pwPriceEditor');
   try{
    if(w.step!==3||!mod)throw Error('Результат расчёта недоступен.');
+   const form=combinedForm||plumbingForm;
+   const selectedSections=[...(form?.querySelectorAll('[data-est-client-section]:checked')??[])].map(x=>x.dataset.estClientSection);
+   if(!selectedSections.length)return;
    let csv;
    if(combinedForm&&w.heatPreview){
     const lines=w.preview?.lines??[],snapshot=w.heatMaterialSnapshot??null;
     const prices=mod.readCombinedQuotePrices(combinedForm,mod.combinedQuoteRows(w.heatPreview,lines,snapshot));
-    csv=mod.combinedClientEstimateCsv(w.heatPreview,lines,snapshot,prices,{magistrals:w.magistrals??[],cardCatalog:w.combinedResultCardCatalog??[],plumbingGroups:w.preview?.groups??[]});
+    csv=mod.combinedClientEstimateCsv(w.heatPreview,lines,snapshot,prices,{magistrals:w.magistrals??[],cardCatalog:w.combinedResultCardCatalog??[],plumbingGroups:w.preview?.groups??[],selectedSections});
    }else if(plumbingForm&&w.preview&&!w.heatPreview){
     const prices=readPlumbingQuotePrices(plumbingForm,mod.plumbingQuoteRows(w.preview));
-    csv=mod.plumbingClientEstimateCsv(w.preview,prices,{snapshot:w.plumbingResultMaterialSnapshot??null,cardCatalog:w.combinedResultCardCatalog??[]});
+    csv=mod.plumbingClientEstimateCsv(w.preview,prices,{snapshot:w.plumbingResultMaterialSnapshot??null,cardCatalog:w.combinedResultCardCatalog??[],selectedSections});
    }else throw Error('Редактор цен недоступен.');
    const blob=new Blob([csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
    a.href=url;a.download='smeta-dlya-klienta.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

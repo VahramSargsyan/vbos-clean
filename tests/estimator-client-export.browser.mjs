@@ -57,40 +57,61 @@ export async function qualifyClientExcelExport({db,q,base,migration,sewerPipes})
   assert.equal(await p.locator('[data-est-client-export]').count(),1);
   for(const key of Object.keys(labels))await openSection(p,key);
  };
- const compare=async(p,mode,confirmed=false)=>{
-  const model=await readRows(p);
-  const opens=await p.locator('[data-combined-result-section][open]').evaluateAll(xs=>xs.map(x=>x.dataset.combinedResultSection));
-  assert.equal(opens.length,0,'all groups folded at export');
+ const checks=p=>p.locator('[data-est-client-section]');
+ const selected=async p=>checks(p).evaluateAll(xs=>xs.filter(x=>x.checked).map(x=>x.dataset.estClientSection));
+ const select=async(p,keys)=>{
+  for(const key of Object.keys(labels))await p.locator('[data-est-client-section="'+key+'"]').setChecked(keys.includes(key));
+  assert.deepEqual(await selected(p),keys);
+ };
+ const compare=async(p,mode,scenario='default',confirmed=false)=>{
+  const all=await readRows(p),selection=await selected(p),model=all.filter(r=>selection.includes(r.section));
+  assert.equal(await p.locator('[data-combined-result-section][open]').count(),0,'all groups folded at export');
   const event=p.waitForEvent('download');await p.click('[data-est-client-export]');const download=await event;
   assert.equal(download.suggestedFilename(),'smeta-dlya-klienta.csv');assert.equal(await download.failure(),null);
   const csv=readFileSync(await download.path(),'utf8'),records=readClientCsv(csv);
-  if(process.env.CLIENT_EXPORT_ARTIFACT_DIR)writeFileSync(process.env.CLIENT_EXPORT_ARTIFACT_DIR+'/client-estimate-'+mode+(confirmed?'-confirmed':'')+'.csv',csv);
+  if(process.env.CLIENT_EXPORT_ARTIFACT_DIR)writeFileSync(process.env.CLIENT_EXPORT_ARTIFACT_DIR+'/client-estimate-'+mode+'-'+scenario+'.csv',csv);
   const out=records.filter(r=>!['Итого','Примечание'].includes(r[0]));
-  assert.equal(out.length,model.length);let labor=0n,materials=0n,missing=0;
-  const forbidden=new Set();
+  assert.equal(out.length,model.length);let labor=0n,materials=0n,missingWorks=0,missingMaterials=0,fullLabor=0n,fullMaterials=0n;
+  const forbidden=new Set(),priceFor=r=>!r.price&&confirmed&&r.section==='works'&&r.placeholder.startsWith('от ')?r.placeholder.slice(3):r.price;
+  for(const r of all){
+   const price=priceFor(r),amount=price===''?null:milli(r.qty)*BigInt(price);
+   if(r.section==='works'){
+    if(amount!==null)fullLabor+=amount;
+    if(['918273','438721','712345','823456'].includes(price)){forbidden.add(price);forbidden.add(String(Number(amount)/1000).replace('.',','));}
+   }else if(amount!==null)fullMaterials+=amount;
+  }
   for(const [i,r] of model.entries()){
    const cells=out[i];assert.equal(cells[0],labels[r.section]);assert.ok(cells[1].startsWith(r.name),cells[1]+' / '+r.name);
    assert.equal(csvNumber(cells[2]),csvNumber(r.qty));assert.equal(cells[3],r.unit);
-   let price=r.price;
-   if(!price&&confirmed&&r.section==='works'&&r.placeholder.startsWith('от '))price=r.placeholder.slice(3);
-   const amount=price===''?null:milli(r.qty)*BigInt(price);
-   if(amount===null)missing++;
+   const price=priceFor(r),amount=price===''?null:milli(r.qty)*BigInt(price);
    if(r.section==='works'){
-    assert.deepEqual(cells.slice(4),['','']);if(amount!==null)labor+=amount;
-    if(['918273','438721','712345','823456'].includes(price)){forbidden.add(price);forbidden.add(String(Number(amount)/1000).replace('.',','));}
+    assert.deepEqual(cells.slice(4),['','']);if(amount!==null)labor+=amount;else missingWorks++;
    }else{
     assert.equal(csvNumber(cells[4]),price===''?null:Number(price));assert.equal(csvNumber(cells[5]),amount===null?null:Number(amount)/1000);
-    if(amount!==null)materials+=amount;
+    if(amount!==null)materials+=amount;else missingMaterials++;
    }
   }
-  assert.deepEqual(records.filter(x=>x[0]==='Итого').map(x=>csvNumber(x[5])),[Number(materials)/1000,Number(labor)/1000,Number(labor+materials)/1000]);
-  if(missing)assert.ok(records.some(x=>x[0]==='Примечание'&&x[1].includes('не включены')));
-  // Work sentinel values and individual work amounts must be absent; figures
-  // legitimately matching quantities/material amounts/aggregate are not used.
+  const hasWorks=model.some(r=>r.section==='works'),hasMaterials=model.some(r=>r.section!=='works');
+  const summaries=records.filter(x=>x[0]==='Итого'),summaryNames=[],summaryAmounts=[];
+  if(hasMaterials){summaryNames.push('Материалы — известная сумма выбранных разделов');summaryAmounts.push(materials);}
+  if(hasWorks){summaryNames.push('Работы — общая известная сумма');summaryAmounts.push(labor);}
+  if(hasWorks&&hasMaterials){summaryNames.push('Известный итог выбранных разделов');summaryAmounts.push(labor+materials);}
+  assert.deepEqual(summaries.map(x=>x[1]),summaryNames);
+  assert.deepEqual(summaries.map(x=>csvNumber(x[5])),summaryAmounts.map(n=>Number(n)/1000));
+  const warnings=records.filter(x=>x[0]==='Примечание').map(x=>x[1]).join(' ');
+  assert.equal(warnings.includes('выбранные работы'),missingWorks>0);
+  assert.equal(warnings.includes('выбранные материалы'),missingMaterials>0);
+  if(!hasWorks){
+   assert.doesNotMatch(csv,/«от»|Работы — общая|Известный итог выбранных/);
+   for(const amount of [fullLabor,fullLabor+fullMaterials]){
+    const n=String(Number(amount)/1000).replace('.',',');
+    assert.ok(!records.some(row=>row.includes(n)),mode+' aggregate privacy sentinel '+n);
+   }
+  }
   for(const n of forbidden)assert.ok(!records.some(row=>row.includes(n)),mode+' privacy sentinel '+n);
   assert.doesNotMatch(csv,/MAT-\d{4}-\d{4,12}|SRV-\d{4}-\d{4,12}|STANDARD_PLUS|ECONOM|combinedPrice_|pwWorkPrice_|quoteKey|calculationBatches/);
-  assert.deepEqual(await readRows(p),model);assert.equal(await p.locator('[data-combined-result-section][open]').count(),0);
-  console.log('CLIENT_EXPORT_'+mode.toUpperCase()+(confirmed?'_CONFIRMED':'')+'_PASS',JSON.stringify({rows:out.length,materials:Number(materials)/1000,labor:Number(labor)/1000,total:Number(labor+materials)/1000,missing}));
+  assert.deepEqual(await readRows(p),all);assert.deepEqual(await selected(p),selection);assert.equal(await p.locator('[data-combined-result-section][open]').count(),0);
+  console.log('CLIENT_EXPORT_'+mode.toUpperCase()+'_'+scenario.toUpperCase()+'_PASS',JSON.stringify({rows:out.length,materials:Number(materials)/1000,labor:Number(labor)/1000,missingWorks,missingMaterials}));
   return {records,out,labor,materials};
  };
  try{
@@ -98,7 +119,12 @@ export async function qualifyClientExcelExport({db,q,base,migration,sewerPipes})
    const mobile=['plumbing','mains'].includes(mode),{c,p}=await open(mobile?{width:390,height:844}:{width:1280,height:800},mobile);
    try{
     await calc(p,mode);
-    const original=await readRows(p),exists=original.filter(r=>r.section==='works'&&!r.placeholder.startsWith('от '));
+    const original=await readRows(p);
+    assert.equal(await checks(p).count(),4);
+    assert.deepEqual(await selected(p),['sewer','plumbing',...(original.some(r=>r.section==='heating')?['heating']:[])]);
+    const overflow=await p.locator('[data-est-client-options]').evaluate(x=>x.scrollWidth>x.clientWidth+1);
+    assert.equal(overflow,false,'export controls do not overflow viewport');
+    const exists=original.filter(r=>r.section==='works'&&!r.placeholder.startsWith('от '));
     assert.ok(exists.length>=2,mode+' two independent works');
     await p.locator('[name="'+exists[0].input+'"]').fill('918273');await p.locator('[name="'+exists[1].input+'"]').fill('438721');
     const mats=original.filter(r=>r.section!=='works'&&!r.disabled);
@@ -117,11 +143,26 @@ export async function qualifyClientExcelExport({db,q,base,migration,sewerPipes})
     }
     for(const key of Object.keys(labels))if(await section(p,key).evaluate(x=>x.open))await section(p,key).locator('summary').click();
     const result=await compare(p,mode);
+    if(mode==='plumbing'){
+     await select(p,['sewer']);await compare(p,mode,'sewer-only');
+     await p.click('[data-pw-reprice]');assert.deepEqual(await selected(p),['sewer']);
+     await select(p,['works']);await compare(p,mode,'works-only');
+     await select(p,Object.keys(labels));await compare(p,mode,'all');
+     await select(p,[]);assert.equal(await p.locator('[data-est-client-export]').isDisabled(),true);
+     assert.equal(await p.locator('[data-est-client-selection-empty]').isVisible(),true);
+     let attempted=false;const listener=()=>{attempted=true;};p.on('download',listener);
+     await p.locator('[data-est-client-export]').evaluate(x=>x.click());await p.waitForTimeout(300);
+     assert.equal(attempted,false);p.off('download',listener);
+     await select(p,['heating']);assert.equal(await p.locator('[data-est-client-export]').isDisabled(),true);
+     console.log('CLIENT_EXPORT_NONE_AND_EMPTY_GROUP_DISABLED_PASS');
+    }
     if(mode==='mixed'){
-     const shared=result.out.filter(x=>x[1].startsWith('Труба Ø20'));assert.equal(shared.length,1);
+     await select(p,['plumbing','heating']);const scoped=await compare(p,mode,'plumbing-heating');
+     const shared=scoped.out.filter(x=>x[1].startsWith('Труба Ø20'));assert.equal(shared.length,1);
      assert.equal(shared[0][0],labels.plumbing);assert.match(shared[0][1],/Общее для сантехники и отопления/);assert.equal(csvNumber(shared[0][2]),2.625);
      const confirm=p.locator('[name="confirmFromPrices"]');assert.equal(await confirm.count(),1);
-     await confirm.check();const next=await compare(p,mode,true);assert.ok(next.labor>result.labor);assert.equal(next.materials,result.materials);
+     await select(p,Object.keys(labels));const all=await compare(p,mode,'all');
+     await confirm.check();const next=await compare(p,mode,'all-confirmed',true);assert.ok(next.labor>all.labor);assert.equal(next.materials,all.materials);
     }
    }finally{await c.close();}
   }

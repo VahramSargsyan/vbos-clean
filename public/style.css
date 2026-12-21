@@ -832,3 +832,8 @@ html[data-theme] #pwConfig .plumbing-action-compact .plumbing-choice,#pwConfig .
  #pwSelect [data-magistrals] .plumbing-pick-grid,#pwConfig [data-magistrals] .plumbing-pick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  [data-magistrals] .plumbing-pick-grid label:nth-child(-n+2){grid-column:1/-1}
 }
+
+/* Client export: transient section selection, inside the existing quote editor. */
+[data-est-client-options]{min-width:0;margin:8px 0}
+[data-est-client-options] .plumbing-pick-grid{gap:4px 12px;margin:4px 0 8px}
+[data-est-client-options] .plumbing-choice{min-height:36px;margin:0}
