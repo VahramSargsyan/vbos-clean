@@ -36,21 +36,25 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
  const section=(p,key)=>p.locator('[data-combined-result-section="'+key+'"]');
  const openSection=async(p,key)=>{const el=section(p,key);if(!await el.evaluate(x=>x.open))await el.locator('summary').click();};
  const resultLayout=async p=>{
-  const keys=['plumbing','mains','heating','materials'];
+  const keys=['works','sewer','plumbing','heating'];
   assert.deepEqual(await p.locator('[data-combined-result-section]').evaluateAll(xs=>xs.map(x=>x.dataset.combinedResultSection)),keys);
   for(const key of keys)await openSection(p,key);
   const names=await p.locator('#combinedQuoteEditor input[name^="combinedPrice_"]').evaluateAll(xs=>xs.map(x=>Number(x.name.slice('combinedPrice_'.length))));
   assert.deepEqual(names.sort((a,b)=>a-b),names.map((_,i)=>i));
-  assert.equal(await section(p,'mains').locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).count(),3);
-  assert.equal(await section(p,'heating').locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).count(),3);
-  assert.equal(await section(p,'plumbing').locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).count(),0);
-  assert.ok(await section(p,'plumbing').locator('.combined-result-row').count()>0);
-  assert.equal(await section(p,'materials').locator('.combined-result-row').filter({has:p.locator('strong').getByText('Труба Ø20',{exact:true})}).count(),1);
+  assert.equal(await section(p,'works').locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).count(),6);
+  for(const key of ['sewer','plumbing','heating'])assert.equal(await section(p,key).locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).count(),0);
+  const exact=(key,name)=>section(p,key).locator('.combined-result-row').filter({has:p.locator('strong').getByText(name,{exact:true})});
+  for(const name of ['Труба канализационная Ø110','Угольник Ø110 45°','Угольник 110 110 90°'])assert.equal(await exact('sewer',name).count(),1,name);
+  for(const name of ['Труба Ø20','Дюбель-гвоздь 6×37','Перфолента'])assert.equal(await exact('plumbing',name).count(),1,name);
+  for(const name of ['Труба 32','Труба отопления Ø40','Труба отопления Ø50','Клипса 32'])assert.equal(await exact('heating',name).count(),1,name);
+  assert.match(await exact('plumbing','Дюбель-гвоздь 6×37').innerText(),/Общее для сантехники и отопления/);
+  assert.equal(await exact('sewer','Гофра Ø110').count(),1,'legacy recipe provenance');
+  assert.equal(await exact('plumbing','Шланг 45 см').count(),1,'legacy recipe provenance');
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&[...document.querySelectorAll('.combined-result-row')].every(r=>r.scrollWidth<=r.clientWidth+1)));
   const totals=await p.evaluate(()=>{
    const n=s=>Number(s.replace(/[^\d,.-]/g,'').replace(',','.'))||0;
    const sum=key=>[...document.querySelectorAll('[data-combined-result-section="'+key+'"] .combined-result-total')].reduce((a,x)=>a+n(x.textContent),0);
-   return {global:[...document.querySelectorAll('.combined-result .plumbing-summary-box strong')].map(x=>n(x.textContent)),work:sum('plumbing')+sum('mains')+sum('heating'),material:sum('materials')};
+   return {global:[...document.querySelectorAll('.combined-result .plumbing-summary-box strong')].map(x=>n(x.textContent)),work:sum('works'),material:sum('sewer')+sum('plumbing')+sum('heating')};
   });
   assert.ok(Math.abs(totals.global[0]-totals.work)<0.0001);assert.ok(Math.abs(totals.global[1]-totals.material)<0.0001);assert.ok(Math.abs(totals.global[2]-totals.work-totals.material)<0.0001);
   return totals.global;
@@ -105,7 +109,7 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
   for(const [i,tariff] of ['STANDARD_PLUS','VIP','ECONOM'].entries()){
    if(i){await p.click('[data-pw-edit]');await p.click('[data-pw-prev]');await p.selectOption('[name="pwTariff"]',tariff);await p.click('[data-pw-next]');}
    await p.click('[data-pw-calculate]');await p.locator('#combinedQuoteEditor').waitFor();
-   console.log('COMPACT_RESULT_'+tariff+'_TOTALS',JSON.stringify(await resultLayout(p)));
+   const totals=await resultLayout(p);assert.equal(totals[2],{ECONOM:58725,STANDARD_PLUS:71725,VIP:84725}[tariff]);console.log('COMPACT_RESULT_'+tariff+'_TOTALS',JSON.stringify(totals));
    const work=p.locator('.plumbing-price-line').filter({hasText:'Монтаж магистрали'});
    assert.equal(await work.count(),6);assert.deepEqual(await work.locator('input').evaluateAll(xs=>xs.map(x=>x.value)),['1200','0','100','400','0','250']);
    const material=p.locator('.plumbing-price-line').filter({has:p.locator('strong').getByText('Труба Ø20',{exact:true})});
@@ -113,23 +117,23 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
    assert.equal(await material.locator('input').inputValue(),'500');
    assert.equal(await p.locator('.plumbing-price-line').filter({has:p.locator('strong').getByText('Труба канализационная Ø110',{exact:true})}).locator('input').inputValue(),'');
   }
-  const heatingRoute=section(p,'heating').locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).first().locator('input');
-  const sharedPrice=section(p,'materials').locator('.combined-result-row').filter({has:p.locator('strong').getByText('Труба Ø20',{exact:true})}).locator('input');
-  const pending=section(p,'plumbing').locator('input[placeholder^="от "]');
+  const heatingRoute=section(p,'works').locator('.combined-result-row').filter({hasText:'Монтаж магистрали · Отопление'}).first().locator('input');
+  const sharedPrice=section(p,'plumbing').locator('.combined-result-row').filter({has:p.locator('strong').getByText('Труба Ø20',{exact:true})}).locator('input');
+  const pending=section(p,'works').locator('input[placeholder^="от "]');
   assert.equal(await pending.count(),1);assert.equal(await pending.inputValue(),'');const minimum=(await pending.getAttribute('placeholder')).slice(3),pendingName=await pending.getAttribute('name');
   await heatingRoute.fill('401');await sharedPrice.fill('550');
-  await section(p,'heating').locator('summary').click();await section(p,'materials').locator('summary').click();
+  await section(p,'works').locator('summary').click();await section(p,'plumbing').locator('summary').click();
   assert.equal(await heatingRoute.inputValue(),'401');assert.equal(await sharedPrice.inputValue(),'550');
-  assert.equal(await section(p,'mains').evaluate(x=>x.open),true);assert.equal(await section(p,'plumbing').evaluate(x=>x.open),true);
+  assert.equal(await section(p,'sewer').evaluate(x=>x.open),true);assert.equal(await section(p,'heating').evaluate(x=>x.open),true);
   await p.check('[name="confirmFromPrices"]');await p.click('[data-combined-reprice]');
-  assert.equal(await section(p,'heating').evaluate(x=>x.open),false);assert.equal(await section(p,'materials').evaluate(x=>x.open),false);
-  assert.equal(await section(p,'mains').evaluate(x=>x.open),true);assert.equal(await section(p,'plumbing').evaluate(x=>x.open),true);
+  assert.equal(await section(p,'works').evaluate(x=>x.open),false);assert.equal(await section(p,'plumbing').evaluate(x=>x.open),false);
+  assert.equal(await section(p,'sewer').evaluate(x=>x.open),true);assert.equal(await section(p,'heating').evaluate(x=>x.open),true);
   assert.equal(await heatingRoute.inputValue(),'401');assert.equal(await sharedPrice.inputValue(),'550');
-  assert.equal(await section(p,'plumbing').locator('[name="'+pendingName+'"]').inputValue(),minimum);
-  await openSection(p,'heating');await openSection(p,'materials');console.log('COMPACT_RESULT_REPRICED_TOTALS',JSON.stringify(await resultLayout(p)));
+  assert.equal(await section(p,'works').locator('[name="'+pendingName+'"]').inputValue(),minimum);
+  await openSection(p,'works');await openSection(p,'plumbing');const repriced=await resultLayout(p);assert.equal(repriced[2],58939.5);console.log('COMPACT_RESULT_REPRICED_TOTALS',JSON.stringify(repriced));
   if(process.env.COMPACT_RESULT_SCREENSHOT_DIR)await p.locator('.combined-result').screenshot({path:process.env.COMPACT_RESULT_SCREENSHOT_DIR+'/compact-mobile.png'});
   // Leave edited rows collapsed during transfer: native details must not disable/omit their fields.
-  await section(p,'heating').locator('summary').click();await section(p,'materials').locator('summary').click();
+  await section(p,'works').locator('summary').click();await section(p,'plumbing').locator('summary').click();
   console.log('COMPACT_RESULT_MOBILE_COLLAPSE_REPRICE_FROM_SHARED_MATERIAL_PASS');
   await p.selectOption('#estimatorLeadId',String(lead));await p.click('[data-estimator-bind]');await p.click('[data-act="estimate_create"] button');
   await p.click('[data-combined-add]');await p.locator('#combinedQuoteEditor').waitFor({state:'detached'});
@@ -174,6 +178,11 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
   assert.equal(await p2.locator('.plumbing-price-line').filter({has:p2.locator('strong').getByText('Труба Ø20',{exact:true})}).locator('input').inputValue(),'700');
   console.log('COMPACT_RESULT_DESKTOP_TOTALS',JSON.stringify(await resultLayout(p2)));
   if(process.env.COMPACT_RESULT_SCREENSHOT_DIR)await p2.locator('.combined-result').screenshot({path:process.env.COMPACT_RESULT_SCREENSHOT_DIR+'/compact-desktop.png'});
+  const desktopPrice=section(p2,'plumbing').locator('.combined-result-row').filter({has:p2.locator('strong').getByText('Труба Ø20',{exact:true})}).locator('input');
+  await desktopPrice.fill('701');await section(p2,'plumbing').locator('summary').click();await p2.click('[data-combined-reprice]');
+  assert.equal(await section(p2,'plumbing').evaluate(x=>x.open),false);assert.equal(await desktopPrice.inputValue(),'701');
+  assert.equal(await section(p2,'sewer').evaluate(x=>x.open),true);assert.equal(await section(p2,'heating').evaluate(x=>x.open),true);
+  console.log('COMPACT_RESULT_DESKTOP_FOLDED_REPRICE_PASS');
   assert.deepEqual(await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[newId]),historic);
   const archivedElbow=byName('Угольник 40×40 90°');
   await db.query("UPDATE public.mvp_material_identities SET status='archived' WHERE material_id=$1",[archivedElbow]);

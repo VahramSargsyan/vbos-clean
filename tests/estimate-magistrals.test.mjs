@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeMagistrals,magistralOptions,unavailableMagistrals,magistralGroups,magistralDisplayOptions,magistralsMarkup,refreshMagistralOptions} from '../public/estimate-magistrals.mjs';
 import {calculatePlumbingEstimateBatch} from '../public/estimate-material-pricing.mjs';
-import {emptyHeatingProjection,combinedQuoteRows,applyCombinedQuotePrices} from '../public/estimate-heating-view.mjs';
+import {emptyHeatingProjection,combinedQuoteRows,applyCombinedQuotePrices,combinedQuoteEditorMarkup} from '../public/estimate-heating-view.mjs';
 import {prepareCombinedDraftAppend,buildCombinedSnapshot} from '../public/estimate-combined-projection.mjs';
 import {combinedSnapshotDigest,validateCombinedSnapshot} from '../estimate-combined-contract.mjs';
 import {normalizeTemplate,instantiateTemplate} from '../public/estimate-template-contract.mjs';
@@ -150,4 +150,35 @@ test('new writer rechecks accessory identities and rejects missing quantities wh
  await assert.rejects(()=>verifyMagistralAccessoriesTx(db,v2rows,E,{includeMaterials:true,rows:rows.filter(x=>x.materialId!=='MAT-2026-0013')}),e=>e.status===409);
  await assert.rejects(()=>verifyMagistralAccessoriesTx({query:async()=>({rows:v2items.filter(x=>x.material_id!=='MAT-2026-0013')})},v2rows,E),e=>e.status===409);
  await verifyMagistralAccessoriesTx({query:()=>{throw Error('historical V1 should not read');}},[m('COLD_WATER',p20.material_id,'1')],E);
+});
+
+test('compact V1.1 projects actual shared magistral usage and all sewer diameters without duplicate quantities',()=>{
+ const items=[...v2items];
+ const routes=[...v2rows];
+ for(const [d,n] of [[32,300],[40,303],[110,306]]){
+  const pipe=canonical(String(n).padStart(4,'0'),'Труба канализационная Ø'+d,'м',{system_code:'SEWER',product_type:'PIPE'});
+  items.push(pipe);routes.push(v2('SEWER',pipe,'1','0','hidden','1','1','1'));
+  for(const [angle,i] of [[90,1],[45,2]])items.push(d===110?
+    canonical(angle===90?'0062':'0028',angle===90?'Угольник 110 110 90°':'Угольник Ø110 45°','шт'):
+    canonical(String(n+i).padStart(4,'0'),'Угольник канализационный Ø'+d+' '+angle+'°','шт',{system_code:'SEWER',product_type:'ELBOW'}));
+ }
+ const fresh={...v2snap,items};
+ for(const tariff of ['ECONOM','STANDARD_PLUS','VIP']){
+  const p=calculatePlumbingEstimateBatch({tariff,cards:[],includeMaterials:true,magistrals:routes,materialSnapshot:fresh,materialQuotePrices:fresh.prices});
+  const heat=emptyHeatingProjection(tariff,null),rows=combinedQuoteRows(heat,p.lines,fresh),before=structuredClone(rows);
+  const html=combinedQuoteEditorMarkup(heat,p.lines,fresh,{},true,{magistrals:routes});
+  const sections=Object.fromEntries([...html.matchAll(/data-combined-result-section="([^"]+)"[^>]*>(.*?)<\/details>/gs)].map(([,key,body])=>[key,body]));
+  const indices=key=>[...sections[key].matchAll(/name="combinedPrice_(\d+)"/g)].map(m=>Number(m[1]));
+  const all=[...rows.works,...rows.materials];
+  assert.deepEqual(Object.keys(sections),['works','sewer','plumbing','heating']);
+  assert.deepEqual(indices('works'),rows.works.map((_,i)=>i));
+  assert.deepEqual(Object.keys(sections).flatMap(indices).sort((a,b)=>a-b),all.map((_,i)=>i));
+  for(const i of indices('sewer'))assert.match(all[i].name,/канализационн|Угольник (?:Ø50|110|Ø110)/);
+  assert.equal(indices('sewer').length,12);
+  for(const id of [p20.material_id,'MAT-2026-0019','MAT-2026-0078','MAT-2026-0081','MAT-2026-0087'])assert.ok(indices('plumbing').some(i=>all[i].materialId===id),id);
+  for(const id of [h40.material_id,h50.material_id,'MAT-2026-0202','MAT-2026-0203','MAT-2026-0204'])assert.ok(indices('heating').some(i=>all[i].materialId===id),id);
+  assert.match(sections.plumbing,/Труба Ø20<\/strong><small[^>]*>Общее для сантехники и отопления/);
+  assert.equal(rows.materials.find(x=>x.materialId===p20.material_id).quantity,'4.250');
+  assert.deepEqual(rows,before);
+ }
 });

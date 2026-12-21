@@ -889,7 +889,7 @@ function plumbingWizardMarkup(){
   const cap=existing+rows.works.length+rows.materials.length>500;
   const ready=typeof estimatorPriceState!=='undefined'&&estimatorPriceState.combinedEstimateReady===true&&((typeof tab!=='undefined'&&tab==='estimator')||(typeof estimateWorkspaceOpen!=='undefined'&&estimateWorkspaceOpen))&&estimateUI.result?.estimate?.status==='draft'&&!!estimateUI.editor;
   const canTransfer=ready&&!cap&&!rows.unresolvedBlocking&&rows.works.length+rows.materials.length>0;
-  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{},ready,{magistrals:w.magistrals??[],openSections:w.combinedResultOpen??[]})+
+  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{},ready,{magistrals:w.magistrals??[],cardCatalog:w.combinedResultCardCatalog??[],plumbingGroups:result?.groups??[],openSections:w.combinedResultOpen??[]})+
    (cap?'<p class="error">Лимит 500 строк сохранённой сметы будет превышен.</p>':'')+
    '<p class="error" role="alert" data-pw-error hidden></p><div class="actions"><button type="button" data-pw-edit>← Изменить действия</button>'+
    (ready?'<button type="button" class="primary" data-combined-add'+(canTransfer?'':' disabled aria-disabled="true"')+'>Добавить все позиции в черновик</button>':result?'<button type="button" data-pw-add disabled aria-disabled="true">Добавить все позиции в черновик</button>':'')+
@@ -4624,7 +4624,7 @@ $('#content').addEventListener('click',async e=>{
    });
    const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot(),fresh.heatingRecipes??[])??(w.magistrals?.length?plumbingUI.module.emptyHeatingProjection(w.tariff,estimatorPricebookSnapshot()):null);
    if(w.magistrals?.length)w.magistralCatalog=snapshot;
-   w.heatMaterialSnapshot=heat?snapshot:null;w.combinedQuotePrices={};
+   w.heatMaterialSnapshot=heat?snapshot:null;w.combinedResultCardCatalog=fresh.items;w.combinedQuotePrices={};
    estimateCaptureForm();w.preview=result;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();
    message('');plumbingScrollToActiveStep();
   }catch(err){plumbingShowStepError(err);}

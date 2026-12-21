@@ -192,7 +192,7 @@ test('one quote editor covers both domains and shared materials, exact decimals 
  const all=[...rows.works,...rows.materials],form={elements:{namedItem:name=>({value:all[Number(name.split('_').at(-1))].key===rows.materials[0].key?'600':String(all[Number(name.split('_').at(-1))].unitPriceAMD??'')})}};
  assert.deepEqual(readCombinedQuotePrices(form,rows),{[rows.materials[0].key]:'600'});
  const markup=combinedQuoteEditorMarkup(h,lines,snapshot,edits);
- assert.match(markup,/data-combined-result-section="materials"/);assert.match(markup,/data-combined-reprice/);assert.match(markup,/Перенос и сохранение комбинированного расчёта ещё недоступны/);
+ assert.match(markup,/data-combined-result-section="plumbing"/);assert.match(markup,/data-combined-reprice/);assert.match(markup,/Перенос и сохранение комбинированного расчёта ещё недоступны/);
  assert.doesNotMatch(markup,/data-pw-add|estimate_save/);
 });
 
@@ -303,22 +303,27 @@ test('combined minimum reference is preview-only until explicit confirmation or 
 });
 
 
-test('compact display partitions by source index, preserves every canonical input and does not guess a system',()=>{
- const heat={status:'DRAFT_ONLY',transferAllowed:false,groups:[{works:[{key:'UNDERFLOOR',unit:'м',rateAMD:100,quantity:2}]}],materials:[{name:'Труба 20',unit:'м',quantity:2}]};
- const snapshot={items:[{material_id:'MAT-2026-0005',name:'Труба Ø20',base_unit:'м',status:'active'},{material_id:'MAT-2026-0999',name:'Крепление',base_unit:'м',status:'active'},{material_id:'MAT-2026-0998',name:'Крепление',base_unit:'м',status:'active'}],prices:{}};
+test('compact V1.1 groups all work and three material purposes; every original quote input survives',()=>{
+ const heat={status:'DRAFT_ONLY',transferAllowed:false,groups:[{works:[{key:'UNDERFLOOR',unit:'м',rateAMD:100,quantity:2}]}],materials:[{name:'Труба 20',unit:'м',quantity:2},{name:'Адаптер (уточнить)',unit:'шт',quantity:1},{name:'Вилка для котла',unit:'шт',quantity:1}]};
+ const snapshot={items:[{material_id:'MAT-2026-0005',name:'Труба Ø20',base_unit:'м',status:'active',system_code:'WATER'},{material_id:'MAT-2026-0999',name:'Крепление',base_unit:'м',status:'active',system_code:'HEATING'},{material_id:'MAT-2026-0998',name:'Крепление',base_unit:'м',status:'active'},{material_id:'MAT-2026-0012',name:'Угольник Ø50 90°',base_unit:'шт',status:'active'}],prices:{}};
  const w=(description,sourceAction,magistralIndex,price='100')=>({kind:'WORK',description,sourceAction,magistralIndex,quantity:'1.000',unit:'м',unitPriceAMD:price,suggestedUnitPriceAMD:price});
  const m=(materialId,quantity)=>({kind:'MATERIAL',description:materialId==='MAT-2026-0005'?'Труба Ø20':'Крепление',materialId,quantity,unit:'м',unitPriceAMD:'500'});
- const lines=[w('Heating route','MAGISTRAL_INSTALL',0),m('MAT-2026-0005','1.000'),w('Fixture','FIXTURE_INSTALL'),w('Hot route','MAGISTRAL_INSTALL',1,'0'),w('Unknown route','MAGISTRAL_INSTALL',99,''),w('Sewer route','MAGISTRAL_INSTALL',2),w('Cold route','MAGISTRAL_INSTALL',3),m('MAT-2026-0999','1.000'),m('MAT-2026-0998','2.000')];
- const magistrals=['HEATING','HOT_WATER','SEWER','COLD_WATER'].map(system=>({system}));
+ const legacy=(name,materialId)=>({kind:'MATERIAL',sourceAction:'NODE_CARD_MATERIAL',cardKey:'WASH',description:'Раковина · '+name,materialId,quantity:'1.000',unit:'шт',unitPriceAMD:null});
+ const lines=[w('Heating route','MAGISTRAL_INSTALL',0),m('MAT-2026-0005','1.000'),w('Fixture','FIXTURE_INSTALL'),w('Hot route','MAGISTRAL_INSTALL',1,'0'),w('Unknown route','MAGISTRAL_INSTALL',99,''),w('Sewer route','MAGISTRAL_INSTALL',2),w('Cold route','MAGISTRAL_INSTALL',3),m('MAT-2026-0999','1.000'),m('MAT-2026-0998','2.000'),legacy('Угольник Ø50 90°','MAT-2026-0012'),legacy('Неизвестный отвод'),{kind:'MATERIAL',sourceAction:'EXTRA_MATERIALS',description:'Доп. материалы',quantity:'1.000',unit:'шт',unitPriceAMD:'123'},legacy('Труба канализационная (не подтверждена)')];
+ const cardCatalog=[{cardKey:'WASH',materials:[{name:'Угольник Ø50 90°',unit:'шт',quantity:'1',canonicalMaterialId:'MAT-2026-0012',section:'Канализация Ø50'},{name:'Неизвестный отвод',unit:'шт',quantity:'1',section:'Канализация'}]}];
+ const opts={cardCatalog,plumbingGroups:[{cardKey:'WASH',quantity:1}],openSections:['works','heating']};
  const rows=combinedQuoteRows(heat,lines,snapshot),original=structuredClone(rows);
- const html=combinedQuoteEditorMarkup(heat,lines,snapshot,{},true,{magistrals,openSections:['heating','materials']});
+ const html=combinedQuoteEditorMarkup(heat,lines,snapshot,{},true,opts);
  const sections=Object.fromEntries([...html.matchAll(/data-combined-result-section="([^"]+)"([^>]*)>(.*?)<\/details>/gs)].map(([,key,attrs,body])=>[key,{attrs,body,indices:[...body.matchAll(/name="combinedPrice_(\d+)"/g)].map(m=>Number(m[1]))}]));
- assert.deepEqual(Object.keys(sections),['plumbing','mains','heating','materials']);
- assert.deepEqual(sections.plumbing.indices,[1,3]);assert.match(sections.plumbing.body,/Система магистрали не подтверждена/);
- assert.deepEqual(sections.mains.indices,[2,4,5]);assert.deepEqual(sections.heating.indices,[0,6]);
- assert.deepEqual(sections.materials.indices,[7,8,9]);assert.match(sections.heating.attrs,/open/);assert.match(sections.materials.attrs,/open/);assert.doesNotMatch(sections.mains.attrs,/open/);
- assert.equal(rows.materials.length,3);assert.equal(rows.materials.find(x=>x.materialId==='MAT-2026-0005').quantity,'3.000');
+ assert.deepEqual(Object.keys(sections),['works','sewer','plumbing','heating']);
+ assert.deepEqual(sections.works.indices,[0,1,2,3,4,5,6]);
+ assert.deepEqual(sections.sewer.indices,[10,11]);assert.match(sections.sewer.body,/Неизвестный отвод.*ID не подтверждён/);
+ assert.deepEqual(sections.plumbing.indices,[7,9,12,13]);assert.match(sections.plumbing.body,/Общее для сантехники и отопления/);assert.match(sections.plumbing.body,/Назначение не подтверждено/);
+ assert.deepEqual(sections.heating.indices,[8,14,15]);assert.equal([...sections.heating.body.matchAll(/disabled/g)].length,2);assert.match(sections.heating.body,/BAXI: без цены/);
+ assert.match(sections.works.attrs,/open/);assert.match(sections.heating.attrs,/open/);assert.doesNotMatch(sections.plumbing.attrs,/open/);assert.doesNotMatch(sections.sewer.attrs,/open/);
+ assert.equal(rows.materials.find(x=>x.materialId==='MAT-2026-0005').quantity,'3.000');
  assert.equal(rows.materials.find(x=>x.materialId==='MAT-2026-0999').quantity,'1.000');
+ assert.equal(rows.materials.find(x=>x.materialId==='MAT-2026-0998').quantity,'2.000');
  assert.doesNotMatch(html,/MAT-2026-0005|MAT-2026-0999|справочно/);
  const all=[...rows.works,...rows.materials],indices=Object.values(sections).flatMap(x=>x.indices).sort((a,b)=>a-b);
  assert.deepEqual(indices,all.map((_,i)=>i));

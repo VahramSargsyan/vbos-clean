@@ -1,5 +1,6 @@
 // Heating V1: independent read-only preview; no network requests or estimate writer.
 import {calculateHeatingDraft} from './estimate-heating-draft.mjs';
+import {magistralAccessories} from './estimate-magistrals.mjs';
 import {pricebookProfile,pricebookRule,resolveEstimatorUnitPrice,HEATING_RATE_RULES} from './estimate-pricebook.mjs';
 const cards=[['BAXI','BAXI'],['SEC','Радиатор промежуточный'],['SECL','Радиатор последний'],['PS','Полотенцесушитель']];
 const option=(v,t)=>'<option value="'+v+'">'+t+'</option>';
@@ -389,18 +390,58 @@ export function readCombinedQuotePrices(form,rows){
  return prices;
 }
 // Presentation-only partition: quote keys/indexes remain in canonical writer order.
-const COMBINED_RESULT_SECTIONS=[['plumbing','Сантехника'],['mains','Водоснабжение и канализация'],['heating','Отопление'],['materials','Материалы']];
-function combinedResultWorkSection(r,lines,magistrals){
- if(r.domain==='heating')return {section:'heating'};
- const line=lines[Number(r.key.slice(2))];
- if(line?.sourceAction!=='MAGISTRAL_INSTALL')return {section:'plumbing'};
- const system=Number.isInteger(line.magistralIndex)?magistrals[line.magistralIndex]?.system:null;
- if(system==='HEATING')return {section:'heating'};
- if(['COLD_WATER','HOT_WATER','SEWER'].includes(system))return {section:'mains'};
- // Keep a malformed legacy/unresolved row visible, but never infer the system from its name.
- return {section:'plumbing',warning:'Система магистрали не подтверждена'};
+const COMBINED_RESULT_SECTIONS=[['works','Работы'],['sewer','Материалы канализации'],['plumbing','Материалы сантехники'],['heating','Материалы отопления']];
+const resultSystem=system=>{
+ const code=String(system??'').trim().toUpperCase();
+ if(['SEWER','SEWERAGE','DRAINAGE'].includes(code))return 'sewer';
+ if(['WATER','WATER_SUPPLY','PLUMBING_WATER','COLD_WATER','HOT_WATER','PLUMBING','SANITARY'].includes(code))return 'plumbing';
+ if(code==='HEATING')return 'heating';
+ return '';
+};
+const recipeResultSystem=section=>/^Канализация(?: Ø\d+)?$/.test(section??'')?'sewer':
+ /^Вода(?: Ø\d+)?$/.test(section??'')?'plumbing':resultSystem(section);
+function combinedMaterialSections(materials,lines,snapshot,magistrals,cardCatalog,plumbingGroups){
+ const items=snapshot?.items??[],index=new Map(items.map(x=>[x.material_id,x]));
+ const cards=new Map(cardCatalog.map(x=>[x.cardKey,x])),counts=new Map(plumbingGroups.map(x=>[x.cardKey,x.quantity]));
+ const routeUse=new Map(),use=new Map();
+ const add=(map,key,section)=>{const set=map.get(key)??new Set();set.add(section);map.set(key,set);};
+ // Only source membership is projected: quantities, prices, and the consolidated
+ // rows still come exclusively from combinedQuoteRows. The approved accessory
+ // resolver supplies IDs, including pooled fixings, without a second bill.
+ for(const system of ['SEWER','COLD_WATER','HOT_WATER','HEATING']){
+  const routes=magistrals.filter(r=>r.system===system),section=resultSystem(system);
+  for(const r of routes)if(index.has(r.materialId))add(routeUse,r.materialId,section);
+  if(routes.length)try{
+   for(const {item} of magistralAccessories(routes,items))add(routeUse,item.material_id,section);
+  }catch{/* Unavailable provenance is not a reason to drop an existing quote row. */}
+ }
+ for(const l of lines){
+  if(l.kind!=='MATERIAL')continue;
+  const manual=l.sourceAction==='EXTRA_MATERIALS',item=!manual&&index.get(l.materialId)?.base_unit===l.unit?index.get(l.materialId):null;
+  const raw=String(l.description??''),name=raw.includes(' · ')?raw.slice(raw.indexOf(' · ')+3):raw;
+  const key=item?'ID:'+item.material_id:JSON.stringify(['plumbing',manual?'MANUAL':'UNRESOLVED',name,l.unit]);
+  const route=l.sourceAction==='MAGISTRAL_MATERIAL'&&item&&routeUse.get(item.material_id);
+  if(route?.size){for(const section of route)add(use,key,section);continue;}
+  let section='';
+  if(l.sourceAction==='NODE_CARD_MATERIAL'){
+   const matches=(cards.get(l.cardKey)?.materials??[]).filter(m=>m.name===name&&m.unit===l.unit&&
+    (m.canonicalMaterialId??null)===(l.materialId??null)&&(!counts.has(l.cardKey)||
+    Math.round(Number(m.quantity)*counts.get(l.cardKey)*1000)===Math.round(Number(l.quantity)*1000)));
+   if(matches.length===1)section=recipeResultSystem(matches[0].section);
+  }
+  add(use,key,section||resultSystem(item?.system_code));
+ }
+ return materials.map(r=>{
+  const evidence=new Set(use.get(r.quoteKey)??[]);
+  if(Number(r.heatingQuantity)>0)evidence.add('heating');
+  if(evidence.has('sewer')&&evidence.size===1)return {section:'sewer'};
+  if(evidence.has('plumbing')&&evidence.has('heating')&&!evidence.has('sewer')&&!evidence.has(''))return {section:'plumbing',warning:'Общее для сантехники и отопления'};
+  if(evidence.size===1&&evidence.has('heating'))return {section:'heating'};
+  if(evidence.size===1&&evidence.has('plumbing'))return {section:'plumbing'};
+  return {section:'plumbing',warning:'Назначение не подтверждено'};
+ });
 }
-export function combinedQuoteEditorMarkup(heat,lines=[],snapshot=null,prices={},transferReady=false,{magistrals=[],openSections=[]}={}){
+export function combinedQuoteEditorMarkup(heat,lines=[],snapshot=null,prices={},transferReady=false,{magistrals=[],cardCatalog=[],plumbingGroups=[],openSections=[]}={}){
  const rows=combinedQuoteRows(heat,lines,snapshot),q=applyCombinedQuotePrices(rows,prices);
  const pending=q.works.filter(r=>r.priceMode==='FROM'&&r.unitPriceAMD===null&&r.referenceUnitPriceAMD!==null&&!Object.hasOwn(prices,r.key));
  const pendingKeys=new Set(pending.map(r=>r.key));
@@ -412,8 +453,9 @@ export function combinedQuoteEditorMarkup(heat,lines=[],snapshot=null,prices={},
   const total=r.totalAMD===null?(from?'от '+num(Number(r.quantity)*Number(r.referenceUnitPriceAMD))+' AMD':'—'):num(Number(r.totalAMD))+' AMD';
   return '<div class="plumbing-price-line combined-result-row"><div class="combined-result-name"><strong>'+esc(r.name)+'</strong>'+(warnings.length?'<small class="combined-result-warning">'+esc(warnings.join(' · '))+'</small>':'')+'</div><span class="combined-result-quantity">'+num(Number(r.quantity))+' '+esc(r.unit)+'</span><input aria-label="Цена AMD/ед.: '+esc(r.name)+'" name="combinedPrice_'+i+'" type="text" inputmode="numeric" autocomplete="off" maxlength="10"'+(baxi?' disabled':'')+' value="'+esc(r.unitPriceAMD??'')+'" placeholder="'+(from?'от '+esc(r.referenceUnitPriceAMD):'—')+'"><span class="combined-result-total" aria-label="Сумма: '+esc(total)+'">'+total+'</span></div>';
  };
- q.works.forEach((r,i)=>{const {section,warning}=combinedResultWorkSection(r,lines,magistrals);groups[section].push(row(r,i,warning));});
- q.materials.forEach((r,i)=>groups.materials.push(row(r,i+q.works.length)));
+ q.works.forEach((r,i)=>groups.works.push(row(r,i)));
+ const sectionsByMaterial=combinedMaterialSections(q.materials,lines,snapshot,magistrals,cardCatalog,plumbingGroups);
+ q.materials.forEach((r,i)=>{const {section,warning}=sectionsByMaterial[i];groups[section].push(row(r,i+q.works.length,warning));});
  const sections=COMBINED_RESULT_SECTIONS.map(([key,label])=>'<details class="plumbing-compact-result-card combined-result-section" data-combined-result-section="'+key+'"'+(openSections.includes(key)?' open':'')+'><summary><span class="plumbing-result-title"><strong>'+label+'</strong><small>'+groups[key].length+' поз.</small></span></summary><div class="plumbing-compact-detail combined-result-body">'+(groups[key].join('')||'<p class="muted small">Нет позиций.</p>')+'</div></details>').join('');
  return '<section class="plumbing-special-fields combined-result" aria-label="Общая смета · предварительно"><h3>Общий предварительный итог</h3><div class="plumbing-summary-grid"><div class="plumbing-summary-box"><span>Работы</span><strong>'+num(Number(preview.knownLaborAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Материалы</span><strong>'+num(Number(q.knownMaterialsAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Известный итог</span><strong>'+num(Number(preview.knownTotalAMD))+' AMD</strong></div></div><p class="muted small">Без цены: '+preview.unpriced+' · минимальных цен требуют подтверждения: '+pending.length+' · материалов без подтверждённого ID: '+q.unresolved+'. Цена — AMD/ед.; пустая цена не равна нулю. Изменения только для текущей сметы.</p><form id="combinedQuoteEditor">'+(pending.length?'<p class="muted small">Предварительный итог включает цены «от». Без подтверждения они останутся пустыми в сохранённой смете. Подтверждённый итог сейчас: '+num(Number(q.knownTotalAMD))+' AMD.</p><label class="plumbing-choice"><input type="checkbox" name="confirmFromPrices">Подтверждаю справочные минимальные цены для этой сметы</label>':'')+sections+'<p class="error" data-combined-quote-error role="alert" hidden></p><button type="button" class="primary wide" data-combined-reprice>Пересчитать по моим ценам</button></form>'+(transferReady?'<p class="muted small">Перенос доступен в черновик после проверки идентификаторов. Два ожидающих подтверждения материала BAXI можно сохранить без цены; остальные неподтверждённые материалы блокируют перенос.</p>':'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p>')+'</section>';
 }
