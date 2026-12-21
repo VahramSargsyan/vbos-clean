@@ -120,10 +120,10 @@ test('preview cannot be transferred without an owner-bound draft; can transfer a
 });
 
 test('quote prices survive tab navigation; owner save/refresh/reopen stays on canonical API',()=>{
- const source=extract('function estimatorSaveVisibleWizard(){','function estimatorView(){');
+ const source=extract('function captureCombinedResultOpen(','function estimatorView(){');
  const rows={works:[{key:'W:0'}],materials:[{key:'M:труба|м'}]};
  const wizard={step:3,preview:{lines:[]},quotePrices:{},pricedResult:{previous:true}};
- const form={elements:{namedItem:n=>({value:n==='pwWorkPrice_0'?'1200':'800'})}};
+ const form={elements:{namedItem:n=>({value:n==='pwWorkPrice_0'?'1200':'800'})},querySelectorAll:()=>[{dataset:{combinedResultSection:'works'}},{dataset:{combinedResultSection:'plumbing'}}]};
  let saved=0;
  runInNewContext(source+';estimatorSaveVisibleWizard()',{
   plumbingWizard:wizard,plumbingUI:{module:{plumbingQuoteRows:()=>rows}},
@@ -133,6 +133,7 @@ test('quote prices survive tab navigation; owner save/refresh/reopen stays on ca
  assert.equal(wizard.quotePrices['W:0'],'1200');
  assert.equal(wizard.quotePrices['M:труба|м'],'800');
  assert.equal(wizard.pricedResult,null);
+ assert.equal(wizard.combinedResultOpen.join(','),'works,plumbing');
  assert.equal(saved,1);
  assert.match(app,/if\(\(tab==='crm'\|\|tab==='estimator'\)&&\['estimate_create','estimate_save','estimate_accept_handoff'\]/);
  assert.match(app,/await loadLeadEstimate\(\)/);

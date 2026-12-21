@@ -220,3 +220,117 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
   return {lead,newId,item,originalHistory,historic};
  }finally{await browser.close();}
 }
+
+// Owner-acceptance correction: targeted UI regression on the same disposable
+// fixture. No repeat of template/archive/full combined writer qualification.
+export async function qualifyCompactAllModes({db,q,request,base,migration,sewerPipes,estimateId}){
+ const {calculatePlumbingEstimateBatch,plumbingQuoteRows,plumbingApplyQuotePrices,summarizePlumbingEstimateBatch}=await import('../public/estimate-material-pricing.mjs');
+ await db.query(migration('material_reference_prices_v1_CANDIDATE.sql'));
+ await db.query("INSERT INTO public.mvp_estimator_material_reference_prices(name,unit,name_key,unit_key,price_amd) VALUES($1,'м',$2,$3,500)",['Труба Ø20',normalizeMaterialLookup('Труба Ø20'),normalizeMaterialLookup('м')]);
+ const lead=(await q("INSERT INTO public.mvp_leads(request_key,title) VALUES($1,'Compact grouping synthetic') RETURNING id",[randomUUID()]))[0].id;
+ const oldHistory=await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[estimateId]);
+ const catalog=(await request('/api/estimator/cards?materialPrices=1')).body,pricebook=(await request('/api/estimator/pricebook')).body;
+ assert.equal(catalog.ready,true);
+ const source=calculatePlumbingEstimateBatch({tariff:'ECONOM',cards:[{cardKey:'WC',quantity:1,water:true,sewer:true,install:true}],cardCatalog:catalog.items,materialQuotePrices:catalog.materialQuotePrices,pricebook:{profiles:pricebook.profiles,rules:pricebook.rules},includeMaterials:true,applyFixedReferencePrices:true});
+ const rows=plumbingQuoteRows(source),summary=summarizePlumbingEstimateBatch(source);
+ const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium'}),errors=[];
+ const section=(p,key)=>p.locator('[data-combined-result-section="'+key+'"]');
+ const exact=(p,key,name)=>section(p,key).locator('.combined-result-row').filter({has:p.locator('strong').getByText(name,{exact:true})});
+ const openSection=async(p,key)=>{const el=section(p,key);if(!await el.evaluate(x=>x.open))await el.locator('summary').click();};
+ const layout=async(p,formId)=>{
+  await p.locator('#'+formId).waitFor();
+  assert.deepEqual(await p.locator('[data-combined-result-section]').evaluateAll(xs=>xs.map(x=>x.dataset.combinedResultSection)),['works','sewer','plumbing','heating']);
+  assert.equal(await p.getByText('Материалы из карточек',{exact:true}).count(),0);
+  for(const key of ['works','sewer','plumbing','heating'])await openSection(p,key);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&[...document.querySelectorAll('.combined-result-row')].every(r=>r.scrollWidth<=r.clientWidth+1)));
+ };
+ const open=async(viewport,isMobile=false)=>{
+  const c=await browser.newContext({viewport,isMobile,hasTouch:isMobile});
+  const auth=await c.request.post(base+'/api/login',{headers:{Origin:base},data:{login:'recovery-ci-owner',password:'synthetic-recovery-ci-password-123'}});assert.equal(auth.status(),200);
+  const p=await c.newPage();p.setDefaultTimeout(15000);p.on('pageerror',e=>errors.push(String(e)));
+  await p.goto(base);await p.click('#menuToggle');const group=p.locator('details.nav-group').filter({has:p.locator('summary').getByText('Инструменты',{exact:true})});if(!await group.evaluate(x=>x.open))await group.locator('summary').click();await p.click('[data-tab="estimator"]');await p.locator('[data-pw-pick="WC"]').waitFor();return {c,p};
+ };
+ const fixture=async p=>{
+  await p.selectOption('[name="pwTariff"]','ECONOM');await p.check('[data-pw-pick="WC"]');await p.click('[data-pw-next]');await p.locator('#pwConfig').waitFor();
+  for(const name of ['pwWater_WC','pwSewer_WC','pwInstall_WC','pwMaterials','pwFixed'])await p.check('[name="'+name+'"]');
+  await p.click('[data-pw-calculate]');await p.locator('#pwPriceEditor').waitFor();
+ };
+ const totals=async p=>p.locator('.combined-result .plumbing-summary-box strong').evaluateAll(xs=>xs.map(x=>Number(x.textContent.replace(/[^\d,.-]/g,'').replace(',','.'))));
+ const readPrices=async p=>{
+  const prices={};
+  for(const [i,r] of rows.works.entries())prices[r.key]=await p.locator('[name="pwWorkPrice_'+i+'"]').inputValue();
+  for(const [i,r] of rows.materials.entries())prices[r.key]=await p.locator('[name="pwMaterialPrice_'+i+'"]').inputValue();
+  return prices;
+ };
+ let savedId, savedHistory;
+ try{
+  const {c,p}=await open({width:390,height:844},true);
+  await fixture(p);
+  assert.equal(await p.locator('#combinedQuoteEditor').count(),0);
+  assert.equal(await p.locator('[data-combined-result-section][open]').count(),0);
+  await layout(p,'pwPriceEditor');
+  assert.equal(await section(p,'works').locator('.combined-result-row').count(),rows.works.length);
+  assert.equal(await section(p,'sewer').locator('.combined-result-row').count(),3);
+  assert.equal(await section(p,'plumbing').locator('.combined-result-row').count(),6);
+  assert.equal(await section(p,'heating').locator('.combined-result-row').count(),0);
+  for(const name of ['Гофра Ø110','Тройник Ø110-110-110 45°','Переход Ø110-50'])assert.equal(await exact(p,'sewer',name).count(),1,name);
+  for(const name of ['Труба Ø20','Шланг 45 см','Вентиль Ø20'])assert.equal(await exact(p,'plumbing',name).count(),1,name);
+  assert.equal(await p.locator('#pwPriceEditor input[name^="pwWorkPrice_"]').count(),rows.works.length);
+  assert.equal(await p.locator('#pwPriceEditor input[name^="pwMaterialPrice_"]').count(),rows.materials.length);
+  const originalPrices=await readPrices(p);
+  assert.deepEqual(originalPrices,Object.fromEntries([...rows.works,...rows.materials].map(r=>[r.key,String(r.currentUnitPriceAMD??'')])));
+  assert.deepEqual(await totals(p),[summary.laborReferenceAMD,Number(summary.materialsKnownAMD),Number(summary.referenceTotalWithMaterialsAMD)]);
+  const from=section(p,'works').locator('input[placeholder^="от "]');assert.equal(await from.count(),1);assert.equal(await from.inputValue(),'');
+  const pipe=exact(p,'plumbing','Труба Ø20').locator('input');assert.equal(await pipe.inputValue(),'500');await pipe.fill('550');
+  const sewer=exact(p,'sewer','Гофра Ø110').locator('input');assert.equal(await sewer.inputValue(),'');await sewer.fill('0');
+  const work=section(p,'works').locator('input').first();await work.fill('6100');
+  const edited=await readPrices(p),expected=plumbingApplyQuotePrices(source,edited);
+  await section(p,'plumbing').locator('summary').click();await section(p,'works').locator('summary').click();
+  await p.click('[data-pw-reprice]');
+  assert.equal(await section(p,'plumbing').evaluate(x=>x.open),false);assert.equal(await section(p,'works').evaluate(x=>x.open),false);
+  assert.equal(await section(p,'sewer').evaluate(x=>x.open),true);assert.equal(await section(p,'heating').evaluate(x=>x.open),true);
+  assert.deepEqual(await readPrices(p),edited);
+  assert.deepEqual(await totals(p),['laborKnownAMD','materialsKnownAMD','knownTotalAMD'].map(k=>Number(expected.totals[k])));
+  console.log('COMPACT_ALL_MODES_PLUMBING_MOBILE_TOTALS',JSON.stringify({before:[summary.laborReferenceAMD,summary.materialsKnownAMD,summary.referenceTotalWithMaterialsAMD],after:expected.totals}));
+  if(process.env.COMPACT_RESULT_SCREENSHOT_DIR){await openSection(p,'works');await openSection(p,'plumbing');await p.locator('.combined-result').screenshot({path:process.env.COMPACT_RESULT_SCREENSHOT_DIR+'/compact-unified-mobile.png'});await section(p,'works').locator('summary').click();await section(p,'plumbing').locator('summary').click();}
+  await p.selectOption('#estimatorLeadId',String(lead));await p.click('[data-estimator-bind]');await p.click('[data-act="estimate_create"] button');
+  assert.equal(await p.locator('[data-combined-add]').count(),0);
+  await p.click('[data-pw-add]');await p.locator('#pwPriceEditor').waitFor({state:'detached'});
+  const response=p.waitForResponse(r=>r.url().endsWith('/api/estimates/save'));
+  await p.click('#estimateDraftEditor button[type=submit]');const saved=await response;assert.equal(saved.status(),200,(await saved.json()).error);
+  savedId=saved.request().postDataJSON().payload.estimateId;
+  savedHistory=await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[savedId]);
+  const snap=savedHistory.at(-1).snapshot;
+  assert.equal(snap.calculationBatches.length,1);assert.equal(snap.calculationBatches[0].mode,'BATCH');
+  assert.deepEqual(snap.calculationBatches[0].inputSnapshot.quotePrices,edited);
+  const comparable=l=>({kind:l.kind,description:l.description,quantity:String(l.quantity),unit:l.unit,unitPriceAMD:l.unitPriceAMD===''||l.unitPriceAMD===null?null:String(l.unitPriceAMD),sourceAction:l.sourceAction??l.calculation?.sourceAction});
+  assert.deepEqual(snap.lines.map(comparable),expected.lines.map(comparable));
+  const read=await request('/api/estimates?leadId='+lead);assert.equal(read.status,200);assert.deepEqual(read.body.lines.map(comparable),expected.lines.map(comparable));
+  await c.close();
+  console.log('COMPACT_ALL_MODES_PLUMBING_NATIVE_BATCH_WRITER_READBACK_PASS');
+  const desktop=await open({width:1280,height:800}),p2=desktop.p;
+  await fixture(p2);await layout(p2,'pwPriceEditor');
+  assert.deepEqual(await totals(p2),[summary.laborReferenceAMD,Number(summary.materialsKnownAMD),Number(summary.referenceTotalWithMaterialsAMD)]);
+  const rate=exact(p2,'plumbing','Труба Ø20').locator('input');await rate.fill('600');await section(p2,'plumbing').locator('summary').click();await p2.click('[data-pw-reprice]');
+  assert.equal(await section(p2,'plumbing').evaluate(x=>x.open),false);assert.equal(await rate.inputValue(),'600');
+  assert.equal(await section(p2,'heating').evaluate(x=>x.open),true);
+  if(process.env.COMPACT_RESULT_SCREENSHOT_DIR){await openSection(p2,'plumbing');await p2.locator('.combined-result').screenshot({path:process.env.COMPACT_RESULT_SCREENSHOT_DIR+'/compact-unified-desktop.png'});}
+  console.log('COMPACT_ALL_MODES_PLUMBING_DESKTOP_FOLDED_REPRICE_PASS');
+  // Minimal smoke of the other actual paths after extracting shared renderer.
+  const newQuote=async()=>{p2.once('dialog',dialog=>dialog.accept());await p2.click('[data-pw-new]');await p2.locator('#pwSelect').waitFor();};
+  await newQuote();await p2.click('[data-pw-domain="heating"]');await p2.check('[data-heat-row-pick="COLLECTOR"] [data-heat-pick]');await p2.click('[data-pw-next]');await p2.click('[data-pw-calculate]');
+  await layout(p2,'combinedQuoteEditor');assert.ok(await section(p2,'works').locator('.combined-result-row').count()>0);assert.ok(await section(p2,'heating').locator('.combined-result-row').count()>0);assert.equal(await section(p2,'sewer').locator('.combined-result-row').count(),0);assert.equal(await section(p2,'plumbing').locator('.combined-result-row').count(),0);
+  console.log('COMPACT_ALL_MODES_HEATING_ONLY_PASS');
+  await newQuote();await p2.check('[data-pw-pick="WC"]');await p2.click('[data-pw-domain="heating"]');await p2.check('[data-heat-row-pick="COLLECTOR"] [data-heat-pick]');await p2.click('[data-pw-next]');await p2.click('[data-pw-calculate]');await layout(p2,'combinedQuoteEditor');
+  for(const key of ['works','sewer','plumbing','heating'])assert.ok(await section(p2,key).locator('.combined-result-row').count()>0,key);
+  console.log('COMPACT_ALL_MODES_MIXED_PASS');
+  await newQuote();await p2.click('[data-magistrals] summary');await p2.click('[data-mag-load]');await p2.locator('[data-mag-material]').waitFor();
+  await p2.selectOption('[data-mag-system]','SEWER');await p2.selectOption('[data-mag-material]',sewerPipes.find(x=>x.name.endsWith('Ø110')).material_id);await p2.fill('[data-mag-length]','3');await p2.fill('[data-mag-price]','100');await p2.click('[data-mag-add]');await p2.click('[data-pw-next]');await p2.click('[data-pw-calculate]');await layout(p2,'combinedQuoteEditor');
+  assert.equal(await section(p2,'works').locator('.combined-result-row').count(),1);assert.equal(await exact(p2,'sewer','Труба канализационная Ø110').count(),1);assert.equal(await section(p2,'plumbing').locator('.combined-result-row').count(),0);assert.equal(await section(p2,'heating').locator('.combined-result-row').count(),0);
+  console.log('COMPACT_ALL_MODES_MAINS_ONLY_PASS');
+  await desktop.c.close();
+  assert.deepEqual(await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[estimateId]),oldHistory);
+  assert.deepEqual(await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[savedId]),savedHistory);
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();}
+}

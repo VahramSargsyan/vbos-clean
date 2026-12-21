@@ -400,7 +400,7 @@ const resultSystem=system=>{
 };
 const recipeResultSystem=section=>/^Канализация(?: Ø\d+)?$/.test(section??'')?'sewer':
  /^Вода(?: Ø\d+)?$/.test(section??'')?'plumbing':resultSystem(section);
-function combinedMaterialSections(materials,lines,snapshot,magistrals,cardCatalog,plumbingGroups){
+function resultMaterialEvidence(lines,snapshot,magistrals,cardCatalog,plumbingGroups,keyForLine){
  const items=snapshot?.items??[],index=new Map(items.map(x=>[x.material_id,x]));
  const cards=new Map(cardCatalog.map(x=>[x.cardKey,x])),counts=new Map(plumbingGroups.map(x=>[x.cardKey,x.quantity]));
  const routeUse=new Map(),use=new Map();
@@ -419,7 +419,7 @@ function combinedMaterialSections(materials,lines,snapshot,magistrals,cardCatalo
   if(l.kind!=='MATERIAL')continue;
   const manual=l.sourceAction==='EXTRA_MATERIALS',item=!manual&&index.get(l.materialId)?.base_unit===l.unit?index.get(l.materialId):null;
   const raw=String(l.description??''),name=raw.includes(' · ')?raw.slice(raw.indexOf(' · ')+3):raw;
-  const key=item?'ID:'+item.material_id:JSON.stringify(['plumbing',manual?'MANUAL':'UNRESOLVED',name,l.unit]);
+  const key=keyForLine(l,item,manual,name);
   const route=l.sourceAction==='MAGISTRAL_MATERIAL'&&item&&routeUse.get(item.material_id);
   if(route?.size){for(const section of route)add(use,key,section);continue;}
   let section='';
@@ -431,31 +431,81 @@ function combinedMaterialSections(materials,lines,snapshot,magistrals,cardCatalo
   }
   add(use,key,section||resultSystem(item?.system_code));
  }
+ return use;
+}
+function resultMaterialSection(evidence){
+ if(evidence.has('sewer')&&evidence.size===1)return {section:'sewer'};
+ if(evidence.has('plumbing')&&evidence.has('heating')&&!evidence.has('sewer')&&!evidence.has(''))return {section:'plumbing',warning:'Общее для сантехники и отопления'};
+ if(evidence.size===1&&evidence.has('heating'))return {section:'heating'};
+ if(evidence.size===1&&evidence.has('plumbing'))return {section:'plumbing'};
+ return {section:'plumbing',warning:'Назначение не подтверждено'};
+}
+function combinedMaterialSections(materials,lines,snapshot,magistrals,cardCatalog,plumbingGroups){
+ const use=resultMaterialEvidence(lines,snapshot,magistrals,cardCatalog,plumbingGroups,(l,item,manual,name)=>item?'ID:'+item.material_id:JSON.stringify(['plumbing',manual?'MANUAL':'UNRESOLVED',name,l.unit]));
  return materials.map(r=>{
   const evidence=new Set(use.get(r.quoteKey)??[]);
   if(Number(r.heatingQuantity)>0)evidence.add('heating');
-  if(evidence.has('sewer')&&evidence.size===1)return {section:'sewer'};
-  if(evidence.has('plumbing')&&evidence.has('heating')&&!evidence.has('sewer')&&!evidence.has(''))return {section:'plumbing',warning:'Общее для сантехники и отопления'};
-  if(evidence.size===1&&evidence.has('heating'))return {section:'heating'};
-  if(evidence.size===1&&evidence.has('plumbing'))return {section:'plumbing'};
-  return {section:'plumbing',warning:'Назначение не подтверждено'};
+  return resultMaterialSection(evidence);
  });
+}
+const resultGroups=()=>Object.fromEntries(COMBINED_RESULT_SECTIONS.map(([key])=>[key,[]]));
+function compactResultRow(r,{inputName,value='',placeholder='—',warnings=[],total='—',disabled=false}){
+ const notes=warnings.filter(Boolean);
+ return '<div class="plumbing-price-line combined-result-row"><div class="combined-result-name"><strong>'+esc(r.name)+'</strong>'+(notes.length?'<small class="combined-result-warning">'+esc(notes.join(' · '))+'</small>':'')+'</div><span class="combined-result-quantity">'+num(Number(r.quantity))+' '+esc(r.unit)+'</span><input aria-label="Цена AMD/ед.: '+esc(r.name)+'" name="'+esc(inputName)+'" type="text" inputmode="numeric" autocomplete="off" maxlength="10"'+(disabled?' disabled':'')+' value="'+esc(value??'')+'" placeholder="'+esc(placeholder)+'"><span class="combined-result-total" aria-label="Сумма: '+esc(total)+'">'+total+'</span></div>';
+}
+function compactResultSections(groups,openSections){
+ return COMBINED_RESULT_SECTIONS.map(([key,label])=>'<details class="plumbing-compact-result-card combined-result-section" data-combined-result-section="'+key+'"'+(openSections.includes(key)?' open':'')+'><summary><span class="plumbing-result-title"><strong>'+label+'</strong><small>'+groups[key].length+' поз.</small></span></summary><div class="plumbing-compact-detail combined-result-body">'+(groups[key].join('')||'<p class="muted small">Нет позиций.</p>')+'</div></details>').join('');
+}
+// The plumbing-only editor keeps its own W:/M: quote keys and per-card writer.
+// This adapter reads the existing rows/source lines, never converts to COMBINED_V1.
+export function plumbingGroupedQuoteEditorMarkup(result,rows,prices,materialKey,{snapshot=null,cardCatalog=[],priced=null,openSections=[]}={}){
+ const groups=resultGroups(),use=resultMaterialEvidence(result.lines,snapshot,[],cardCatalog,result.groups??[],materialKey);
+ const value=r=>Object.hasOwn(prices,r.key)?prices[r.key]:r.currentUnitPriceAMD??'';
+ const money=n=>num(Number(scaledMaterial(n)))+' AMD';
+ const sourceLines=priced?.lines??result.lines;
+ for(const [i,r] of rows.works.entries()){
+  const actual=materialPrice(sourceLines[r.index]?.unitPriceAMD),reference=materialPrice(r.referenceUnitPriceAMD);
+  const from=!priced&&r.priceMode==='FROM'&&reference!==null;
+  const showReference=!priced&&reference!==null;
+  const total=showReference?(from?'от ':'')+num(Math.round(Number(r.quantity)*Number(reference)))+' AMD':
+   actual===null?'—':money(materialMilli(r.quantity)*BigInt(actual));
+  const warnings=[from?'Требует подтверждения':'',showReference&&!from&&actual===null?'Справочная цена — не сохранена':'',actual===null&&!from?'Без цены':''];
+  groups.works.push(compactResultRow(r,{inputName:'pwWorkPrice_'+i,value:value(r),placeholder:from?'от '+reference:'—',warnings,total}));
+ }
+ // Aggregate only the already existing per-card source amounts for display.
+ // Editing/repricing continues to call plumbingApplyQuotePrices with native keys.
+ const amounts=new Map();
+ for(const l of sourceLines){
+  if(l.kind!=='MATERIAL')continue;
+  const key=materialKey(l),entry=amounts.get(key)??{amount:0n,known:0,missing:0,unresolved:false};
+  const price=materialPrice(l.unitPriceAMD);
+  if(price===null)entry.missing++;else{entry.amount+=materialMilli(l.quantity)*BigInt(price);entry.known++;}
+  if(!l.materialId&&l.sourceAction!=='EXTRA_MATERIALS')entry.unresolved=true;
+  amounts.set(key,entry);
+ }
+ for(const [i,r] of rows.materials.entries()){
+  const {section,warning}=resultMaterialSection(use.get(r.key)??new Set());
+  const amount=amounts.get(r.key)??{amount:0n,known:0,missing:1};
+  const warnings=[warning,amount.unresolved?'ID не подтверждён':'',amount.missing?(amount.known?'Не все количества оценены':'Без цены'):''];
+  groups[section].push(compactResultRow(r,{inputName:'pwMaterialPrice_'+i,value:value(r),warnings,total:amount.known?money(amount.amount):'—'}));
+ }
+ return '<p class="muted small">Справочные цены подставляются для связанных материалов. Цена — AMD/ед.; пустая цена не равна нулю. Изменения только для текущей сметы. Цены «от» нужно указать вручную.</p><form id="pwPriceEditor">'+compactResultSections(groups,openSections)+'<p class="error" role="alert" data-pw-price-error hidden></p><button class="primary wide" type="button" data-pw-reprice>Пересчитать по моим ценам</button></form>';
 }
 export function combinedQuoteEditorMarkup(heat,lines=[],snapshot=null,prices={},transferReady=false,{magistrals=[],cardCatalog=[],plumbingGroups=[],openSections=[]}={}){
  const rows=combinedQuoteRows(heat,lines,snapshot),q=applyCombinedQuotePrices(rows,prices);
  const pending=q.works.filter(r=>r.priceMode==='FROM'&&r.unitPriceAMD===null&&r.referenceUnitPriceAMD!==null&&!Object.hasOwn(prices,r.key));
  const pendingKeys=new Set(pending.map(r=>r.key));
  const preview=applyCombinedQuotePrices(rows,{...prices,...Object.fromEntries(pending.map(r=>[r.key,r.referenceUnitPriceAMD]))});
- const groups=Object.fromEntries(COMBINED_RESULT_SECTIONS.map(([key])=>[key,[]]));
+ const groups=resultGroups();
  const row=(r,i,warning='')=>{
   const from=pendingKeys.has(r.key),baxi=isPendingBaxiMaterial(r);
   const warnings=[warning,r.priceConflict?'Конфликт цен':'',r.domain==='material'&&!r.materialId&&!r.manual?(baxi?'BAXI: без цены':'ID не подтверждён'):'',from?'Требует подтверждения':r.unitPriceAMD===null&&!baxi?'Без цены':''].filter(Boolean);
   const total=r.totalAMD===null?(from?'от '+num(Number(r.quantity)*Number(r.referenceUnitPriceAMD))+' AMD':'—'):num(Number(r.totalAMD))+' AMD';
-  return '<div class="plumbing-price-line combined-result-row"><div class="combined-result-name"><strong>'+esc(r.name)+'</strong>'+(warnings.length?'<small class="combined-result-warning">'+esc(warnings.join(' · '))+'</small>':'')+'</div><span class="combined-result-quantity">'+num(Number(r.quantity))+' '+esc(r.unit)+'</span><input aria-label="Цена AMD/ед.: '+esc(r.name)+'" name="combinedPrice_'+i+'" type="text" inputmode="numeric" autocomplete="off" maxlength="10"'+(baxi?' disabled':'')+' value="'+esc(r.unitPriceAMD??'')+'" placeholder="'+(from?'от '+esc(r.referenceUnitPriceAMD):'—')+'"><span class="combined-result-total" aria-label="Сумма: '+esc(total)+'">'+total+'</span></div>';
+  return compactResultRow(r,{inputName:'combinedPrice_'+i,value:r.unitPriceAMD,placeholder:from?'от '+r.referenceUnitPriceAMD:'—',warnings,total,disabled:baxi});
  };
  q.works.forEach((r,i)=>groups.works.push(row(r,i)));
  const sectionsByMaterial=combinedMaterialSections(q.materials,lines,snapshot,magistrals,cardCatalog,plumbingGroups);
  q.materials.forEach((r,i)=>{const {section,warning}=sectionsByMaterial[i];groups[section].push(row(r,i+q.works.length,warning));});
- const sections=COMBINED_RESULT_SECTIONS.map(([key,label])=>'<details class="plumbing-compact-result-card combined-result-section" data-combined-result-section="'+key+'"'+(openSections.includes(key)?' open':'')+'><summary><span class="plumbing-result-title"><strong>'+label+'</strong><small>'+groups[key].length+' поз.</small></span></summary><div class="plumbing-compact-detail combined-result-body">'+(groups[key].join('')||'<p class="muted small">Нет позиций.</p>')+'</div></details>').join('');
+ const sections=compactResultSections(groups,openSections);
  return '<section class="plumbing-special-fields combined-result" aria-label="Общая смета · предварительно"><h3>Общий предварительный итог</h3><div class="plumbing-summary-grid"><div class="plumbing-summary-box"><span>Работы</span><strong>'+num(Number(preview.knownLaborAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Материалы</span><strong>'+num(Number(q.knownMaterialsAMD))+' AMD</strong></div><div class="plumbing-summary-box"><span>Известный итог</span><strong>'+num(Number(preview.knownTotalAMD))+' AMD</strong></div></div><p class="muted small">Без цены: '+preview.unpriced+' · минимальных цен требуют подтверждения: '+pending.length+' · материалов без подтверждённого ID: '+q.unresolved+'. Цена — AMD/ед.; пустая цена не равна нулю. Изменения только для текущей сметы.</p><form id="combinedQuoteEditor">'+(pending.length?'<p class="muted small">Предварительный итог включает цены «от». Без подтверждения они останутся пустыми в сохранённой смете. Подтверждённый итог сейчас: '+num(Number(q.knownTotalAMD))+' AMD.</p><label class="plumbing-choice"><input type="checkbox" name="confirmFromPrices">Подтверждаю справочные минимальные цены для этой сметы</label>':'')+sections+'<p class="error" data-combined-quote-error role="alert" hidden></p><button type="button" class="primary wide" data-combined-reprice>Пересчитать по моим ценам</button></form>'+(transferReady?'<p class="muted small">Перенос доступен в черновик после проверки идентификаторов. Два ожидающих подтверждения материала BAXI можно сохранить без цены; остальные неподтверждённые материалы блокируют перенос.</p>':'<p class="error" role="status">Перенос и сохранение комбинированного расчёта ещё недоступны.</p>')+'</section>';
 }

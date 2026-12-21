@@ -311,7 +311,7 @@ for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиат�
   ["Американка 20×20 ППР–ВР гайковая","0027","Американка Ø20","шт"],
   ["Американка 25×25 ППР–ВР гайковая","0030","Американка 25 25 ППР ВР","шт"]
  ];
- if(process.env.MAGISTRALS_ONLY==='1')bindings.push(
+ if(process.env.MAGISTRALS_ONLY==='1'||process.env.COMPACT_ALL_MODES_ONLY==='1')bindings.push(
   ['Угольник Ø50 90°','0012','Угольник Ø50 90°','шт'],
   ['Угольник Ø50 45°','0013','Угольник Ø50 45°','шт'],
   ['Угольник Ø110 45°','0028','Угольник Ø110 45°','шт'],
@@ -332,7 +332,11 @@ for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиат�
  const materials=await importPacket('materials',JSON.parse(read('docs/product/heating-v1/materials-create-candidate.json')),22,'public.mvp_material_identities','material_id');
  const newServices=await importPacket('services',JSON.parse(read('docs/product/heating-v1/services-create-candidate.json')),2,'public.mvp_services_catalog','service_id');
  console.log('RECOVERY_SAME_DB_EXACT_22_MATERIAL_2_SERVICE_HTTP_IMPORT_PASS');
- if(process.env.MAGISTRALS_ONLY==='1'){
+ if(process.env.COMPACT_ALL_MODES_ONLY==='1'){
+  const {qualifyCompactAllModes}=await import('./estimator-magistrals.browser.mjs');
+  const sewerPipes=await importPacket('materials',JSON.parse(read('docs/product/magistrals-v1/materials-create-candidate.json')),2,'public.mvp_material_identities','material_id');
+  await qualifyCompactAllModes({db,q,request,base,migration,sewerPipes,estimateId});
+ }else if(process.env.MAGISTRALS_ONLY==='1'){
   const {qualifyMagistrals}=await import('./estimator-magistrals.browser.mjs');
   const sewerPipes=await importPacket('materials',JSON.parse(read('docs/product/magistrals-v1/materials-create-candidate.json')),2,'public.mvp_material_identities','material_id');
   assert.deepEqual(sewerPipes.map(x=>x.name).sort(),['Труба канализационная Ø110','Труба канализационная Ø50']);

@@ -7,6 +7,7 @@ import {
  summarizePlumbingEstimateBatch
 } from '../public/estimate-plumbing.mjs';
 
+import {plumbingResultEditorMarkup} from '../public/estimate-material-pricing.mjs';
 const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 const quantityHelper=ui.slice(ui.indexOf('function plumbingDisplayQuantity('),ui.indexOf('function plumbingCalculatorView(){'));
 const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
@@ -95,22 +96,22 @@ test('invalid/suspicious unit price and foreign quote key fail closed without ch
  assert.throws(()=>plumbingApplyQuotePrices(src,[]),/QUOTE_PRICES_INVALID/);
  assert.equal(JSON.stringify(src),before);
 });
-test('actual price editor markup stays inside collapsed summary, no automatic source-price writes',()=>{
+test('actual price editor markup uses four collapsed sections and original input names, no automatic source-price writes',()=>{
  const start=ui.indexOf('function plumbingPriceEditorMarkup(result){');
  const end=ui.indexOf('function plumbingCaptureQuotePrices(){',start);
  assert.ok(start>=0&&end>start);
- const result=demo(),mod={plumbingQuoteRows,plumbingApplyQuotePrices};
+ const result=demo(),mod={plumbingQuoteRows,plumbingApplyQuotePrices,plumbingResultEditorMarkup};
  const html=runInNewContext(quantityHelper+ui.slice(start,end)+'\nplumbingPriceEditorMarkup(result);',{
   result,plumbingWizard:{quotePrices:{},pricedResult:null},
   plumbingUI:{module:mod},esc:escape,estimateAMD:x=>String(x)+' AMD'
  });
- assert.match(html,/details class="plumbing-price-editor"/);
- assert.doesNotMatch(html,/plumbing-price-editor" open/);
- assert.match(html,/Цена материала, AMD\/ед./);
- assert.match(html,/Цена работы, AMD\/ед./);
+ assert.deepEqual([...html.matchAll(/data-combined-result-section="([^"]+)"/g)].map(x=>x[1]),['works','sewer','plumbing','heating']);
+ assert.doesNotMatch(html,/data-combined-result-section="[^"]+" open|plumbing-price-editor/);
+ assert.match(html,/name="pwMaterialPrice_0"/);
+ assert.match(html,/name="pwWorkPrice_0"/);
  assert.match(html,/Пересчитать по моим ценам/);
- assert.match(html,/Фактические закупочные цены отсутствуют/);
- assert.match(css,/\.plumbing-price-editor>summary/);
+ assert.match(html,/пустая цена не равна нулю/);
+ assert.match(css,/\.combined-result-section>summary/);
 });
 test('price capture applies only owner quote inputs; result transfer uses verified lines and existing guarded Save',()=>{
  const start=ui.indexOf('function plumbingCaptureQuotePrices(){');
@@ -120,11 +121,13 @@ test('price capture applies only owner quote inputs; result transfer uses verifi
  rows.works.forEach((r,i)=>fields.set('pwWorkPrice_'+i,{value:String(3000+i)}));
  rows.materials.forEach((r,i)=>fields.set('pwMaterialPrice_'+i,{value:String(150+i)}));
  const ctx={
-  $:selector=>selector==='#pwPriceEditor'?{elements:{namedItem:key=>fields.get(key)||null}}:null,
+  $:selector=>selector==='#pwPriceEditor'?{elements:{namedItem:key=>fields.get(key)||null},querySelectorAll:()=>[{dataset:{combinedResultSection:'sewer'}}]}:null,
   plumbingUI:{module:{plumbingQuoteRows,plumbingApplyQuotePrices}},
   plumbingWizard:{preview:src,quotePrices:{},pricedResult:null}
  };
- const priced=runInNewContext(ui.slice(start,end)+'\nplumbingCaptureQuotePrices();',ctx);
+ const capture=ui.slice(ui.indexOf('function captureCombinedResultOpen('),ui.indexOf('function estimatorSaveVisibleWizard('));
+ const priced=runInNewContext(capture+ui.slice(start,end)+'\nplumbingCaptureQuotePrices();',ctx);
+ assert.equal(ctx.plumbingWizard.combinedResultOpen.join(','),'sewer');
  assert.equal(priced.totals.pricingComplete,true);
  assert.ok(ctx.plumbingWizard.pricedResult?.ownerQuoteOnly);
  assert.match(ui,/const verified=plumbingCaptureQuotePrices\(\);/);
@@ -175,4 +178,34 @@ test('new linked material reference prices populate estimates, manual override w
  const overridden=plumbingApplyQuotePrices(result,{[key]:'700'});assert.equal(overridden.lines.find(x=>x.materialId===id).unitPriceAMD,'700');assert.equal(row.unitPriceAMD,'600');
  const newer=calculatePlumbingEstimateBatch({...input,cardCatalog:catalog,materialQuotePrices:{[id]:{unit:m.unit,priceAMD:'800',revision:2}}});assert.equal(newer.lines.find(x=>x.materialId===id).unitPriceAMD,'800');assert.equal(row.unitPriceAMD,'600');
  const wrong=calculatePlumbingEstimateBatch({...input,cardCatalog:catalog,materialQuotePrices:{[id]:{unit:'wrong',priceAMD:'800'}}});assert.equal(wrong.lines.find(x=>x.materialId===id).unitPriceAMD,'');
+});
+
+test('plumbing-only grouped editor uses source references and catalog IDs, retaining exact native pricing keys',()=>{
+ const line=(name,id,quantity='1.000',price='',cardKey='WC',sourceAction='NODE_CARD_MATERIAL')=>({kind:'MATERIAL',description:name,materialId:id,quantity,unit:'шт',unitPriceAMD:price,cardKey,sourceAction});
+ const works=[{kind:'WORK',description:'Монтаж',quantity:'1.000',unit:'шт',unitPriceAMD:'',suggestedUnitPriceAMD:'100',priceMode:'FROM'},{kind:'WORK',description:'Вода',quantity:'2.000',unit:'шт',unitPriceAMD:'0',suggestedUnitPriceAMD:'0',priceMode:'OWNER_ENTERED'}];
+ const lines=[...works,line('WC · Фитинг','MAT-2026-0001','1.000','40'),line('WC · Фитинг','MAT-2026-0002','2.000','20'),
+  line('WC · Труба канализационная?',null),line('WC · Неизвестный отвод',null),
+  line('Доп. материалы',null,'1.000','10','SPECIAL:EXTRA_MATERIALS','EXTRA_MATERIALS')];
+ const result={materialReferencePricing:true,groups:[{cardKey:'WC',quantity:1,lines:lines.slice(0,-1)},{cardKey:'SPECIAL:EXTRA_MATERIALS',quantity:1,lines:lines.slice(-1)}],lines};
+ const snapshot={items:[{material_id:'MAT-2026-0001',name:'Фитинг',base_unit:'шт',status:'active'},
+  {material_id:'MAT-2026-0002',name:'Фитинг',base_unit:'шт',status:'active',system_code:'WATER'}]};
+ const cardCatalog=[{cardKey:'WC',materials:[{name:'Фитинг',unit:'шт',quantity:'1',canonicalMaterialId:'MAT-2026-0001',section:'Канализация Ø50'},
+  {name:'Фитинг',unit:'шт',quantity:'2',canonicalMaterialId:'MAT-2026-0002'}, {name:'Неизвестный отвод',unit:'шт',quantity:'1',section:'Канализация'}]}];
+ return import('../public/estimate-material-pricing.mjs').then(mod=>{
+  const original=structuredClone(result),rows=mod.plumbingQuoteRows(result);
+  const edits={'W:0':'111','W:1':'0','M:ID:MAT-2026-0001|шт':'50','M:ID:MAT-2026-0002|шт':'0'};
+  const priced=mod.plumbingApplyQuotePrices(result,edits);
+  const markup=mod.plumbingResultEditorMarkup(result,edits,{snapshot,cardCatalog,priced,openSections:['sewer']});
+  const sections=Object.fromEntries([...markup.matchAll(/data-combined-result-section="([^"]+)"([^>]*)>(.*?)<\/details>/gs)].map(([,key,attrs,body])=>[key,{attrs,body}]));
+  const indices=(key,kind)=>[...sections[key].body.matchAll(new RegExp('name="pw'+kind+'Price_(\\d+)"','g'))].map(x=>Number(x[1]));
+  assert.deepEqual(indices('works','Work'),[0,1]);
+  assert.deepEqual(indices('sewer','Material'),[0,3]);assert.match(sections.sewer.body,/Неизвестный отвод.*ID не подтверждён/);
+  assert.deepEqual(indices('plumbing','Material'),[1,2,4]);assert.match(sections.plumbing.body,/Труба канализационная\?.*Назначение не подтверждено/);
+  assert.match(sections.plumbing.body,/Доп. материалы.*Назначение не подтверждено/);
+  assert.match(sections.heating.body,/Нет позиций/);
+  assert.match(sections.sewer.attrs,/open/);assert.doesNotMatch(sections.plumbing.attrs,/open/);
+  assert.deepEqual(Object.keys(sections).flatMap(k=>indices(k,'Material')).sort((a,b)=>a-b),rows.materials.map((_,i)=>i));
+  assert.equal(priced.totals.knownTotalAMD,'171.000');assert.equal(priced.lines[3].unitPriceAMD,'0');assert.equal(priced.lines[4].unitPriceAMD,'');
+  assert.deepEqual(result,original);
+ });
 });

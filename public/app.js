@@ -750,36 +750,8 @@ function plumbingShowStepError(error){
 
 function plumbingPriceEditorMarkup(result){
  const mod=plumbingUI.module,w=plumbingWizard;
- const rows=mod.plumbingQuoteRows(result),prices=w.quotePrices||{};
- const sourceValue=(key,fallback='')=>Object.hasOwn(prices,key)?prices[key]:fallback;
- const input=(name,value,caption)=>
-  '<label>'+esc(caption)+'<input name="'+name+'" type="text" inputmode="numeric" autocomplete="off" '+
-  'placeholder="Цена AMD/ед." maxlength="10" value="'+esc(value)+'"></label>';
- const works=rows.works.map((r,i)=>
-  '<div class="plumbing-price-line"><div><strong>'+esc(r.name)+'</strong>'+
-  '<small>'+esc(plumbingDisplayQuantity(r.quantity))+' '+esc(r.unit)+(r.referenceUnitPriceAMD===null?' · нет справочной цены':
-   ' · справочно '+estimateAMD(r.referenceUnitPriceAMD)+(r.priceMode==='FROM'?' (от)':''))+
-  '</small></div>'+input('pwWorkPrice_'+i,sourceValue(r.key,r.currentUnitPriceAMD),'Цена работы, AMD/ед.')+'</div>').join('');
- const mats=rows.materials.map((r,i)=>
-  '<div class="plumbing-price-line"><div><strong>'+esc(r.name)+'</strong>'+
-  '<small>'+esc(plumbingDisplayQuantity(r.quantity))+' '+esc(r.unit)+'</small></div>'+
-  input('pwMaterialPrice_'+i,sourceValue(r.key,r.currentUnitPriceAMD??''),'Цена материала, AMD/ед.')+'</div>').join('');
- const priced=w.pricedResult;
- const priceStatus=priced?
-  '<div class="plumbing-priced-status" role="status"><strong>'+
-   (priced.totals.pricingComplete?'Все позиции оценены':'Оценено '+priced.totals.pricedCount+' из '+priced.totals.lineCount)+
-   '</strong> · '+estimateAMD(priced.totals.knownTotalAMD)+
-   (priced.totals.unpricedCount?' · Без цены: '+priced.totals.unpricedCount:'')+'</div>':'';
- return '<details class="plumbing-price-editor"'+(priced?' open':'')+'>'+
-  '<summary><strong>Указать цены работ и материалов</strong><span class="muted small">Для этой сметы · AMD</span></summary>'+
-  '<div class="plumbing-price-body"><p class="muted small">Фактические закупочные цены отсутствуют в исходной базе. '+
-  'Справочные цены подставляются для связанных материалов. Можно изменить цену только для этой сметы. Пустая цена означает «не оценено», не ноль. '+
-  'Одна цена одинакового материала действует на все выбранные карточки только в этом расчёте.</p>'+
-  '<form id="pwPriceEditor"><h3>Работы</h3>'+works+'<h3>Материалы</h3>'+
-   (mats||'<p class="muted small">Нет материалов с готовым рецептом.</p>')+
-   '<p class="error" role="alert" data-pw-price-error hidden></p>'+
-   '<button class="primary wide" type="button" data-pw-reprice>Пересчитать по моим ценам</button></form>'+priceStatus+
-   '</div></details>';
+ return mod.plumbingResultEditorMarkup(result,w.quotePrices??{},{snapshot:w.plumbingResultMaterialSnapshot??null,
+  cardCatalog:w.combinedResultCardCatalog??[],priced:w.pricedResult,openSections:w.combinedResultOpen??[]});
 }
 function plumbingCaptureQuotePrices(){
  const f=$('#pwPriceEditor'),mod=plumbingUI.module,result=plumbingWizard.preview;
@@ -797,7 +769,7 @@ function plumbingCaptureQuotePrices(){
  }
  const priced=mod.plumbingApplyQuotePrices(result,prices);
  plumbingWizard.quotePrices=prices;
- plumbingWizard.pricedResult=priced;
+ plumbingWizard.pricedResult=priced;captureCombinedResultOpen(f);
  return priced;
 }
 function plumbingPriceError(error){
@@ -904,33 +876,6 @@ function plumbingWizardMarkup(){
   '<div class="plumbing-summary-box"><span>Работы</span><strong>'+amount(priced?priced.totals.laborKnownAMD:compact.laborReferenceAMD)+'</strong></div>'+
   '<div class="plumbing-summary-box"><span>'+(result.materialReferencePricing?'Материалы':'Доп. материалы')+'</span><strong>'+amount(priced?priced.totals.materialsKnownAMD:result.materialReferencePricing?compact.materialsKnownAMD:compact.extraMaterialsAMD)+'</strong></div>'+
   '<div class="plumbing-summary-box"><span>'+(heat?'Итого сантехника':'Итого')+'</span><strong>'+amount(priced?priced.totals.knownTotalAMD:result.materialReferencePricing?compact.referenceTotalWithMaterialsAMD:compact.referenceTotalAMD)+'</strong></div></div>';
- const materialRows=compact.materials.map(m=>
-  '<div class="plumbing-material-row"><span>'+esc(m.name)+'</span><strong>'+
-  esc(plumbingDisplayQuantity(m.quantity))+' '+esc(m.unit)+(result.materialReferencePricing?' · '+(m.unitPriceAMD==null?'без цены':amount(m.unitPriceAMD)+'/ед.'):'')+'</strong></div>').join('');
- const materialList='<details class="plumbing-materials-summary"><summary><span>Материалы из карточек</span>'+
-  '<strong>'+compact.materialPositions+' поз.</strong></summary>'+
-  '<div class="plumbing-materials-body">'+(materialRows||'<p class="muted small">Нет готового рецепта материалов.</p>')+
-  '<p class="muted small">'+(result.materialReferencePricing?'Цены из справочника; длины трасс пока неизвестны.':'Это количество по узлам; цены и длины трасс пока неизвестны.')+'</p></div></details>';
- const groupCards=result.groups.map((group,i)=>{
-  const snapshot=compact.groups[i],rows=(group.lines||[]).map(line=>
-   '<div class="plumbing-result-detail-row"><span>'+esc(line.description)+'</span>'+
-   '<span>'+esc(plumbingDisplayQuantity(line.quantity))+' '+esc(line.unit)+'</span>'+
-   '<span>'+(line.suggestedUnitPriceAMD===null?'Цена не указана':
-    amount(line.suggestedUnitPriceAMD)+(line.priceMode==='FROM'?' · от':''))+'</span></div>').join('');
-  return '<details class="plumbing-compact-result-card"><summary>'+
-   '<span class="plumbing-result-title"><strong>'+esc(group.displayName)+' × '+esc(plumbingDisplayQuantity(group.quantity))+'</strong>'+
-   '<small>Нажми, чтобы посмотреть подробно</small></span>'+
-   '<strong class="plumbing-result-price">'+
-   (group.cardKey==='SPECIAL:EXTRA_MATERIALS'?
-     amount(priced?priced.groupMaterialKnownAMD[i]:snapshot.referenceMaterialsAMD):
-     (priced?
-      (priced.groupWorkKnownAMD[i]==='0.000'&&priced.groupUnpricedCount[i]?'Не оценено':
-       amount(priced.groupWorkKnownAMD[i])+(priced.groupUnpricedCount[i]?' *':'')):
-      (snapshot.referenceWorkAMD===0&&snapshot.unpricedWorkLines?'Не оценено':
-       amount(result.materialReferencePricing?snapshot.referenceCombinedAMD:snapshot.referenceWorkAMD)+(snapshot.unpricedWorkLines?' *':''))))+
-   '</strong></summary>'+
-   '<div class="plumbing-compact-detail">'+rows+'</div></details>';
- }).join('');
  const existingLines=estimateUI.editor?.lines?.length||0;
  const transferBlocked=existingLines+result.lines.length>500;
  const requiresDraft=!(estimateUI.result?.estimate?.status==='draft'&&estimateUI.editor);
@@ -948,7 +893,7 @@ function plumbingWizardMarkup(){
   (result.materialReferencePricing?'Материалы по справочным ценам включены. Без цены: '+compact.materialMissing+' строк; они не включены в итог.':'Материалы без подтверждённых закупочных цен в итог не включены.')+'</p>';
  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+
   (heat&&combined?mod.combinedHeatingResultMarkup(heat,compact,priced,result.lines,w.heatMaterialSnapshot)+'<h3>Сантехника · детализация</h3>':'')+
-  totals+materialList+groupCards+plumbingPriceEditorMarkup(result)+disclaimer+
+  '<section class="plumbing-special-fields combined-result">'+totals+plumbingPriceEditorMarkup(result)+disclaimer+'</section>'+
   transferWarning+(!heat&&requiresDraft?'<p class="muted" role="status">Расчёт готов. Чтобы сохранить его, выбери лид и создай черновик сметы. Позиции пока не записаны в PostgreSQL.</p>':'')+
   '<p class="error" role="alert" data-pw-error hidden></p>'+
   '<div class="actions"><button type="button" data-pw-edit>← Изменить действия</button>'+
@@ -1446,6 +1391,7 @@ async function estimatorSubmitPrice(type,payload){
 }
 
 function captureCombinedResultOpen(form,w=plumbingWizard){
+ if(!form?.querySelectorAll)return;
  w.combinedResultOpen=[...form.querySelectorAll('details[data-combined-result-section][open]')].map(x=>x.dataset.combinedResultSection);
 }
 function estimatorSaveVisibleWizard(){
@@ -1471,7 +1417,7 @@ function estimatorSaveVisibleWizard(){
   const f=$('#pwPriceEditor'),rows=plumbingUI.module.plumbingQuoteRows(plumbingWizard.preview),values={};
   rows.works.forEach((row,i)=>{values[row.key]=String(f.elements.namedItem('pwWorkPrice_'+i)?.value??'').trim();});
   rows.materials.forEach((row,i)=>{values[row.key]=String(f.elements.namedItem('pwMaterialPrice_'+i)?.value??'').trim();});
-  plumbingWizard.quotePrices=values;plumbingWizard.pricedResult=null;
+  plumbingWizard.quotePrices=values;plumbingWizard.pricedResult=null;captureCombinedResultOpen(f);
  }
  estimateCaptureForm();
 }
@@ -3893,7 +3839,10 @@ $('#content').addEventListener('change',async e=>{
 });
 $('#content').addEventListener('toggle',e=>{
  const detail=e.target;
- if(detail.matches?.('details[data-combined-result-section]')&&detail.isConnected&&detail.closest('#combinedQuoteEditor')===$('#combinedQuoteEditor'))captureCombinedResultOpen(detail.closest('#combinedQuoteEditor'));
+ if(detail.matches?.('details[data-combined-result-section]')&&detail.isConnected){
+  const form=detail.closest('#combinedQuoteEditor,#pwPriceEditor');
+  if(form&&(form===$('#combinedQuoteEditor')||form===$('#pwPriceEditor')))captureCombinedResultOpen(form);
+ }
  if(detail.matches?.('details[data-crm-advanced]'))crmAdvancedOpen=detail.open;
  if(detail.matches?.('details[data-crm-legacy-archive]'))crmArchiveOpen=detail.open;
 },true);
@@ -4606,8 +4555,15 @@ $('#content').addEventListener('click',async e=>{
     estimateCaptureForm();w.preview=null;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();plumbingScrollToActiveStep();return;
    }
    if(button.disabled)return;plumbingCaptureConfig();button.disabled=true;let fresh;
-   let snapshot=null;
-   try{fresh=await api('/api/estimator/cards?materialPrices=1');if(fresh?.ready&&(w.magistrals?.length||plumbingUI.module.hasCombinedHeating?.(w.heatSelection)&&form?.querySelector('[name=pwMaterials]')?.checked))snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}finally{button.disabled=false;}
+   let snapshot=null,plumbingResultSnapshot=null;
+   try{
+    fresh=await api('/api/estimator/cards?materialPrices=1');
+    if(fresh?.ready&&(w.magistrals?.length||plumbingUI.module.hasCombinedHeating?.(w.heatSelection)&&form?.querySelector('[name=pwMaterials]')?.checked))snapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);
+    else if(fresh?.ready&&form?.querySelector('[name=pwMaterials]')?.checked){
+     try{plumbingResultSnapshot=await plumbingUI.module.loadCombinedMaterialSnapshot(api,fresh.materialQuotePrices);}
+     catch{/* Existing recipe evidence remains usable; missing purpose is shown explicitly. */}
+    }
+   }finally{button.disabled=false;}
    if(w!==plumbingWizard||w.step!==2||form!==$('#pwConfig'))return;
    if(!fresh?.ready||!Array.isArray(fresh.items)||!fresh.materialQuotePrices)throw Error('Справочник материалов не подтверждён.');
    estimatorCardState.items=fresh.items;estimatorCardState.heatingRecipes=fresh.heatingRecipes??[];estimatorCardState.loaded=true;
@@ -4624,7 +4580,7 @@ $('#content').addEventListener('click',async e=>{
    });
    const heat=plumbingUI.module.calculateCombinedHeating?.(w.heatSelection,w.heatConfig,w.tariff,w.includeMaterials,estimatorPricebookSnapshot(),fresh.heatingRecipes??[])??(w.magistrals?.length?plumbingUI.module.emptyHeatingProjection(w.tariff,estimatorPricebookSnapshot()):null);
    if(w.magistrals?.length)w.magistralCatalog=snapshot;
-   w.heatMaterialSnapshot=heat?snapshot:null;w.combinedResultCardCatalog=fresh.items;w.combinedQuotePrices={};
+   w.heatMaterialSnapshot=heat?snapshot:null;w.plumbingResultMaterialSnapshot=plumbingResultSnapshot;w.combinedResultCardCatalog=fresh.items;w.combinedQuotePrices={};
    estimateCaptureForm();w.preview=result;w.heatPreview=heat;w.quotePrices={};w.pricedResult=null;w.step=3;render();
    message('');plumbingScrollToActiveStep();
   }catch(err){plumbingShowStepError(err);}

@@ -7,6 +7,7 @@ import {
  plumbingQuoteRows,plumbingApplyQuotePrices,listPlumbingItems,plumbingStandardForCard
 } from '../public/estimate-plumbing.mjs';
 
+import {plumbingResultEditorMarkup} from '../public/estimate-material-pricing.mjs';
 const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 const legacy=readFileSync(new URL('./fixtures/legacy/EstimatorCalculationFlowPatch_v1_5_0.snippets.txt',import.meta.url),'utf8');
 const htmlEscape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -84,12 +85,14 @@ test('result is compact, shows named manual extra subtotal and reset; draft unch
  const result=demo();
  const ctx={plumbingUI:{module:moduleRef},plumbingWizard:{step:3,preview:result,
    pricedResult:null,quotePrices:{}},estimateUI:{editor:{lines:[]}},
-  plumbingPriceEditorMarkup:()=>'<details></details>',esc:htmlEscape,
+  plumbingPriceEditorMarkup:result=>plumbingResultEditorMarkup(result),esc:htmlEscape,
   estimateAMD:v=>String(v)+' AMD'};
  const markup=wizard(ctx);
- for(const value of ['Работы','Доп. материалы','Итого','Материалы из карточек',
+ for(const value of ['Работы','Доп. материалы','Итого','Материалы канализации','Материалы сантехники','Материалы отопления',
   'data-pw-new','data-pw-add','2500 AMD','32500 AMD'])assert.ok(markup.includes(value),value);
  assert.match(markup,/plumbing-compact-result-card/);
+ assert.doesNotMatch(markup,/Материалы из карточек/);
+ assert.match(markup,/Доп. материалы \(крепёж\).*Назначение не подтверждено/);
  assert.equal(result.committed,false);
 });
 

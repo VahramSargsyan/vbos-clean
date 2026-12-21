@@ -6,6 +6,7 @@ import {
  calculatePlumbingEstimateBatch, summarizePlumbingEstimateBatch, listPlumbingItems
 } from '../public/estimate-plumbing.mjs';
 
+import {plumbingResultEditorMarkup} from '../public/estimate-material-pricing.mjs';
 const ui=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 const quantityHelper=ui.slice(ui.indexOf('function plumbingDisplayQuantity('),ui.indexOf('function plumbingCalculatorView(){'));
 const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
@@ -55,7 +56,7 @@ test('materials aggregated into one expandable item count without inventing pric
  assert.ok(result.lines.filter(x=>x.kind==='MATERIAL').every(x=>x.unitPriceAMD===''));
 });
 
-test('real Estimator stage 3 renders legacy summary first, collapsed per-card rows and no draft totals at top',()=>{
+test('real Estimator stage 3 renders unchanged reference totals then four collapsed material/work sections',()=>{
  const result=demo();
  const start=ui.indexOf('function plumbingWizardMarkup(){');
  const end=ui.indexOf('function plumbingCaptureSelection(){',start);
@@ -64,18 +65,17 @@ test('real Estimator stage 3 renders legacy summary first, collapsed per-card ro
   plumbingUI:{module:{listPlumbingItems,summarizePlumbingEstimateBatch}},
   plumbingWizard:{step:3,preview:result},
   estimateUI:{editor:{lines:[]}},
-  plumbingPriceEditorMarkup:()=>'<details class="plumbing-price-editor"></details>',
+  plumbingPriceEditorMarkup:result=>plumbingResultEditorMarkup(result),
   esc:htmlEscape,estimateAMD:value=>String(value)+' AMD'
  });
- for(const title of ['Результат расчёта','Работы','Доп. материалы','Итого','Материалы из карточек','Ванна × 1','Водомер × 1'])
+ for(const title of ['Результат расчёта','Работы','Доп. материалы','Итого','Материалы канализации','Материалы сантехники','Материалы отопления','Ванна','Водомер'])
   assert.ok(markup.includes(title),title);
  assert.match(markup,/plumbing-summary-grid/);
- assert.match(markup,/plumbing-materials-summary/);
- assert.match(markup,/plumbing-compact-result-card/);
- assert.doesNotMatch(markup,/plumbing-compact-result-card" open/,'card details must begin collapsed');
+ assert.doesNotMatch(markup,/Материалы из карточек|plumbing-materials-summary|plumbing-price-editor/);
+ assert.equal([...markup.matchAll(/data-combined-result-section="([^"]+)"/g)].map(m=>m[1]).join(','),'works,sewer,plumbing,heating');
+ assert.doesNotMatch(markup,/data-combined-result-section="[^"]+" open/,'sections must begin collapsed');
  assert.doesNotMatch(markup,/Внутренняя смета · черновик/);
- assert.ok(markup.indexOf('plumbing-summary-grid')<markup.indexOf('plumbing-materials-summary'));
- assert.ok(markup.indexOf('plumbing-materials-summary')<markup.indexOf('plumbing-compact-result-card'));
+ assert.ok(markup.indexOf('plumbing-summary-grid')<markup.indexOf('data-combined-result-section'));
  assert.match(markup,/старым тарифам/);
  assert.match(markup,/не включены/);
 });

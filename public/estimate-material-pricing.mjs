@@ -1,3 +1,4 @@
+import {plumbingGroupedQuoteEditorMarkup} from './estimate-heating-view.mjs';
 import {magistralGroups,normalizeMagistrals} from './estimate-magistrals.mjs';
 import {LEGACY_PLUMBING_REFERENCE} from './estimate-plumbing.mjs';
 export * from './estimate-magistrals.mjs';
@@ -143,6 +144,12 @@ export function plumbingQuoteRows(result){
   key:x.key,name:x.name,unit:x.unit,quantity:quoteScaled(x.quantityMilli),
   currentUnitPriceAMD:x.currentUnitPriceAMD
  }))};
+}
+// Presentation adapter only. Keep actual plumbingQuoteRows key selection, price
+// capture and write path; legacy name/unit rows are not converted to combined rows.
+export function plumbingResultEditorMarkup(result,prices={},options={}){
+ const materialKey=result.materialReferencePricing?quoteMaterialKey:l=>'M:'+quoteMaterialName(l)+'|'+l.unit;
+ return plumbingGroupedQuoteEditorMarkup(result,plumbingQuoteRows(result),prices,materialKey,options);
 }
 export function plumbingApplyQuotePrices(result,rawPrices={}){
  if(!result?.materialReferencePricing)return baseApply(result,rawPrices);
