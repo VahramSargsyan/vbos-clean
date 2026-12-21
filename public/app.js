@@ -753,10 +753,8 @@ function plumbingPriceEditorMarkup(result){
  return mod.plumbingResultEditorMarkup(result,w.quotePrices??{},{snapshot:w.plumbingResultMaterialSnapshot??null,
   cardCatalog:w.combinedResultCardCatalog??[],priced:w.pricedResult,openSections:w.combinedResultOpen??[]});
 }
-function plumbingCaptureQuotePrices(){
- const f=$('#pwPriceEditor'),mod=plumbingUI.module,result=plumbingWizard.preview;
- if(!f||!result||!mod)throw Error('Редактор цен недоступен.');
- const rows=mod.plumbingQuoteRows(result),prices={};
+function readPlumbingQuotePrices(f,rows){
+ const prices={};
  for(const [i,r] of rows.works.entries()){
   const input=f.elements.namedItem('pwWorkPrice_'+i);
   if(!input)throw Error('Не найдена цена работы: '+r.name);
@@ -767,6 +765,12 @@ function plumbingCaptureQuotePrices(){
   if(!input)throw Error('Не найдена цена материала: '+r.name);
   prices[r.key]=String(input.value||'').trim();
  }
+ return prices;
+}
+function plumbingCaptureQuotePrices(){
+ const f=$('#pwPriceEditor'),mod=plumbingUI.module,result=plumbingWizard.preview;
+ if(!f||!result||!mod)throw Error('Редактор цен недоступен.');
+ const prices=readPlumbingQuotePrices(f,mod.plumbingQuoteRows(result));
  const priced=mod.plumbingApplyQuotePrices(result,prices);
  plumbingWizard.quotePrices=prices;
  plumbingWizard.pricedResult=priced;captureCombinedResultOpen(f);
@@ -4592,6 +4596,29 @@ $('#content').addEventListener('click',async e=>{
  if(e.target.closest('button[data-pw-new]')){
   if(!window.confirm('Новый расчёт? Текущий предпросмотр будет очищен. Сохранённая смета не изменится.'))return;
   estimateCaptureForm();plumbingWizard=plumbingNewWizard();templateUI.selected=null;render();plumbingScrollToActiveStep();return;
+ }
+ if(e.target.closest('button[data-est-client-export]')){
+  const w=plumbingWizard,mod=plumbingUI.module,combinedForm=$('#combinedQuoteEditor'),plumbingForm=$('#pwPriceEditor');
+  try{
+   if(w.step!==3||!mod)throw Error('Результат расчёта недоступен.');
+   let csv;
+   if(combinedForm&&w.heatPreview){
+    const lines=w.preview?.lines??[],snapshot=w.heatMaterialSnapshot??null;
+    const prices=mod.readCombinedQuotePrices(combinedForm,mod.combinedQuoteRows(w.heatPreview,lines,snapshot));
+    csv=mod.combinedClientEstimateCsv(w.heatPreview,lines,snapshot,prices,{magistrals:w.magistrals??[],cardCatalog:w.combinedResultCardCatalog??[],plumbingGroups:w.preview?.groups??[]});
+   }else if(plumbingForm&&w.preview&&!w.heatPreview){
+    const prices=readPlumbingQuotePrices(plumbingForm,mod.plumbingQuoteRows(w.preview));
+    csv=mod.plumbingClientEstimateCsv(w.preview,prices,{snapshot:w.plumbingResultMaterialSnapshot??null,cardCatalog:w.combinedResultCardCatalog??[]});
+   }else throw Error('Редактор цен недоступен.');
+   const blob=new Blob([csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+   a.href=url;a.download='smeta-dlya-klienta.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   const place=$('[data-combined-quote-error]')||$('[data-pw-price-error]');if(place)place.hidden=true;
+  }catch(err){
+   const place=$('[data-combined-quote-error]')||$('[data-pw-price-error]');
+   if(place){place.textContent='Экспорт не выполнен: '+String(err.message||err);place.hidden=false;place.scrollIntoView({block:'center'});}
+   else plumbingShowStepError(err);
+  }
+  return;
  }
  if(e.target.closest('button[data-combined-reprice]')){
   try{

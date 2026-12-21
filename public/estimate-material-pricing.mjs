@@ -1,11 +1,11 @@
-import {plumbingGroupedQuoteEditorMarkup} from './estimate-heating-view.mjs';
+import {plumbingGroupedQuoteEditorMarkup,plumbingGroupedClientEstimateCsv} from './estimate-heating-view.mjs';
 import {magistralGroups,normalizeMagistrals} from './estimate-magistrals.mjs';
 import {LEGACY_PLUMBING_REFERENCE} from './estimate-plumbing.mjs';
 export * from './estimate-magistrals.mjs';
 // Non-mutating pricing projection over frozen Estimator norms. Reference prices are not procurement facts.
 import {calculatePlumbingEstimateBatch as baseBatch,summarizePlumbingEstimateBatch as baseSummary,plumbingQuoteRows as baseRows,plumbingApplyQuotePrices as baseApply} from './estimate-plumbing.mjs';
 export * from './estimate-plumbing.mjs';
-export {emptyHeatingProjection,combinedHeatingSelectionMarkup,readCombinedHeatingSelection,hasCombinedHeating,combinedSelectionCount,combinedHeatingConfigMarkup,readCombinedHeatingConfig,calculateCombinedHeating,combinedHeatingResultMarkup,loadCombinedMaterialSnapshot,consolidateCombinedMaterials,combinedQuoteRows,applyCombinedQuotePrices,readCombinedQuotePrices,combinedQuoteEditorMarkup} from './estimate-heating-view.mjs';
+export {emptyHeatingProjection,combinedHeatingSelectionMarkup,readCombinedHeatingSelection,hasCombinedHeating,combinedSelectionCount,combinedHeatingConfigMarkup,readCombinedHeatingConfig,calculateCombinedHeating,combinedHeatingResultMarkup,loadCombinedMaterialSnapshot,consolidateCombinedMaterials,combinedQuoteRows,applyCombinedQuotePrices,readCombinedQuotePrices,combinedQuoteEditorMarkup,combinedClientEstimateCsv} from './estimate-heating-view.mjs';
 const fail=code=>{throw Error('ESTIMATOR_CRM17_'+code);};
 export function calculatePlumbingEstimateBatch(input={}){
  const mains=normalizeMagistrals(input.magistrals);
@@ -150,6 +150,10 @@ export function plumbingQuoteRows(result){
 export function plumbingResultEditorMarkup(result,prices={},options={}){
  const materialKey=result.materialReferencePricing?quoteMaterialKey:l=>'M:'+quoteMaterialName(l)+'|'+l.unit;
  return plumbingGroupedQuoteEditorMarkup(result,plumbingQuoteRows(result),prices,materialKey,options);
+}
+export function plumbingClientEstimateCsv(result,prices,options={}){
+ const materialKey=result.materialReferencePricing?quoteMaterialKey:l=>'M:'+quoteMaterialName(l)+'|'+l.unit;
+ return plumbingGroupedClientEstimateCsv(result,plumbingQuoteRows(result),plumbingApplyQuotePrices(result,prices),materialKey,options);
 }
 export function plumbingApplyQuotePrices(result,rawPrices={}){
  if(!result?.materialReferencePricing)return baseApply(result,rawPrices);

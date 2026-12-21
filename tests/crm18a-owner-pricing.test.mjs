@@ -114,7 +114,7 @@ test('actual price editor markup uses four collapsed sections and original input
  assert.match(css,/\.combined-result-section>summary/);
 });
 test('price capture applies only owner quote inputs; result transfer uses verified lines and existing guarded Save',()=>{
- const start=ui.indexOf('function plumbingCaptureQuotePrices(){');
+ const start=ui.indexOf('function readPlumbingQuotePrices(');
  const end=ui.indexOf('function plumbingPriceError(error){',start);
  assert.ok(start>=0&&end>start);
  const src=demo(),rows=plumbingQuoteRows(src),fields=new Map();
