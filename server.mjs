@@ -523,7 +523,7 @@ async function handler(req,res){
    res.end(files[pathname][1]);return;
   }
   if(pathname==='/health'&&req.method==='GET'){await pool.query('SELECT 1');if(ai01Store)await ai01Store.verifyTarget();return json(res,200,{ok:true,database:'PostgreSQL',mode:'CLEAN_START',transactionalWriteRollback:'PASS',commit:process.env.RENDER_GIT_COMMIT||'local',...(ai01Config?{ai01Lane:ai01Config.environment,ai01Installation:ai01Config.installation}:{})});}
-  if(req.method==='GET'&&['/ice/owner','/ice-owner-batch.js'].includes(pathname)){if(!iceBatch||icePermit.cleanupOnly)throw new AppError(404,'ICE_DISABLED');const page=pathname==='/ice/owner';res.writeHead(200,{'Content-Type':page?'text/html; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(readFileSync(new URL(page?'./public/ice-owner-batch.html':'./public/ice-owner-batch.js',import.meta.url)));return;}
+  if(req.method==='GET'&&['/ice/owner','/ice-owner-batch.js','/ice-owner-batch.css'].includes(pathname)){if(!iceBatch||icePermit.cleanupOnly)throw new AppError(404,'ICE_DISABLED');const asset=pathname==='/ice/owner'?['./public/ice-owner-batch.html','text/html']:pathname.endsWith('.css')?['./public/ice-owner-batch.css','text/css']:['./public/ice-owner-batch.js','text/javascript'];res.writeHead(200,{'Content-Type':asset[1]+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(readFileSync(new URL(asset[0],import.meta.url)));return;}
   if(pathname==='/api/bootstrap'&&req.method==='GET'){
     return json(res,200,{setupRequired:!(await ownerLogin()),installable:true});
   }
@@ -574,8 +574,21 @@ async function handler(req,res){
     const csrf=req.headers['x-ice-csrf'];
     if(typeof csrf!=='string'||!(/^[a-f0-9]{64}$/).test(csrf)||!timingSafeEqual(Buffer.from(csrf,'hex'),Buffer.from(iceCsrf(req),'hex')))throw new AppError(403,'ICE_CSRF_REQUIRED');
     const b=await readBody(req,16000);
-    if(!b||typeof b!=='object'||Array.isArray(b)||!(b.confirm==='REVOKE'&&Object.keys(b).length===1||b.confirm==='AUTHORIZE_CLIENT_CARDS'&&Object.keys(b).length===2&&Object.hasOwn(b,'cards')))throw new AppError(400,'ICE_EXPLICIT_CONFIRMATION_REQUIRED');
-    try{return json(res,200,b.confirm==='REVOKE'?await iceBatch.revoke():await iceBatch.issue(Number(getCookies(req).vbos_sid.split('.')[0]),b.cards));}
+    const keys=(...names)=>Object.keys(b).length===names.length&&names.every(k=>Object.hasOwn(b,k));
+    if(!b||typeof b!=='object'||Array.isArray(b)||!(
+      b.confirm==='REVOKE'&&keys('confirm')||
+      b.confirm==='PREVIEW_CLIENT_CARDS'&&keys('confirm','cards')||
+      b.confirm==='CANCEL_PREVIEW'&&keys('confirm','previewId')&&typeof b.previewId==='string'||
+      b.confirm==='AUTHORIZE_CLIENT_CARDS'&&keys('confirm','cards','previewId')&&typeof b.previewId==='string'
+    ))throw new AppError(400,'ICE_EXPLICIT_CONFIRMATION_REQUIRED');
+    const sessionIssued=Number(getCookies(req).vbos_sid.split('.')[0]);
+    try{
+     const result=b.confirm==='REVOKE'?await iceBatch.revoke():
+       b.confirm==='PREVIEW_CLIENT_CARDS'?await iceBatch.preview(sessionIssued,csrf,b.cards):
+       b.confirm==='CANCEL_PREVIEW'?iceBatch.cancelPreview(csrf,b.previewId):
+       await iceBatch.issue(sessionIssued,csrf,b.cards,b.previewId);
+     return json(res,200,result);
+    }
     catch(e){if([400,403,409,503].includes(e.status)&&/^ICE_[A-Z_]+$/.test(e.message))throw new AppError(e.status,e.message);throw e;}
    }
    if(pathname==='/api/logout'&&req.method==='POST'){if(iceBatch)await iceBatch.revoke();cookie(res,req,true);return json(res,200,{ok:true});}

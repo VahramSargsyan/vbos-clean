@@ -1,14 +1,14 @@
-name: ICE variable client integration (two disposable PG17)
+name: ICE mobile confirmation integration (two disposable PG17 + Chromium)
 on:
   push:
-    branches: [feature/ice-final-variable-client-20261211]
+    branches: [feature/ice-mobile-confirmation-v1-20261221]
 permissions:
   contents: read
 jobs:
   qualify:
     if: "github.repository == 'VahramSargsyan/vbos-clean' && github.run_attempt == '1'"
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     services:
       business:
         image: postgres:17
@@ -41,7 +41,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - run: npm install --no-save --ignore-scripts --no-audit --no-fund
+      - run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.51.1
+      - run: npx --no-install playwright install chromium
       - name: Exact source and syntax
         run: |
           set -euo pipefail

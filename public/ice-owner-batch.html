@@ -1,1 +1,14 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VBOS ICE — TEST</title><script defer src="/ice-owner-batch.js"></script></head><body><main><h1>Разрешение двух карточек TEST</h1><p>Только вымышленные данные. Проверь обе карточки перед единым подтверждением. <a href="/">Вход владельца VBOS TEST</a></p><form id="cards"><div id="fields"></div><button id="authorize" disabled>Разрешить указанные две карточки</button></form><button id="revoke" disabled>Отозвать разрешение</button><p id="status" role="status"></p></main></body></html>
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VBOS ICE — TEST</title><link rel="stylesheet" href="/ice-owner-batch.css"><script defer src="/ice-owner-batch.js"></script></head>
+<body><main>
+<h1>Подтверждение клиента</h1>
+<p>TEST: только вымышленные данные. <a href="/">Вход владельца VBOS TEST</a></p>
+<label for="paste">Вставь готовую карточку из ассистента (JSON, один объект или массив из 1–2 объектов).</label>
+<textarea id="paste" rows="7" maxlength="14500" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder='{"name":"TEST Клиент","phone":"","email":"","address":"","notes":""}' disabled></textarea>
+<button id="preview" type="button" disabled>Проверить карточку</button>
+<section id="review" hidden aria-labelledby="review-title"><h2 id="review-title">Проверь данные перед подтверждением</h2><div id="fields"></div>
+<p>Подтверждение разрешит только показанные карточки. Это ещё не означает, что клиент создан.</p>
+<button id="authorize" type="button" disabled>Подтвердить</button></section>
+<div class="actions"><button id="cancel" type="button" disabled>Очистить / отменить</button><button id="revoke" type="button" disabled>Отозвать разрешение</button></div>
+<p id="status" role="status" aria-live="polite">Проверка входа…</p>
+</main></body></html>
