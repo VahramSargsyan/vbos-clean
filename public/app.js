@@ -889,7 +889,7 @@ function plumbingWizardMarkup(){
   const cap=existing+rows.works.length+rows.materials.length>500;
   const ready=typeof estimatorPriceState!=='undefined'&&estimatorPriceState.combinedEstimateReady===true&&((typeof tab!=='undefined'&&tab==='estimator')||(typeof estimateWorkspaceOpen!=='undefined'&&estimateWorkspaceOpen))&&estimateUI.result?.estimate?.status==='draft'&&!!estimateUI.editor;
   const canTransfer=ready&&!cap&&!rows.unresolvedBlocking&&rows.works.length+rows.materials.length>0;
-  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{},ready)+
+  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{},ready,{magistrals:w.magistrals??[],openSections:w.combinedResultOpen??[]})+
    (cap?'<p class="error">Лимит 500 строк сохранённой сметы будет превышен.</p>':'')+
    '<p class="error" role="alert" data-pw-error hidden></p><div class="actions"><button type="button" data-pw-edit>← Изменить действия</button>'+
    (ready?'<button type="button" class="primary" data-combined-add'+(canTransfer?'':' disabled aria-disabled="true"')+'>Добавить все позиции в черновик</button>':result?'<button type="button" data-pw-add disabled aria-disabled="true">Добавить все позиции в черновик</button>':'')+
@@ -1445,6 +1445,9 @@ async function estimatorSubmitPrice(type,payload){
  }finally{estimatorPriceState.saving=false;if(estimatorPriceState.loaded&&tab==='estimator'&&estimatorSubtab==='prices'&&estimatorPriceState.requestKey===null)render();}
 }
 
+function captureCombinedResultOpen(form,w=plumbingWizard){
+ w.combinedResultOpen=[...form.querySelectorAll('details[data-combined-result-section][open]')].map(x=>x.dataset.combinedResultSection);
+}
 function estimatorSaveVisibleWizard(){
  if(plumbingWizard.step===1&&$('#pwSelect')){
   const form=$('#pwSelect');
@@ -1461,8 +1464,8 @@ function estimatorSaveVisibleWizard(){
  else if(plumbingWizard.step===3&&$('#combinedQuoteEditor')&&plumbingWizard.heatPreview&&plumbingUI.module){
   const w=plumbingWizard,mod=plumbingUI.module;
   const rows=mod.combinedQuoteRows(w.heatPreview,w.preview?.lines??[],w.heatMaterialSnapshot??null);
-  const prices=mod.readCombinedQuotePrices($('#combinedQuoteEditor'),rows);
-  mod.applyCombinedQuotePrices(rows,prices);w.combinedQuotePrices=prices;
+  const form=$('#combinedQuoteEditor'),prices=mod.readCombinedQuotePrices(form,rows);
+  mod.applyCombinedQuotePrices(rows,prices);w.combinedQuotePrices=prices;captureCombinedResultOpen(form,w);
  }
  else if(plumbingWizard.step===3&&$('#pwPriceEditor')&&plumbingWizard.preview&&plumbingUI.module){
   const f=$('#pwPriceEditor'),rows=plumbingUI.module.plumbingQuoteRows(plumbingWizard.preview),values={};
@@ -3890,6 +3893,7 @@ $('#content').addEventListener('change',async e=>{
 });
 $('#content').addEventListener('toggle',e=>{
  const detail=e.target;
+ if(detail.matches?.('details[data-combined-result-section]')&&detail.isConnected&&detail.closest('#combinedQuoteEditor')===$('#combinedQuoteEditor'))captureCombinedResultOpen(detail.closest('#combinedQuoteEditor'));
  if(detail.matches?.('details[data-crm-advanced]'))crmAdvancedOpen=detail.open;
  if(detail.matches?.('details[data-crm-legacy-archive]'))crmArchiveOpen=detail.open;
 },true);
@@ -4639,7 +4643,7 @@ $('#content').addEventListener('click',async e=>{
    if(!form||w.step!==3||!w.heatPreview)throw Error('Редактор общего расчёта недоступен.');
    const rows=mod.combinedQuoteRows(w.heatPreview,w.preview?.lines??[],w.heatMaterialSnapshot??null);
    const prices=mod.readCombinedQuotePrices(form,rows);
-   mod.applyCombinedQuotePrices(rows,prices);w.combinedQuotePrices=prices;message('');render();
+   mod.applyCombinedQuotePrices(rows,prices);w.combinedQuotePrices=prices;captureCombinedResultOpen(form,w);message('');render();
    $('#combinedQuoteEditor')?.scrollIntoView({block:'start',behavior:'auto'});
   }catch(err){const place=$('[data-combined-quote-error]');if(place){place.textContent=String(err.message||err);place.hidden=false;}else plumbingShowStepError(err);}
   return;

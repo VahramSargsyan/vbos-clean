@@ -192,7 +192,7 @@ test('one quote editor covers both domains and shared materials, exact decimals 
  const all=[...rows.works,...rows.materials],form={elements:{namedItem:name=>({value:all[Number(name.split('_').at(-1))].key===rows.materials[0].key?'600':String(all[Number(name.split('_').at(-1))].unitPriceAMD??'')})}};
  assert.deepEqual(readCombinedQuotePrices(form,rows),{[rows.materials[0].key]:'600'});
  const markup=combinedQuoteEditorMarkup(h,lines,snapshot,edits);
- assert.match(markup,/Общая ведомость материалов/);assert.match(markup,/data-combined-reprice/);assert.match(markup,/Перенос и сохранение комбинированного расчёта ещё недоступны/);
+ assert.match(markup,/data-combined-result-section="materials"/);assert.match(markup,/data-combined-reprice/);assert.match(markup,/Перенос и сохранение комбинированного расчёта ещё недоступны/);
  assert.doesNotMatch(markup,/data-pw-add|estimate_save/);
 });
 
@@ -292,7 +292,7 @@ test('combined minimum reference is preview-only until explicit confirmation or 
  assert.equal(applyCombinedQuotePrices(rows).knownLaborAMD,'0.000');
  assert.equal(applyCombinedQuotePrices(rows).unpriced,2);
  const html=combinedQuoteEditorMarkup(heat,lines);
- assert.match(html,/Работы сантехники: 200 AMD/);assert.match(html,/минимальных цен требуют подтверждения: 1/);assert.match(html,/от 200 AMD · не подтверждено/);
+ assert.match(html,/<span>Работы<\/span><strong>200 AMD/);assert.match(html,/минимальных цен требуют подтверждения: 1/);assert.match(html,/от 200 AMD/);assert.match(html,/Требует подтверждения/);
  const f={elements:{namedItem:()=>({value:''})},querySelector:()=>({checked:false})};
  assert.deepEqual(readCombinedQuotePrices(f,rows),{});
  f.querySelector=()=>({checked:true});
@@ -300,4 +300,30 @@ test('combined minimum reference is preview-only until explicit confirmation or 
  const q=applyCombinedQuotePrices(rows,readCombinedQuotePrices(f,rows));assert.equal(q.knownLaborAMD,'200.000');assert.equal(q.unpriced,1);
  f.elements.namedItem=n=>({value:n==='combinedPrice_0'?'123':''});
  assert.deepEqual(readCombinedQuotePrices(f,rows),{'P:0':'123'});
+});
+
+
+test('compact display partitions by source index, preserves every canonical input and does not guess a system',()=>{
+ const heat={status:'DRAFT_ONLY',transferAllowed:false,groups:[{works:[{key:'UNDERFLOOR',unit:'м',rateAMD:100,quantity:2}]}],materials:[{name:'Труба 20',unit:'м',quantity:2}]};
+ const snapshot={items:[{material_id:'MAT-2026-0005',name:'Труба Ø20',base_unit:'м',status:'active'},{material_id:'MAT-2026-0999',name:'Крепление',base_unit:'м',status:'active'},{material_id:'MAT-2026-0998',name:'Крепление',base_unit:'м',status:'active'}],prices:{}};
+ const w=(description,sourceAction,magistralIndex,price='100')=>({kind:'WORK',description,sourceAction,magistralIndex,quantity:'1.000',unit:'м',unitPriceAMD:price,suggestedUnitPriceAMD:price});
+ const m=(materialId,quantity)=>({kind:'MATERIAL',description:materialId==='MAT-2026-0005'?'Труба Ø20':'Крепление',materialId,quantity,unit:'м',unitPriceAMD:'500'});
+ const lines=[w('Heating route','MAGISTRAL_INSTALL',0),m('MAT-2026-0005','1.000'),w('Fixture','FIXTURE_INSTALL'),w('Hot route','MAGISTRAL_INSTALL',1,'0'),w('Unknown route','MAGISTRAL_INSTALL',99,''),w('Sewer route','MAGISTRAL_INSTALL',2),w('Cold route','MAGISTRAL_INSTALL',3),m('MAT-2026-0999','1.000'),m('MAT-2026-0998','2.000')];
+ const magistrals=['HEATING','HOT_WATER','SEWER','COLD_WATER'].map(system=>({system}));
+ const rows=combinedQuoteRows(heat,lines,snapshot),original=structuredClone(rows);
+ const html=combinedQuoteEditorMarkup(heat,lines,snapshot,{},true,{magistrals,openSections:['heating','materials']});
+ const sections=Object.fromEntries([...html.matchAll(/data-combined-result-section="([^"]+)"([^>]*)>(.*?)<\/details>/gs)].map(([,key,attrs,body])=>[key,{attrs,body,indices:[...body.matchAll(/name="combinedPrice_(\d+)"/g)].map(m=>Number(m[1]))}]));
+ assert.deepEqual(Object.keys(sections),['plumbing','mains','heating','materials']);
+ assert.deepEqual(sections.plumbing.indices,[1,3]);assert.match(sections.plumbing.body,/Система магистрали не подтверждена/);
+ assert.deepEqual(sections.mains.indices,[2,4,5]);assert.deepEqual(sections.heating.indices,[0,6]);
+ assert.deepEqual(sections.materials.indices,[7,8,9]);assert.match(sections.heating.attrs,/open/);assert.match(sections.materials.attrs,/open/);assert.doesNotMatch(sections.mains.attrs,/open/);
+ assert.equal(rows.materials.length,3);assert.equal(rows.materials.find(x=>x.materialId==='MAT-2026-0005').quantity,'3.000');
+ assert.equal(rows.materials.find(x=>x.materialId==='MAT-2026-0999').quantity,'1.000');
+ assert.doesNotMatch(html,/MAT-2026-0005|MAT-2026-0999|справочно/);
+ const all=[...rows.works,...rows.materials],indices=Object.values(sections).flatMap(x=>x.indices).sort((a,b)=>a-b);
+ assert.deepEqual(indices,all.map((_,i)=>i));
+ const f={elements:{namedItem:name=>({value:({0:'321',2:'',7:'0'})[Number(name.split('_').pop())]??String(all[Number(name.split('_').pop())].unitPriceAMD??'')})},querySelector:()=>({checked:false})};
+ const edits=readCombinedQuotePrices(f,rows);assert.deepEqual(edits,{'P:0':'321','P:3':'','M:ID:MAT-2026-0005':'0'});
+ const priced=applyCombinedQuotePrices(rows,edits);assert.equal(priced.works[0].totalAMD,'321.000');assert.equal(priced.works[2].totalAMD,null);assert.equal(priced.materials[0].totalAMD,'0.000');
+ assert.deepEqual(rows,original);
 });

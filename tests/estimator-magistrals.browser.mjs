@@ -33,6 +33,28 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
  const add=async(p,system,id,length,rate,mount='external',c90='0',c45='0',beams='0')=>{
   await p.selectOption('[data-mag-system]',system);await p.selectOption('[data-mag-material]',id);await p.fill('[data-mag-length]',length);await p.fill('[data-mag-price]',rate);await p.selectOption('[data-mag-mount]',mount);await p.fill('[data-mag-90]',c90);await p.fill('[data-mag-45]',c45);await p.fill('[data-mag-beams]',beams);await p.click('[data-mag-add]');assert.equal(await p.locator('[data-mag-error]').isVisible(),false,await p.locator('[data-mag-error]').innerText());
  };
+ const section=(p,key)=>p.locator('[data-combined-result-section="'+key+'"]');
+ const openSection=async(p,key)=>{const el=section(p,key);if(!await el.evaluate(x=>x.open))await el.locator('summary').click();};
+ const resultLayout=async p=>{
+  const keys=['plumbing','mains','heating','materials'];
+  assert.deepEqual(await p.locator('[data-combined-result-section]').evaluateAll(xs=>xs.map(x=>x.dataset.combinedResultSection)),keys);
+  for(const key of keys)await openSection(p,key);
+  const names=await p.locator('#combinedQuoteEditor input[name^="combinedPrice_"]').evaluateAll(xs=>xs.map(x=>Number(x.name.slice('combinedPrice_'.length))));
+  assert.deepEqual(names.sort((a,b)=>a-b),names.map((_,i)=>i));
+  assert.equal(await section(p,'mains').locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).count(),3);
+  assert.equal(await section(p,'heating').locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).count(),3);
+  assert.equal(await section(p,'plumbing').locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).count(),0);
+  assert.ok(await section(p,'plumbing').locator('.combined-result-row').count()>0);
+  assert.equal(await section(p,'materials').locator('.combined-result-row').filter({has:p.locator('strong').getByText('Труба Ø20',{exact:true})}).count(),1);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&[...document.querySelectorAll('.combined-result-row')].every(r=>r.scrollWidth<=r.clientWidth+1)));
+  const totals=await p.evaluate(()=>{
+   const n=s=>Number(s.replace(/[^\d,.-]/g,'').replace(',','.'))||0;
+   const sum=key=>[...document.querySelectorAll('[data-combined-result-section="'+key+'"] .combined-result-total')].reduce((a,x)=>a+n(x.textContent),0);
+   return {global:[...document.querySelectorAll('.combined-result .plumbing-summary-box strong')].map(x=>n(x.textContent)),work:sum('plumbing')+sum('mains')+sum('heating'),material:sum('materials')};
+  });
+  assert.ok(Math.abs(totals.global[0]-totals.work)<0.0001);assert.ok(Math.abs(totals.global[1]-totals.material)<0.0001);assert.ok(Math.abs(totals.global[2]-totals.work-totals.material)<0.0001);
+  return totals.global;
+ };
  const dialog=async(p,selector,answers)=>{
   let i=0;const handle=async d=>{const a=answers[i++];if(a===false)await d.dismiss();else await d.accept(typeof a==='string'?a:undefined);};
   p.on('dialog',handle);try{await p.click(selector);await p.waitForTimeout(400);}finally{p.off('dialog',handle);}assert.equal(i,answers.length);
@@ -83,6 +105,7 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
   for(const [i,tariff] of ['STANDARD_PLUS','VIP','ECONOM'].entries()){
    if(i){await p.click('[data-pw-edit]');await p.click('[data-pw-prev]');await p.selectOption('[name="pwTariff"]',tariff);await p.click('[data-pw-next]');}
    await p.click('[data-pw-calculate]');await p.locator('#combinedQuoteEditor').waitFor();
+   console.log('COMPACT_RESULT_'+tariff+'_TOTALS',JSON.stringify(await resultLayout(p)));
    const work=p.locator('.plumbing-price-line').filter({hasText:'Монтаж магистрали'});
    assert.equal(await work.count(),6);assert.deepEqual(await work.locator('input').evaluateAll(xs=>xs.map(x=>x.value)),['1200','0','100','400','0','250']);
    const material=p.locator('.plumbing-price-line').filter({has:p.locator('strong').getByText('Труба Ø20',{exact:true})});
@@ -90,6 +113,24 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
    assert.equal(await material.locator('input').inputValue(),'500');
    assert.equal(await p.locator('.plumbing-price-line').filter({has:p.locator('strong').getByText('Труба канализационная Ø110',{exact:true})}).locator('input').inputValue(),'');
   }
+  const heatingRoute=section(p,'heating').locator('.combined-result-row').filter({hasText:'Монтаж магистрали'}).first().locator('input');
+  const sharedPrice=section(p,'materials').locator('.combined-result-row').filter({has:p.locator('strong').getByText('Труба Ø20',{exact:true})}).locator('input');
+  const pending=section(p,'plumbing').locator('input[placeholder^="от "]');
+  assert.equal(await pending.count(),1);assert.equal(await pending.inputValue(),'');const minimum=(await pending.getAttribute('placeholder')).slice(3),pendingName=await pending.getAttribute('name');
+  await heatingRoute.fill('401');await sharedPrice.fill('550');
+  await section(p,'heating').locator('summary').click();await section(p,'materials').locator('summary').click();
+  assert.equal(await heatingRoute.inputValue(),'401');assert.equal(await sharedPrice.inputValue(),'550');
+  assert.equal(await section(p,'mains').evaluate(x=>x.open),true);assert.equal(await section(p,'plumbing').evaluate(x=>x.open),true);
+  await p.check('[name="confirmFromPrices"]');await p.click('[data-combined-reprice]');
+  assert.equal(await section(p,'heating').evaluate(x=>x.open),false);assert.equal(await section(p,'materials').evaluate(x=>x.open),false);
+  assert.equal(await section(p,'mains').evaluate(x=>x.open),true);assert.equal(await section(p,'plumbing').evaluate(x=>x.open),true);
+  assert.equal(await heatingRoute.inputValue(),'401');assert.equal(await sharedPrice.inputValue(),'550');
+  assert.equal(await section(p,'plumbing').locator('[name="'+pendingName+'"]').inputValue(),minimum);
+  await openSection(p,'heating');await openSection(p,'materials');console.log('COMPACT_RESULT_REPRICED_TOTALS',JSON.stringify(await resultLayout(p)));
+  if(process.env.COMPACT_RESULT_SCREENSHOT_DIR)await p.locator('.combined-result').screenshot({path:process.env.COMPACT_RESULT_SCREENSHOT_DIR+'/compact-mobile.png'});
+  // Leave edited rows collapsed during transfer: native details must not disable/omit their fields.
+  await section(p,'heating').locator('summary').click();await section(p,'materials').locator('summary').click();
+  console.log('COMPACT_RESULT_MOBILE_COLLAPSE_REPRICE_FROM_SHARED_MATERIAL_PASS');
   await p.selectOption('#estimatorLeadId',String(lead));await p.click('[data-estimator-bind]');await p.click('[data-act="estimate_create"] button');
   await p.click('[data-combined-add]');await p.locator('#combinedQuoteEditor').waitFor({state:'detached'});
   const response=p.waitForResponse(r=>r.url().endsWith('/api/estimates/save'));await p.click('#estimateDraftEditor button[type=submit]');const result=await response;
@@ -98,8 +139,11 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
   const historic=await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[newId]);
   const snap=historic.at(-1).snapshot;const source=snap.calculationBatches[0].inputSnapshot;
   assert.equal(source.plumbingInputs.magistrals.length,6);assert.deepEqual(source.plumbingInputs.magistrals.map(r=>[r.system,r.mount,r.beams]),[['COLD_WATER','external','1'],['HOT_WATER','hidden','1'],['SEWER','hidden','1'],['HEATING','external','1'],['HEATING','external','1'],['HEATING','hidden','0']]);assert.equal(source.heatingSelection.collectors,1);assert.ok(Object.values(source.heatingConfig.routes).every(r=>Object.values(r).every(v=>Number(v)===0)));
-  assert.equal(source.rows.filter(x=>x.sourceAction==='MAGISTRAL_INSTALL').reduce((n,x)=>n+Number(x.totalAMD),0),4600);
+  assert.equal(source.rows.filter(x=>x.sourceAction==='MAGISTRAL_INSTALL').reduce((n,x)=>n+Number(x.totalAMD),0),4602);
   assert.equal(source.rows.find(x=>x.materialId===hot).quantity,'4.250');
+  assert.equal(String(source.rows.find(x=>x.materialId===hot).unitPriceAMD),'550');
+  assert.equal(String(source.rows.find(x=>x.sourceAction==='MAGISTRAL_INSTALL'&&x.magistralIndex===3).unitPriceAMD),'401');
+  assert.equal(String(source.rows.find(x=>x.sourceAction==='FIXTURE_INSTALL'&&x.cardKey==='WC').unitPriceAMD),minimum);
   assert.equal(source.rows.find(x=>x.materialId===sewer).unitPriceAMD,null);
   const qty=id=>source.rows.find(x=>x.materialId===id)?.quantity;
   assert.equal(qty(h32),'8.000');assert.equal(qty(h40),'1.000');assert.equal(qty(h50),'2.000');
@@ -119,7 +163,7 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
   await p2.locator('#estimateDraftEditor').waitFor({state:'attached'});
   const expander=p2.locator('.plumbing-draft-expander');if(!await expander.evaluate(x=>x.open))await expander.locator(':scope > summary').click();
   const reopened=await p2.locator('#estimateDraftEditor input[name^="estDescription_"]').evaluateAll(inputs=>inputs.map(x=>({description:x.value,price:x.form.elements.namedItem(x.name.replace('estDescription_','estPrice_')).value})));
-  assert.equal(reopened.find(x=>x.description==='Труба Ø20').price,'500');
+  assert.equal(reopened.find(x=>x.description==='Труба Ø20').price,'550');
   assert.equal(reopened.filter(x=>x.description.includes('Монтаж магистрали')).length,6);
   await p2.click('[data-estimate-back]');
   await p2.click('[data-template-action="list"]');
@@ -128,6 +172,8 @@ export async function qualifyMagistrals({db,q,request,base,migration,estimateId,
   assert.equal(await p2.locator('[data-mag-remove]').count(),6);assert.equal(await p2.locator('[data-magistrals] article').filter({hasText:'0 AMD/м'}).count(),6);
   await p2.click('[data-pw-calculate]');await p2.locator('#combinedQuoteEditor').waitFor();
   assert.equal(await p2.locator('.plumbing-price-line').filter({has:p2.locator('strong').getByText('Труба Ø20',{exact:true})}).locator('input').inputValue(),'700');
+  console.log('COMPACT_RESULT_DESKTOP_TOTALS',JSON.stringify(await resultLayout(p2)));
+  if(process.env.COMPACT_RESULT_SCREENSHOT_DIR)await p2.locator('.combined-result').screenshot({path:process.env.COMPACT_RESULT_SCREENSHOT_DIR+'/compact-desktop.png'});
   assert.deepEqual(await q('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1 ORDER BY revision',[newId]),historic);
   const archivedElbow=byName('Угольник 40×40 90°');
   await db.query("UPDATE public.mvp_material_identities SET status='archived' WHERE material_id=$1",[archivedElbow]);

@@ -502,6 +502,26 @@ html[data-theme] .crm-secondary-panel>.card{margin:10px 0}
 .plumbing-price-line small{font-size:12px;opacity:.72}
 .plumbing-price-line label{margin:0;font-weight:500}
 .plumbing-price-line input{margin-top:5px;min-height:44px}
+/* COMPACT RESULT V1 — presentation only; independent native sections and stable price fields. */
+.combined-result .plumbing-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0}
+.combined-result .plumbing-summary-box{min-height:0;padding:8px 10px;gap:2px}
+.combined-result .plumbing-summary-box:last-child{grid-column:1/-1}
+.combined-result .plumbing-summary-box strong{font-size:clamp(15px,4vw,21px);overflow-wrap:anywhere}
+.combined-result-section>summary{padding:9px 11px;min-height:48px}
+.combined-result-section .plumbing-result-title strong{overflow-wrap:anywhere;font-size:15px}
+.combined-result-body{padding:0 9px}
+.combined-result-row{grid-template-columns:minmax(0,1fr) minmax(46px,auto) minmax(75px,105px) minmax(60px,110px);gap:7px;align-items:center;padding:7px 0;min-width:0;font-size:13px}
+.combined-result-row:last-child{border-bottom:0}
+.combined-result-row>.combined-result-name{display:block;min-width:0;overflow-wrap:anywhere}
+.combined-result-row .combined-result-warning{display:block;margin-top:2px;color:var(--text,#555);opacity:.8;overflow-wrap:anywhere}
+.combined-result-row input{margin:0;min-width:0;min-height:44px;padding:6px 8px;font-size:16px;text-align:right;font-variant-numeric:tabular-nums}
+.combined-result-quantity,.combined-result-total{min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.combined-result-total{text-align:right;font-weight:600}
+@media(max-width:630px){
+ .combined-result .combined-result-row{grid-template-columns:minmax(0,1fr) minmax(74px,100px) minmax(0,1fr);gap:3px 7px}
+ .combined-result-name{grid-column:1/-1}
+}
+@media(min-width:651px){.combined-result .plumbing-summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.combined-result .plumbing-summary-box:last-child{grid-column:auto}}
 .plumbing-priced-status{border-top:1px solid var(--hairline,#d2d5dc);padding:10px 0;margin-top:12px;font-variant-numeric:tabular-nums}
 [data-pw-price-error][hidden]{display:none!important}
 @media(max-width:630px){.plumbing-price-line{grid-template-columns:minmax(0,1fr)}.plumbing-price-editor>summary{align-items:start;flex-direction:column}.plumbing-price-editor>summary>span{text-align:left}}
