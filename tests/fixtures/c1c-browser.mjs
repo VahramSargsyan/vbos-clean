@@ -162,7 +162,8 @@ export async function mainBrowser(opts,{externalStale,fillBound,durable=false}){
    assert.equal(await b.evaluate('document.querySelectorAll("[data-open=history] [data-c1-action=history]").length'),26);
    await b.layout(390);await b.shot('07-durable-older-390','[data-open="history"]');
    await b.click('[data-c1-action="latestHistory"]');
-   await b.until('!!document.querySelector("[data-open=history] [data-c1-action=history][data-id="'+bound+'"]")','latest page');
+   const latestSelector='[data-open=history] [data-c1-action=history][data-id="'+bound+'"]';
+   await b.until('!!document.querySelector('+JSON.stringify(latestSelector)+')','latest page');
   }else{
    // Extra mutation on v1: actual rejected response, prior state retained.
    await b.click('[data-front="WASH-01/rough"] [data-condition=materials] [data-id="WASH-01/rough|materials|NOT_READY"]');
