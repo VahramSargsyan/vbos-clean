@@ -77,6 +77,9 @@ import {referenceCatalogPage,ReferenceCatalogError} from './service-reference.mj
 import {servicesCatalogRead,servicesCatalogSave,servicesBulkImport} from './services-catalog.mjs';
 import {masterPricesRead,masterPriceSave} from './master-prices.mjs';
 
+// C1-C opt-in is validated before creating any DB pool; ordinary runtime never imports the pilot.
+const checklistTest=process.env.CHECKLIST_C1C_TEST===undefined?null:await import('./checklist-c1c-http.mjs');
+const checklistTarget=checklistTest?.activationTarget(process.env);
 const isolatedCiDatabase = process.env.NODE_ENV==='test' && process.env.MVP_DATABASE_SSL==='disable';
 const pool = new Pool({connectionString:process.env.DATABASE_URL, ssl:isolatedCiDatabase?false:{rejectUnauthorized:false}, max:4, connectionTimeoutMillis:10000, idleTimeoutMillis:10000});
 const COOKIE_KEY = process.env.COOKIE_KEY || '';
@@ -167,6 +170,11 @@ const files = {
  '/icon-192.png':['image/png',ICON_192],
  '/icon-512.png':['image/png',ICON_512]
 };
+if(checklistTest){
+ await checklistTest.verifyActivation(pool,checklistTarget,process.env.C1C_PG_SYSTEM_ID);
+ for(const [route,path] of [['/checklist-c1c-view.mjs','./public/checklist-c1c-view.mjs'],['/checklist-c1-model.mjs','./checklist-c1-model.mjs'],['/checklist-c1c.css','./public/checklist-c1c.css']])
+  files[route]=[route.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8',readFileSync(new URL(path,import.meta.url))];
+}
 class AppError extends Error {constructor(status,message){super(message);this.status=status;}}
 const requireText=(v,max=180)=>{const s=String(v??'').trim();if(!s||s.length>max)throw new AppError(400,'Проверь обязательное поле.');return s;};
 const optText=(v,max=2000)=>{const s=String(v??'').trim();if(s.length>max)throw new AppError(400,'Слишком длинный текст.');return s;};
@@ -741,7 +749,15 @@ async function handler(req,res){
      throw new AppError(403,'FINANCE_B12_CSRF_REJECTED');
     return json(res,503,{error:'FINANCE_B12_REAL_MONEY_WRITER_DISABLED'});
    }
-   if(pathname==='/api/state'&&req.method==='GET')return json(res,200,await state());
+   if(pathname.startsWith('/api/checklist-c1/')){
+    if(!checklistTest)throw new AppError(404,'Страница не найдена.');
+    return json(res,200,await checklistTest.checklistHttp({pool,req,pathname,ownerLogin,readBody,AppError,originAllowed:financeStrictSameOrigin}));
+   }
+   if(pathname==='/api/state'&&req.method==='GET'){
+    const result=await state();
+    if(checklistTest&&(await ownerLogin())==='c1c-test-owner')result.checklistPilotOrderIds=checklistTest.pilotIds;
+    return json(res,200,result);
+   }
    if(pathname==='/api/clients/portfolio'&&req.method==='GET')return json(res,200,await clientPortfolioRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));
    if(pathname==='/api/objects/orders'&&req.method==='GET'){
     const url=new URL(req.url,'http://localhost');
