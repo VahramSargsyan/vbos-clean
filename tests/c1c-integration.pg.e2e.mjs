@@ -5,7 +5,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {Pool} from 'pg';
 import {assertC1BUrl,assertC1BTarget,createC1BStore,c1Digest} from '../checklist-c1-persistence.mjs';
-import {laborUnits,projectPilot} from '../checklist-c1-model.mjs';
+import {laborUnits,projectPilot,evolvePilot} from '../checklist-c1-model.mjs';
 import {pilots,testLogin,identity,spec} from './fixtures/c1c-fixture.mjs';
 import {nonpilot,seedBaseline,oldRows,raw,sha} from './fixtures/c1c-seed.mjs';
 import {disabledBrowser,mainBrowser,restartBrowser} from './fixtures/c1c-browser.mjs';
@@ -99,6 +99,7 @@ try{
  finally{await new Promise(r=>trap.close(r));}
  await rejectedStart({NODE_ENV:'production'},'C1C_ISOLATED_ACTIVATION_REQUIRED');
  await seedBaseline(db,target);
+ await rejectedStart({},'C1C_QUALIFIED_SCHEMA_REQUIRED');
  // Disabled real app with NO candidate SQL installed.
  assert.equal((await db.query("SELECT to_regclass('public.mvp_checklist_c1_runs') r")).rows[0].r,null);
  await start(false);
@@ -207,8 +208,18 @@ try{
   const event={type:'revisePoint',pointId:'WASH-02',parameter:{value:dense.revision%2?570:620,unit:'毫米',basis:reason},reason};
   const q=cmd(alt,dense,event);const count=await rows();const r=await request(q.path,q.body);
   if(r.status!==200){
-   assert.equal(r.status,409);assert.equal(r.body.error,'C1B_PILOT_BOUND');assert.equal(await rows(),count);assert.equal(await receipt(q.body.key),undefined);
-   failure='SNAPSHOT_BYTES_BEFORE_REV160';break;
+   assert.equal(r.status,409);assert.ok(['C1B_PILOT_BOUND','C1B_SNAPSHOT_CONSTRAINT'].includes(r.body.error));
+   // Prove which actual size bound was hit. Same qualified model, actor and
+   // fixed-width authoritative timestamp shape; no insert, no weakened constraint.
+   const at=(await db.query('SELECT clock_timestamp() now')).rows[0].now.toISOString();
+   const attempted=evolvePilot(dense.run,{...q.body.event,actor,at,parameter:{...event.parameter,actor,at}});
+   const candidateBytes=Buffer.byteLength(JSON.stringify(attempted));
+   const candidatePgBytes=(await db.query('SELECT pg_column_size($1::jsonb) bytes',[JSON.stringify(attempted)])).rows[0].bytes;
+   assert.ok(candidateBytes>524288||candidatePgBytes>524288,'rejected snapshot must actually exceed one byte-count limit');
+   if(r.body.error==='C1B_SNAPSHOT_CONSTRAINT')assert.ok(candidatePgBytes>524288,'actual PG JSONB check must exceed 512 KiB');
+   assert.equal(await rows(),count);assert.equal(await receipt(q.body.key),undefined);
+   failure='SNAPSHOT_BYTES_BEFORE_REV160';
+   log('C1C_REAL_SNAPSHOT_BOUND_REJECTED',{status:r.status,error:r.body.error,retainedRevision:dense.revision,attemptedRevision:attempted.revision,candidateBytes,candidatePgBytes,noNewReceipt:true});break;
   }
   dense=r.body.result;
  }

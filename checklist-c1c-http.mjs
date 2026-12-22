@@ -71,6 +71,11 @@ export async function checklistHttp({pool,req,pathname,ownerLogin,readBody,AppEr
   fail(404,'CHECKLIST_NOT_FOUND');
  }catch(e){
   if(e instanceof AppError)throw e;
+  // The PG JSONB representation can hit its check before the store's UTF-8
+  // byte check. Never call that a successful save, nor hide other SQL errors.
+  // This constraint includes other snapshot invariants too: name it honestly.
+  if(e.code==='23514'&&e.schema==='public'&&e.table==='mvp_checklist_c1_revisions'&&
+     e.constraint==='mvp_checklist_c1_revisions_check')fail(409,'C1B_SNAPSHOT_CONSTRAINT');
   const code=e.code||e.message;
   if(code==='STALE_RUN_REVISION'||code==='C1B_PILOT_BOUND'||code==='C1B_REQUEST_KEY_CONFLICT'||
      code==='C1B_GENERATION_CONTEXT_CONFLICT'||code==='TASK_NOT_READY'||code==='TASK_CANNOT_CANCEL'||

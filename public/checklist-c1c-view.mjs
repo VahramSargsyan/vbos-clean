@@ -8,6 +8,7 @@ const btn=(action,id,name,extra='')=>'<button type="button" class="compact" data
 const pointLabel=p=>p.room+' · '+p.id;
 const errors={STALE_RUN_REVISION:'План изменился в другой сессии. Загружена актуальная версия; действие не сохранено.',
  C1B_PILOT_BOUND:'Достигнут предел истории тестового плана (160 событий / 512 КиБ). Изменение не сохранено.',
+ C1B_SNAPSHOT_CONSTRAINT:'Снимок не прошёл ограничение размера (512 КиБ) или целостности PostgreSQL. Изменение не сохранено.',
  C1B_REQUEST_KEY_CONFLICT:'Ключ запроса уже связан с другим действием. Изменение не сохранено.',
  C1B_CANONICAL_LINES_MISMATCH:'Строки принятой сметы не совпадают. План не создан.',
  C1B_CANONICAL_ACCEPTED_REVISION_REQUIRED:'Не подтверждена принятая версия сметы.',
