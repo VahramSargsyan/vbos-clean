@@ -70,6 +70,8 @@ try{
  await invalidate("UPDATE public.mvp_knowledge_items SET full_text='wrong' WHERE knowledge_id=$1",[C1E_TEMPLATE.sop.knowledgeId],"UPDATE public.mvp_knowledge_items SET full_text=$2 WHERE knowledge_id=$1",[C1E_TEMPLATE.sop.knowledgeId,C1E_TEST_TEXT]);
  await invalidate("UPDATE public.mvp_masters_services_authority SET phase='LEGACY' WHERE id=1",[],"UPDATE public.mvp_masters_services_authority SET phase='CLEAN' WHERE id=1");
  await invalidate("UPDATE public.mvp_services_catalog SET revision=2 WHERE service_id='SRV-2026-0075'",[],"UPDATE public.mvp_services_catalog SET revision=1 WHERE service_id='SRV-2026-0075'");
+ await invalidate("UPDATE public.mvp_knowledge_items SET status='archived' WHERE knowledge_id=$1",[C1E_TEMPLATE.sop.knowledgeId],"UPDATE public.mvp_knowledge_items SET status='active' WHERE knowledge_id=$1",[C1E_TEMPLATE.sop.knowledgeId]);
+ await invalidate("UPDATE public.mvp_estimator_service_bridges SET status='archived' WHERE card_key='KIT' AND action_type='WATER'",[],"UPDATE public.mvp_estimator_service_bridges SET status='active' WHERE card_key='KIT' AND action_type='WATER'");
  // Negative explicit mapping directly against same server-side store.
  const wrong=canonicalSpec();wrong.mapping[0].pointIds=['WASH-02'];
  await assert.rejects(createC1BStore({pool:db,actor,format:2}).generate({key:randomUUID(),identity:identity(canonicalPilot),spec:wrong}),/C1E_MAPPING_UNVERIFIED/);
@@ -116,8 +118,17 @@ try{
  for(const l of legacy){const s=createC1BStore({pool:db,actor,format:2});assert.deepEqual(await s.command(l.q),l.result);}
  await withBrowser({origin,password:pw,flow:async b=>{
   await b.login();await b.openOrder(order);await b.ready();await b.until('document.querySelector(".c1-panel").innerText.includes("KNW-2026-0009")');
-  await b.until('!!document.querySelector("[data-condition=onsite]")');await b.layout(375);await b.shot('c1e-canonical');
+  await b.until('!!document.querySelector("[data-condition=onsite]")');await b.layout(375);
+  const selector='[data-front="WASH-01/rough"] [data-condition="scope"]';
+  await b.evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)});r.querySelector('[data-scope-section]').value='TEST kitchen';r.querySelector('[data-scope-duration]').value='one day';r.querySelector('[data-scope-scale]').value='SMALL';r.querySelector('[data-scope-enough]').checked=true;})()`);
+  await b.act(selector+' [data-c1-action="front"][data-id="WASH-01/rough|scope|READY"]');
+  await b.until('document.querySelector('+JSON.stringify(selector+' .c1-state')+')?.dataset.state==="READY"');
+  await b.shot('c1e-canonical',selector);
  }});
+ run=(await req(path)).body.result;
+ assert.equal(run.run.fronts['WASH-01/rough'].conditions.scope.scope.section,'TEST kitchen');
+ assert.equal(run.run.fronts['WASH-01/rough'].conditions.scope.scope.expectedDuration,'one day');
+ assert.equal(run.run.fronts['WASH-02/rough'].conditions.scope.state,'UNKNOWN');
  await stop();await start(system);assert.deepEqual((await req(path)).body.result,run);await stop();
  const digest=await all(db),backup=docker(['pg_dump','-U','postgres','-Fc','-d',target]);
  const name='vbos_checklist_c1b_populated_restore';docker(['createdb','-U','postgres',name]);

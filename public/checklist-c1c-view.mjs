@@ -15,6 +15,21 @@ const errors={STALE_RUN_REVISION:'План изменился в другой с
  C1B_CANONICAL_ACCEPTED_REVISION_REQUIRED:'Не подтверждена принятая версия сметы.',
  TASK_NOT_READY:'Работа ещё не готова. Изменение не сохранено.'};
 const errorText=e=>errors[e.message]||e.message||'Не удалось получить подтверждение сервера.';
+const canonicalHints={
+ agreement:'Утверждены точки, трассы и критические технические решения.',
+ access:'Доступ во все необходимые помещения, шахты, технические зоны и места отключения.',
+ place:'Демонтаж завершён, стены, полы и проёмы подготовлены; мусор и лишние материалы убраны.',
+ materials:'Материалы, комплектующие и расходники достаточны для непрерывной работы.',
+ tools:'Необходимый инструмент доступен для всего подтверждённого фронта.',
+ conflicts:'Другие работы не блокируют участок; обещание другой бригады не считается фактической готовностью.',
+ scope:'Средний объект: не менее 2–3 полных рабочих дней; большой: не менее рабочей недели или двух этажей. Исключение требует зафиксированных последствий.',
+ utilities:'Подтверждены электричество, освещение, вода при необходимости, безопасное отключение и рабочее место.',
+ responsible:'Клиент определил лицо, уполномоченное принимать решения.',
+ evidence:'Актуальные фото или видео именно этого участка и письменное подтверждение. Устного сообщения недостаточно.',
+ schedule:'Старт назначается после подтверждения; выход в течение трёх дней, не обязательно на следующий день.',
+ departure:'Перед фактическим выездом повторно подтверждено неизменное состояние.',
+ onsite:'До монтажа сверено фактическое состояние и записано итоговое решение. При расхождении работа не начинается.'
+};
 function conditionFields(run,key){
  if(run.template.id!==C1E_TEMPLATE.id)return '';
  if(key==='scope')return '<label>Участок<input data-scope-section maxlength="120"></label><label>Ожидаемая длительность<input data-scope-duration maxlength="100"></label>'+
@@ -31,7 +46,7 @@ function frontHtml(run,f){
  return '<details class="record c1-front" data-open="front:'+esc(f.id)+'" data-front="'+esc(f.id)+'"><summary>'+esc(pointLabel(run.points[f.pointId]))+' '+tag(status.state)+(status.blockers.length?' · '+esc(status.blockers[0].label+': '+status.blockers[0].reason):'')+'</summary>'+
  '<p class="muted small">SOP 2.4 · '+esc(f.sop.version)+' · рев. точки '+f.pointRevision+'</p>'+
  Object.entries(f.conditions).map(([key,c])=>'<div class="record c1-condition" data-condition="'+key+'"><div class="row"><strong>'+esc(conditionsFor(run.template)[key])+'</strong>'+tag(c.state)+'</div>'+
- '<p class="muted small">'+esc(c.reason)+(c.confirmation?' · '+esc(c.confirmation.actor)+' · '+esc(c.confirmation.at):'')+'</p>'+conditionFields(run,key)+'<div class="c1-actions">'+
+ '<p class="muted small">'+esc(c.reason)+(c.confirmation?' · '+esc(c.confirmation.actor)+' · '+esc(c.confirmation.at):'')+'</p>'+(run.template.id===C1E_TEMPLATE.id?'<p class="muted small">'+esc(canonicalHints[key])+'</p>':'')+conditionFields(run,key)+'<div class="c1-actions">'+
  [['READY','Подтвердить'],['NOT_READY','Не готово'],['UNKNOWN','Неизвестно']].filter(([v])=>v!==c.state).map(([v,label])=>btn('front',f.id+'|'+key+'|'+v,label)).join('')+'</div></div>').join('')+'</details>';
 }
 function taskHtml(run,t){
