@@ -83,8 +83,10 @@ try{
  const attr=async(selector,name)=>evaluate(`document.querySelector(${JSON.stringify(selector)})?.getAttribute(${JSON.stringify(name)})`);
  const tasksel=(p,code)=>`[data-task][data-point="${p}"][data-code="${code}"]`;
  const status=async(p,code)=>attr(tasksel(p,code),'data-status');
- const screenshot=async(name)=>{
-  await cdp('Runtime.evaluate',{expression:'window.scrollTo(0,0)'});
+ const screenshot=async(name,selector=null)=>{
+  await cdp('Runtime.evaluate',{expression:selector?
+   `document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'start'})`:'window.scrollTo(0,0)'});
+  await wait(80);
   const shot=await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
   await writeFile(join(output,name),Buffer.from(shot.data,'base64'));
  };
@@ -94,6 +96,7 @@ try{
  assert.equal(await status('WASH-01','sewer'),'BLOCKED');assert.equal(await status('WASH-02','sewer'),'READY');
  assert.match(await evaluate('document.querySelector(".c1-panel").innerText'),/Материалы: Нет на тестовом фронте/);
  await inspect(375);await screenshot('c1-375-initial.png');
+ await screenshot('c1-375-fronts.png','[data-front="WASH-01/rough"]');
  await click(tasksel('WASH-02','sewer')+' button');
  assert.equal(await status('WASH-02','sewer'),'DONE');assert.equal(await status('WASH-02','sewerQC'),'READY');
  assert.equal(await status('WASH-01','sewer'),'BLOCKED');
@@ -107,7 +110,7 @@ try{
  assert.equal(await status('WASH-02','sewer'),'BLOCKED');
  assert.match(await evaluate('document.querySelector('+JSON.stringify(tasksel('WASH-02','sewer'))+').innerText'),/Предыдущий факт сохранён/);
  assert.equal(await attr('[data-front="WASH-01/rough"] > summary .c1-state','data-state'),'READY');
- await inspect(375);await screenshot('c1-375-recheck.png');
+ await inspect(375);await screenshot('c1-375-recheck.png', tasksel('WASH-02','sewer'));
  await navigate(390,'rough-accepted');
  assert.equal(await status('ORDER','roughHandover'),'DONE');
  assert.equal(await status('WASH-01','finish'),'BLOCKED');
@@ -117,7 +120,7 @@ try{
  for(const condition of ['agreement','access','place','materials','tools','conflicts'])await click('[data-front="WASH-02/finish"] [data-condition="'+condition+'"] button');
  assert.equal(await status('WASH-02','finish'),'READY');
  assert.equal(await status('WASH-01','finish'),'BLOCKED');
- await inspect(390);await screenshot('c1-390-finish.png');
+ await inspect(390);await screenshot('c1-390-finish.png','[data-stage="finish"]');
  await click(tasksel('WASH-02','finish')+' button');
  assert.equal(await status('WASH-02','finish'),'DONE');assert.equal(await status('ORDER','roughHandover'),'DONE');
  assert.equal(await status('ORDER','finalHandover'),'BLOCKED');

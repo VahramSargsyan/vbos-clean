@@ -2,17 +2,17 @@
 import {FRONT_CONDITIONS,frontStatus,taskState,nextAction} from '../../checklist-c1-model.mjs';
 import {demoSession,finishRough,submit,parameter} from './checklist-c1-pilot.mjs';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const labels={READY:'Готово',NOT_READY:'Не готово',UNKNOWN:'Не подтверждено',BLOCKED:'Заблокировано',
+const labels={READY:'Можно начать',NOT_READY:'Не готово',UNKNOWN:'Не подтверждено',BLOCKED:'Заблокировано',
  DONE:'Выполнено',RECHECK_READY:'Повторная проверка',RECHECK_REQUIRED:'Требует повторной проверки',CANCELLED:'Отменено'};
 const stateLabel=state=>labels[state]||state;
-const tag=(state)=>'<span class="tag c1-state" data-state="'+esc(state)+'">'+esc(stateLabel(state))+'</span>';
+const tag=(state,front=false)=>'<span class="tag c1-state" data-state="'+esc(state)+'">'+esc(front&&state==='READY'?'Готов':stateLabel(state))+'</span>';
 const button=(name,id,text,disabled=false)=>'<button type="button" class="compact" data-c1-action="'+esc(name)+'" data-id="'+esc(id)+'"'+(disabled?' disabled':'')+'>'+esc(text)+'</button>';
 const showPoint=p=>p.room+' · '+p.id;
 function frontHtml(run,f){
  const state=frontStatus(run,f.id);
- return '<details class="record c1-front" data-front="'+esc(f.id)+'"><summary><span>'+esc(showPoint(run.points[f.pointId]))+'</span> '+tag(state.state)+'</summary>'+
+ return '<details class="record c1-front" data-front="'+esc(f.id)+'"><summary><span>'+esc(showPoint(run.points[f.pointId]))+'</span> '+tag(state.state,true)+(state.blockers.length?'<span class="muted small c1-front-reason"> · '+esc(state.blockers[0].label+': '+state.blockers[0].reason)+'</span>':'')+'</summary>'+
  '<p class="muted small">SOP 2.4 · '+esc(f.sop.version)+' · рев. точки '+f.pointRevision+'</p>'+
- Object.entries(f.conditions).map(([key,c])=>'<div class="record c1-condition" data-condition="'+key+'"><div class="row"><strong>'+esc(FRONT_CONDITIONS[key])+'</strong>'+tag(c.state)+'</div>'+
+ Object.entries(f.conditions).map(([key,c])=>'<div class="record c1-condition" data-condition="'+key+'"><div class="row"><strong>'+esc(FRONT_CONDITIONS[key])+'</strong>'+tag(c.state,true)+'</div>'+
  '<p class="muted small">'+esc(c.reason)+(c.confirmation?' · '+esc(c.confirmation.actor)+' · '+esc(c.confirmation.at):'')+'</p>'+
  (c.state==='READY'?'':button('confirm',f.id+'|'+key,'Подтвердить (TEST)'))+'</div>').join('')+'</details>';
 }
