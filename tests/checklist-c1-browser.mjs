@@ -76,7 +76,7 @@ try{
   await cdp('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true,screenWidth:width,screenHeight:844});
   await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
   await cdp('Page.navigate',{url:origin+'/?scenario='+scenario});
-  for(let i=0;i<100;i++){if(await evaluate('document.documentElement.dataset.c1Mounted==="true" && location.search.includes('+JSON.stringify(scenario)+')'))return;await wait(100);}
+  for(let i=0;i<100;i++){if(await evaluate('document.documentElement?.dataset.c1Mounted==="true" && location.search.includes('+JSON.stringify(scenario)+')'))return;await wait(100);}
   throw Error('TEST page did not mount');
  };
  const click=async selector=>assert.equal(await evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(selector)});if(!b||b.disabled)return false; b.click();return true;})()`),true,selector);
