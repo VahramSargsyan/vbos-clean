@@ -2,6 +2,8 @@
 import {assertC1BUrl,assertC1BTarget,createC1BStore,c1Digest,C1D_MAX_REVISION} from './checklist-c1-persistence.mjs';
 import {pilots,pilotIds,identity,spec,testLogin} from './tests/fixtures/c1c-fixture.mjs';
 
+import {canonicalPilot,canonicalSpec} from './tests/fixtures/c1e-fixture.mjs';
+
 export function activationTarget(env){
  if(env.CHECKLIST_C1C_TEST===undefined)return null;
  if(env.CHECKLIST_C1C_TEST!=='1'||env.NODE_ENV!=='test'||env.MVP_DATABASE_SSL!=='disable'||
@@ -21,7 +23,8 @@ export async function verifyActivation(pool,target,system){
  if(f.n!==2)throw Error('C1D_QUALIFIED_SCHEMA_REQUIRED');
  console.log('C1C_SERVER_GUARD_PASS',result.db,result.version);
 }
-export {pilotIds};
+export const allPilotIds=[...pilotIds,canonicalPilot.order.id];
+export {allPilotIds as pilotIds};
 // Caller invokes only after the existing signed session gate; POST additionally same-origin.
 export async function checklistHttp({pool,req,pathname,ownerLogin,readBody,AppError,originAllowed}){
  const fail=(status,message)=>{throw new AppError(status,message);};
@@ -34,7 +37,7 @@ export async function checklistHttp({pool,req,pathname,ownerLogin,readBody,AppEr
  const actor='TEST-'+account,store=createC1BStore({pool,actor,format:2});
  const m=/^\/api\/checklist-c1\/orders\/([0-9a-f-]{36})(?:\/(generate|command))?$/.exec(pathname);
  if(!m)fail(404,'CHECKLIST_NOT_FOUND');
- const [,orderId,action]=m,x=pilots.find(p=>p.order.id===orderId);
+ const [,orderId,action]=m,x=[...pilots,canonicalPilot].find(p=>p.order.id===orderId);
  if(!x)fail(404,'CHECKLIST_ORDER_NOT_IN_PILOT');
  const url=new URL(req.url,'http://127.0.0.1');
  const query=[...url.searchParams.keys()];
@@ -66,7 +69,7 @@ export async function checklistHttp({pool,req,pathname,ownerLogin,readBody,AppEr
   const body=await readBody(req);
   if(action==='generate'){
    if(!exact(body,['key'])||!uuid(body.key))fail(400,'CHECKLIST_REQUEST_FIELDS_INVALID');
-   return envelope(await store.generate({key:body.key,identity:i,spec:spec(x)}));
+   return envelope(await store.generate({key:body.key,identity:i,spec:x===canonicalPilot?canonicalSpec():spec(x)}));
   }
   if(action==='command'){
    if(!exact(body,['key','runId','event'])||!uuid(body.key)||!uuid(body.runId))fail(400,'CHECKLIST_REQUEST_FIELDS_INVALID');
@@ -83,7 +86,7 @@ export async function checklistHttp({pool,req,pathname,ownerLogin,readBody,AppEr
   if(e.code==='23514'&&e.schema==='public'&&e.table==='mvp_checklist_c1_revisions'&&
      e.constraint==='mvp_checklist_c1_revisions_check')fail(409,'C1B_SNAPSHOT_CONSTRAINT');
   const code=e.code||e.message;
-  if(code==='STALE_RUN_REVISION'||code==='C1B_PILOT_BOUND'||code==='C1D_RESOURCE_BOUND'||code==='C1B_REQUEST_KEY_CONFLICT'||
+  if(/^C1E_/.test(code)||code==='STALE_RUN_REVISION'||code==='C1B_PILOT_BOUND'||code==='C1D_RESOURCE_BOUND'||code==='C1B_REQUEST_KEY_CONFLICT'||
      code==='C1B_GENERATION_CONTEXT_CONFLICT'||code==='TASK_NOT_READY'||code==='TASK_CANNOT_CANCEL'||
      code==='C1B_CANONICAL_LINES_MISMATCH'||code==='C1B_CANONICAL_ACCEPTED_REVISION_REQUIRED')fail(409,code);
   if(code==='C1B_RUN_NOT_FOUND'||code==='C1B_REVISION_NOT_FOUND')fail(404,code);

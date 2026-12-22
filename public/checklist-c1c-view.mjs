@@ -1,5 +1,5 @@
 // Actual TEST order card; all state-changing commands go through owner-authenticated HTTP.
-import {FRONT_CONDITIONS,frontStatus,taskState,nextAction} from '../checklist-c1-model.mjs';
+import {FRONT_CONDITIONS,conditionsFor,C1E_TEMPLATE,frontStatus,taskState,nextAction} from '../checklist-c1-model.mjs';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const labels={READY:'Готов',NOT_READY:'Не готов',UNKNOWN:'Не подтверждено',BLOCKED:'Заблокировано',
  DONE:'Выполнено',RECHECK_READY:'Повторная проверка',RECHECK_REQUIRED:'Требуется повторная проверка',CANCELLED:'Отменено'};
@@ -15,19 +15,30 @@ const errors={STALE_RUN_REVISION:'План изменился в другой с
  C1B_CANONICAL_ACCEPTED_REVISION_REQUIRED:'Не подтверждена принятая версия сметы.',
  TASK_NOT_READY:'Работа ещё не готова. Изменение не сохранено.'};
 const errorText=e=>errors[e.message]||e.message||'Не удалось получить подтверждение сервера.';
+function conditionFields(run,key){
+ if(run.template.id!==C1E_TEMPLATE.id)return '';
+ if(key==='scope')return '<label>Участок<input data-scope-section maxlength="120"></label><label>Ожидаемая длительность<input data-scope-duration maxlength="100"></label>'+
+  '<label>Масштаб<select data-scope-scale><option value="">Выбрать</option><option value="SMALL">Малый</option><option value="MEDIUM">Средний</option><option value="LARGE">Большой</option></select></label>'+
+  '<label>Полные рабочие дни (средний)<input data-scope-days type="number" min="0" max="365"></label><label>Этажи (большой)<input data-scope-floors type="number" min="0" max="100"></label>'+
+  '<label><input type="checkbox" data-scope-week>Подтверждена полная рабочая неделя</label><label><input type="checkbox" data-scope-enough>Фронт достаточен</label>'+
+  '<label><input type="checkbox" data-scope-exception>Осознанное исключение</label><label>Последствия исключения<input data-scope-consequences maxlength="300"></label>';
+ if(key==='evidence')return '<label>Ссылка на подтверждение и фото/видео (TEST)<input data-front-evidence maxlength="160"></label><label><input type="checkbox" data-front-written>Письменное подтверждение</label><label><input type="checkbox" data-front-current>Актуально и относится к этому участку</label>';
+ if(key==='schedule')return '<label>Назначенный старт<input data-front-start type="date"></label>';
+ return '';
+}
 function frontHtml(run,f){
  const status=frontStatus(run,f.id);
  return '<details class="record c1-front" data-open="front:'+esc(f.id)+'" data-front="'+esc(f.id)+'"><summary>'+esc(pointLabel(run.points[f.pointId]))+' '+tag(status.state)+(status.blockers.length?' · '+esc(status.blockers[0].label+': '+status.blockers[0].reason):'')+'</summary>'+
  '<p class="muted small">SOP 2.4 · '+esc(f.sop.version)+' · рев. точки '+f.pointRevision+'</p>'+
- Object.entries(f.conditions).map(([key,c])=>'<div class="record c1-condition" data-condition="'+key+'"><div class="row"><strong>'+esc(FRONT_CONDITIONS[key])+'</strong>'+tag(c.state)+'</div>'+
- '<p class="muted small">'+esc(c.reason)+(c.confirmation?' · '+esc(c.confirmation.actor)+' · '+esc(c.confirmation.at):'')+'</p><div class="c1-actions">'+
+ Object.entries(f.conditions).map(([key,c])=>'<div class="record c1-condition" data-condition="'+key+'"><div class="row"><strong>'+esc(conditionsFor(run.template)[key])+'</strong>'+tag(c.state)+'</div>'+
+ '<p class="muted small">'+esc(c.reason)+(c.confirmation?' · '+esc(c.confirmation.actor)+' · '+esc(c.confirmation.at):'')+'</p>'+conditionFields(run,key)+'<div class="c1-actions">'+
  [['READY','Подтвердить'],['NOT_READY','Не готово'],['UNKNOWN','Неизвестно']].filter(([v])=>v!==c.state).map(([v,label])=>btn('front',f.id+'|'+key+'|'+v,label)).join('')+'</div></div>').join('')+'</details>';
 }
 function taskHtml(run,t){
  const s=taskState(run,t.id);
  return '<article class="record c1-task" data-task="'+esc(t.id)+'" data-point="'+esc(t.pointId)+'" data-code="'+esc(t.code||t.stage)+'" data-status="'+s.state+'">'+
  '<div class="row"><strong>'+esc(t.pointId==='ORDER'?'Весь заказ':pointLabel(run.points[t.pointId]))+'</strong>'+tag(s.state,s.state==='READY'?'Можно начать':undefined)+'</div>'+
- '<p>'+esc(t.title)+' <span class="muted small">· '+(t.kind==='WORK'?'Работа':'Контроль')+'</span></p>'+
+ '<p>'+esc(t.title)+(t.quantity!==undefined?' · '+esc(t.quantity)+' '+esc(t.unit):'')+' <span class="muted small">· '+(t.kind==='WORK'?'Работа':'Контроль')+'</span></p>'+
  (t.status==='RECHECK_REQUIRED'?'<p class="muted small">Предыдущий факт сохранён; нужна повторная проверка.</p>':'')+
  (t.fact?'<p class="muted small">'+esc(t.fact.actor+' · '+t.fact.at+' · '+t.fact.reason)+'</p>':'')+
  (s.blockers.length?'<p class="c1-blocked">'+[...new Set(s.blockers)].map(esc).join('; ')+'</p>':'')+
@@ -37,14 +48,14 @@ function historyHtml(h){
  const d=h.diff;
  let detail='';
  if(d.pointId)detail= d.before.parameter.value+' → '+d.after.parameter.value+' мм; затронуто '+d.invalidated.length+' подтверждений/фактов';
- else if(d.condition)detail=FRONT_CONDITIONS[d.condition]+': '+d.before.state+' → '+d.after.state;
+ else if(d.condition)detail=(FRONT_CONDITIONS[d.condition]||d.condition)+': '+d.before.state+' → '+d.after.state;
  else if(d.taskId)detail=d.taskId.split('/').slice(-2).join(' · ')+': '+d.before.status+' → '+d.after.status;
  return '<div class="record"><p class="small">'+esc('Рев. '+h.revision+' · '+h.actor+' · '+h.at+' · '+h.reason+' · '+detail)+'</p>'+
   btn('history',h.revision,'Снимок рев. '+h.revision)+'</div>';
 }
 function planHtml(result,page=result){
  const run=result.run,a=nextAction(run);
- return '<p class="muted small">Смета рев. '+run.estimateRevision+' · план рев. <strong data-c1-revision>'+result.revision+'</strong> · 6 монтажных работ</p>'+
+ return '<p class="muted small">Смета рев. '+run.estimateRevision+' · план рев. <strong data-c1-revision>'+result.revision+'</strong> · '+run.tasks.filter(t=>t.kind==='WORK').length+' монтажных работ</p>'+
  '<div class="card c1-a1" data-next-point="'+esc(a?.pointId||'')+'"><p class="muted small">Ближайшее действие / А1</p><strong>'+esc(a?(a.pointId==='ORDER'?'':pointLabel(run.points[a.pointId])+' · ')+a.title:'Нет готовых действий')+'</strong></div>'+
  '<div class="summary c1-metrics"><div class="card"><span>Прогресс</span><strong>Не оценено</strong></div><div class="card"><span>План / факт, чел.-ч</span><strong>Не оценено</strong></div></div>'+
  '<p class="muted small">'+esc(run.metrics.source)+'</p>'+
@@ -69,7 +80,7 @@ function paint(s){
  const root=s.root;if(!root?.isConnected)return;
  const open=new Map([...root.querySelectorAll('details[data-open]')].map(d=>[d.dataset.open,d.open]));
  const reason=root.querySelector('[data-c1-reason]')?.value;
- root.innerHTML='<section class="card c1-panel" aria-label="Ход работ"><h2>Ход работ</h2><p class="muted small">Изолированный TEST · синтетический SOP 2.4</p>'+
+ root.innerHTML='<section class="card c1-panel" aria-label="Ход работ"><h2>Ход работ</h2><p class="muted small">Изолированный TEST · '+(s.result?.run.template.id===C1E_TEMPLATE.id?'SOP 2.4 · '+esc(C1E_TEMPLATE.sop.knowledgeId)+' · '+esc(C1E_TEMPLATE.sop.version):'синтетический SOP 2.4')+'</p>'+
  (s.note?'<p role="'+(s.error?'alert':'status')+'" class="c1-alert" data-c1-message>'+esc(s.note)+'</p>':'')+
  (s.busy?'<p role="status" data-c1-loading>Подтверждение сервера…</p>':'')+
  (s.loaded?(s.result?planHtml(s.result,s.historyPage||s.result):'<p data-c1-empty>План ещё не создан.</p>'+btn('generate','','Сформировать план')):(s.busy?'':'<p>План не загружен.</p>'))+
@@ -129,7 +140,18 @@ async function click(s,b){
  const reason=s.root.querySelector('[data-c1-reason]')?.value.trim();
  if(!reason){s.note='Укажи причину подтверждения.';s.error=true;paint(s);return;}
  let event={expectedRevision:s.result.revision,reason};
- if(a==='front'){const [frontId,condition,state]=id.split('|');event={...event,type:'front',frontId,condition,state};}
+ if(a==='front'){const [frontId,condition,state]=id.split('|');event={...event,type:'front',frontId,condition,state};
+  if(state==='READY'&&s.result.run.template.id===C1E_TEMPLATE.id){
+   const r=b.closest('[data-condition]'),v=k=>r.querySelector(k)?.value.trim(),checked=k=>r.querySelector(k)?.checked===true;
+   if(condition==='scope'){
+    event.scope={scale:v('[data-scope-scale]'),section:v('[data-scope-section]'),expectedDuration:v('[data-scope-duration]'),sufficient:checked('[data-scope-enough]'),
+     ...(v('[data-scope-days]')?{fullDays:Number(v('[data-scope-days]'))}:{}),...(v('[data-scope-floors]')?{floors:Number(v('[data-scope-floors]'))}:{}),
+     workWeek:checked('[data-scope-week]'),exception:checked('[data-scope-exception]'),...(v('[data-scope-consequences]')?{consequences:v('[data-scope-consequences]')}:{})};
+   }
+   if(condition==='evidence')Object.assign(event,{evidenceRef:v('[data-front-evidence]')?'synthetic:'+v('[data-front-evidence]'):'',written:checked('[data-front-written]'),currentArea:checked('[data-front-current]')});
+   if(condition==='schedule')event.startDate=v('[data-front-start]');
+  }
+ }
  else if(a==='complete'){const task=s.result.run.tasks.find(t=>t.id===id);if(!task)return;
   event={...event,type:'complete',taskId:id,...(task.code==='evidence'?{evidenceRef:'synthetic:before-cover-'+task.pointId}:{})};}
  else if(a==='revise')event={...event,type:'revisePoint',pointId:id,parameter:{value:620,unit:'мм',basis:reason}};

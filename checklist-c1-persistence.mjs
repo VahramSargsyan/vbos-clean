@@ -1,7 +1,8 @@
 // CHECKLIST-C1-B/D: isolated TEST-only adapter. Imported only behind C1-C guard.
 // Only exact disposable C1-B database names and synthetic trusted test actors.
 import {createHash} from 'node:crypto';
-import {projectPilot,evolvePilot,PILOT_TEMPLATE,FRONT_CONDITIONS} from './checklist-c1-model.mjs';
+import {projectPilot,evolvePilot,PILOT_TEMPLATE,C1E_TEMPLATE,C1E_CONDITIONS,conditionsFor,FRONT_CONDITIONS} from './checklist-c1-model.mjs';
+import {readC1ESource} from './checklist-c1e-source.mjs';
 export const C1B_DATABASES=Object.freeze(['vbos_checklist_c1b_ci','vbos_checklist_c1b_baseline_restore','vbos_checklist_c1b_populated_restore']);
 const marker='CHECKLIST_C1B_SYNTHETIC_ONLY';
 const error=code=>Object.assign(new Error(code),{code});
@@ -43,6 +44,7 @@ function confirmedParameter(p,actor,at){
  return p.value===null?p:{...p,actor,at};
 }
 function normalizeTemplate(t){
+ if(equal(t,C1E_TEMPLATE))return JSON.parse(canonical(t));
  require(keys(t,['id','version','sop','checks'])&&t.id===PILOT_TEMPLATE.id&&
   Number.isInteger(t.version)&&t.version>0&&t.version<=100&&keys(t.sop,['code','version','synthetic','authority'])&&
   t.sop.code==='SOP 2.4'&&t.sop.synthetic===true&&text(t.sop.version,100)&&
@@ -79,9 +81,24 @@ function normalizedCommand(event){
  const base={type:event.type,expectedRevision:event.expectedRevision,reason:event.reason};
  const common=['type','expectedRevision','reason'];
  if(event.type==='front'){
-  require(keys(event,[...common,'frontId','condition','state'])&&text(event.frontId,80)&&
-   Object.hasOwn(FRONT_CONDITIONS,event.condition)&&['READY','UNKNOWN','NOT_READY'].includes(event.state),'INVALID_FRONT_COMMAND');
-  return {...base,frontId:event.frontId,condition:event.condition,state:event.state};
+  require(keys(event,[...common,'frontId','condition','state'],['scope','evidenceRef','written','currentArea','startDate'])&&text(event.frontId,80)&&
+   Object.hasOwn(C1E_CONDITIONS,event.condition)&&['READY','UNKNOWN','NOT_READY'].includes(event.state),'INVALID_FRONT_COMMAND');
+  const extra={};
+  if(event.scope!==undefined){
+   const a=event.scope;
+   require(event.condition==='scope'&&keys(a,['scale','section','expectedDuration','sufficient'],['exception','consequences','fullDays','workWeek','floors'])&&
+    ['SMALL','MEDIUM','LARGE'].includes(a.scale)&&text(a.section,120)&&text(a.expectedDuration,100)&&typeof a.sufficient==='boolean'&&
+    (a.exception===undefined||typeof a.exception==='boolean')&&(a.consequences===undefined||text(a.consequences,300))&&
+    (a.fullDays===undefined||Number.isInteger(a.fullDays)&&a.fullDays>=0&&a.fullDays<=365)&&
+    (a.workWeek===undefined||typeof a.workWeek==='boolean')&&(a.floors===undefined||Number.isInteger(a.floors)&&a.floors>=0&&a.floors<=100),'INVALID_FRONT_COMMAND');
+   extra.scope=a;
+  }
+  if(event.evidenceRef!==undefined||event.written!==undefined||event.currentArea!==undefined){
+   require(event.condition==='evidence'&&text(event.evidenceRef,180)&&event.evidenceRef.startsWith('synthetic:')&&event.written===true&&event.currentArea===true,'INVALID_FRONT_COMMAND');
+   Object.assign(extra,{evidenceRef:event.evidenceRef,written:true,currentArea:true});
+  }
+  if(event.startDate!==undefined){require(event.condition==='schedule'&&/^\d{4}-\d{2}-\d{2}$/.test(event.startDate),'INVALID_FRONT_COMMAND');extra.startDate=event.startDate;}
+  return {...base,frontId:event.frontId,condition:event.condition,state:event.state,...extra};
  }
  if(event.type==='complete'||event.type==='cancel'){
   require(keys(event,[...common,'taskId'],event.type==='complete'?['evidenceRef']:[])&&text(event.taskId,300)&&
@@ -125,6 +142,7 @@ async function readAccepted(db,{orderId,estimateId,acceptedRevision},spec,actor)
   kind:l.kind,description:l.description,quantity:l.quantity,unit:l.unit,calculation:l.calculation_context,
   serviceId:l.service_id,actionCode:l.action_code,serviceSnapshot:l.service_snapshot})]));
  for(const l of r.snapshot.lines)require(byKey.has(l.lineKey)&&equal(comparableLine(l),byKey.get(l.lineKey)),'C1B_CANONICAL_LINES_MISMATCH');
+ const canonicalRefs=spec.template.id===C1E_TEMPLATE.id?await readC1ESource(db,r.snapshot.lines,spec):null;
  const lines=r.snapshot.lines.map(l=>{
   const mapping=spec.mapping.find(m=>m.lineKey===l.lineKey);
   if(!mapping||l.kind==='MATERIAL')return {lineKey:l.lineKey,kind:l.kind};
@@ -136,7 +154,7 @@ async function readAccepted(db,{orderId,estimateId,acceptedRevision},spec,actor)
   // The accepted historical service snapshot is authoritative, not a live price/catalog rewrite.
   require(text(l.description,240),'C1B_LINE_DESCRIPTION_REQUIRED');
   return {lineKey:l.lineKey,kind:l.kind,description:l.description,quantity:qty(l.quantity),unit:l.unit,
-   calculation:{sourceAction:l.calculation?.sourceAction??null},
+   calculation:canonicalRefs?canonicalRefs[l.lineKey]:{sourceAction:l.calculation?.sourceAction??null},
    serviceId:l.serviceId??null,actionCode:l.actionCode??null,
    serviceSnapshot:l.serviceSnapshot?{serviceId:l.serviceSnapshot.serviceId,actionCode:l.serviceSnapshot.actionCode,
     defaultUnit:l.serviceSnapshot.defaultUnit,source:l.serviceSnapshot.source??null}:null};
@@ -169,7 +187,7 @@ function validateState(header,row){
    equal(Object.keys(s.points).sort(),Object.keys(base.points).sort())&&
    equal(Object.keys(s.fronts).sort(),Object.keys(base.fronts).sort())&&
    s.tasks.every(t=>['PENDING','DONE','RECHECK_REQUIRED','CANCELLED'].includes(t.status))&&
-   Object.values(s.fronts).every(f=>keys(f.conditions,Object.keys(FRONT_CONDITIONS))&&
+   Object.values(s.fronts).every(f=>keys(f.conditions,Object.keys(conditionsFor(s.template)))&&
     Object.values(f.conditions).every(c=>['READY','UNKNOWN','NOT_READY'].includes(c.state))),
    'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
  }catch{throw error('C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');}
@@ -257,6 +275,7 @@ export function createC1BStore({pool,actor,fault=async()=>{},format=FORMAT}){
    return transact(async db=>{
     const replay=await receipt(db,key,digest);if(replay)return replay;
     const source=await readAccepted(db,i,sp,actor);
+    require(sp.template.id!==C1E_TEMPLATE.id||format===2,'C1E_FORMAT_REQUIRED');
     const initial=projectPilot(source.input,sp.template); // all mappings/IDs from validated accepted source
     const inserted=(await db.query(`INSERT INTO public.mvp_checklist_c1_runs(order_id,estimate_id,accepted_revision,format_version,
      accepted_snapshot_sha256,projection_sha256,template_sha256,generation_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8)

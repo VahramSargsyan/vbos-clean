@@ -15,3 +15,5 @@
 .c1-panel input{width:100%;min-width:0;box-sizing:border-box}
 .c1-panel .c1-reason{margin:8px 0}
 .c1-panel .c1-alert{padding:8px;border:1px solid currentColor;border-radius:8px}
+
+.c1-panel input[type=checkbox]{width:auto}.c1-panel select{max-width:100%}
