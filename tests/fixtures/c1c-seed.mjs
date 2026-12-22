@@ -19,7 +19,7 @@ export async function seedBaseline(db,target){
    '0009_worker_tasks.sql','0012_services_masterprices_REFERENCE_TEST_ONLY.sql',
    '0014_crm_lead_conversion_TEST_ONLY.sql','0015_crm_existing_client_intake_TEST_ONLY.sql',
    '0016_crm05a_manual_estimate_drafts_TEST_ONLY.sql','0023_crm15a_client_profile_TEST_ONLY.sql',
-   '0024_crm16a_estimate_handoff_TEST_ONLY.sql','0025_crm22a_lead_transfer_TEST_ONLY.sql',
+   '0024_crm16a_estimate_handoff_TEST_ONLY.sql','0025_crm22a_lead_transfer_TEST_ONLY.sql','0028_crm25a_master_directory_CANDIDATE.sql',
    '0032_object_card_legacy_parity_CANDIDATE.sql','0033_order_contacts_CANDIDATE.sql',
    '0034_full_worklog_parity_CANDIDATE.sql','ms1_masters_services_authority_CANDIDATE_TEST_ONLY.sql'])
    await c.query(raw('migrations/'+name));
