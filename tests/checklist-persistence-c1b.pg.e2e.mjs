@@ -122,7 +122,11 @@ async function seedBaseline(){
 }
 async function fingerprint(pool,{oldOnly=false}={}){
  const tableFilter=oldOnly?" AND c.relname NOT LIKE 'mvp_checklist_c1_%'":'';
- const tables=(await pool.query(`SELECT c.relname name,c.relrowsecurity rls,c.relforcerowsecurity force_rls,c.relacl::text acl
+ const tables=(await pool.query(`SELECT c.relname name,c.relrowsecurity rls,c.relforcerowsecurity force_rls,
+ pg_get_userbyid(c.relowner) owner,
+ (SELECT jsonb_agg(jsonb_build_array(a.grantor,a.grantee,a.privilege_type,a.is_grantable)
+ ORDER BY a.grantor,a.grantee,a.privilege_type,a.is_grantable)
+ FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a) acl
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r'${tableFilter} ORDER BY c.relname`)).rows;
  const schema=[],data=[];
  for(const t of tables){
@@ -139,9 +143,14 @@ async function fingerprint(pool,{oldOnly=false}={}){
   const rows=(await pool.query('SELECT to_jsonb(t) row FROM '+name+' t ORDER BY to_jsonb(t)::text')).rows.map(r=>r.row);
   data.push({table:t.name,n:rows.length,sha:c1Digest(rows)});
  }
- const functions=(await pool.query("SELECT p.proname,pg_get_functiondef(p.oid) def FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prokind='f'"+
+ const functions=(await pool.query(`SELECT p.proname,pg_get_functiondef(p.oid) def,
+ pg_get_userbyid(p.proowner) owner,(SELECT jsonb_agg(jsonb_build_array(a.grantor,a.grantee,a.privilege_type,a.is_grantable)
+ ORDER BY a.grantor,a.grantee,a.privilege_type,a.is_grantable)
+ FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a) acl
+ FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prokind='f'`+
   (oldOnly?" AND p.proname NOT LIKE 'mvp_checklist_c1_%'":"")+" ORDER BY p.proname,pg_get_functiondef(p.oid)")).rows;
- return {schema:c1Digest({schema,functions}),data:c1Digest(data),counts:Object.fromEntries(data.map(x=>[x.table,x.n]))};
+ return {schema:c1Digest({schema,functions}),data:c1Digest(data),counts:Object.fromEntries(data.map(x=>[x.table,x.n])),
+  schemaParts:Object.fromEntries([...schema.map(x=>[x.table.name,c1Digest(x)]),...functions.map(x=>['function:'+x.proname,c1Digest(x)])])};
 }
 async function restoreCopy(name,bytes){
  assert.ok([baselineRestore,populatedRestore].includes(name));
@@ -202,6 +211,13 @@ try{
  log('C1B_BASELINE_FINGERPRINT',base);
  const baseDump=dump(original);
  const recoveredBaseline=await restoreCopy(baselineRestore,baseDump);
+ // pg_dump may omit a default ACL that was explicitly materialized by an
+ // equivalent REVOKE; verify *effective* privilege tuples, not null-vs-array
+ // catalog representation. Log any actual representation difference for audit.
+ const rawAcl=async p=>(await p.query("SELECT relname,relacl::text acl FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' ORDER BY relname")).rows;
+ const aclsA=await rawAcl(db),aclsB=await rawAcl(recoveredBaseline);
+ const aclDiff=aclsA.filter((a,i)=>a.acl!==aclsB[i]?.acl).map(a=>a.relname);
+ log('C1B_BASELINE_RAW_ACL_REPRESENTATION_DIFF',{tables:aclDiff});
  assert.deepEqual(await fingerprint(recoveredBaseline),base);
  log('C1B_BASELINE_RESTORE_EQUAL_PASS');
  // Real failed DDL transaction, deliberately before commit, then exact apply.
