@@ -1,0 +1,58 @@
+# CHECKLIST-C1-B isolated persistence qualification only. Public standard runner.
+# Exact branch/path gate; no hosted credentials, work app, deployment or actual business data.
+name: Checklist C1-B exact source and isolated PostgreSQL 17
+on:
+  push:
+    branches: [feature/checklist-c1-pilot-20261222]
+    paths:
+      - .github/workflows/checklist-c1-b-20261222.yml
+      - checklist-c1-persistence.mjs
+      - migrations/checklist_c1_b_persistence_CANDIDATE_TEST_ONLY.sql
+      - migrations/checklist_c1_b_persistence_MIGRATION_PLAN.md
+      - tests/checklist-persistence-c1b*.mjs
+permissions:
+  contents: read
+concurrency:
+  group: checklist-c1-b-20261222
+  cancel-in-progress: false
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: c1b_synthetic_test_only
+          POSTGRES_DB: vbos_checklist_c1b_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_checklist_c1b_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      C1B_TEST_DATABASE_URL: postgresql://postgres:c1b_synthetic_test_only@127.0.0.1:5432/vbos_checklist_c1b_ci
+      C1B_PG_CONTAINER: ${{ job.services.postgres.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing dependency
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund
+      - name: Exact source and mandatory regression
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          node --check checklist-c1-persistence.mjs
+          node --check tests/checklist-persistence-c1b.pg.e2e.mjs
+          node --check tests/checklist-persistence-c1b-restart.mjs
+          npm run verify:source
+          npm test
+      - name: PostgreSQL 17 source validation, transactions, concurrency, restart and recovery
+        run: node tests/checklist-persistence-c1b.pg.e2e.mjs
+      - name: Exact candidate receipt
+        run: echo "C1_B_SHA=${{ github.sha }} SOURCE=PASS NODE=PASS PG17=PASS RECOVERY=PASS"
