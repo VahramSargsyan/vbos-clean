@@ -38,7 +38,7 @@ export async function seedBaseline(db,target){
   for(const [n,x] of [...pilots,nonpilot].entries()){
    await c.query("INSERT INTO public.mvp_leads(id,request_key,title,status) VALUES($1,$2,'TEST lead','won')",[x.estimate.sourceLeadId,randomUUID()]);
    await c.query("INSERT INTO public.mvp_orders(id,request_key,object_id,lead_id,title,status) VALUES($1,$2,$3,$4,$5,'open')",
-    [x.order.id,randomUUID(),id(4),x.estimate.sourceLeadId,['TEST — квартира, две мойки','TEST — условные отопление/тёплый пол','TEST — неисправный источник','TEST — обычный заказ'][n]]);
+    [x.order.id,randomUUID(),id(4),x.estimate.sourceLeadId,['TEST — квартира, две мойки','TEST — условные отопление/тёплый пол','TEST — неисправный источник','TEST — прежний формат v1','TEST — обычный заказ'][n]]);
    if(x===nonpilot)continue;
    await c.query(`INSERT INTO public.mvp_estimates(id,source_lead_id,request_key,status,title,revision,accepted_at,accepted_revision,accepted_total_amd,work_order_id)
     VALUES($1,$2,$3,'accepted','TEST estimate',3,'2026-12-22T10:00:00+04:00',3,'1000',$4)`,[x.estimate.id,x.estimate.sourceLeadId,randomUUID(),x.order.id]);

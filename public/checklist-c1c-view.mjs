@@ -8,6 +8,7 @@ const btn=(action,id,name,extra='')=>'<button type="button" class="compact" data
 const pointLabel=p=>p.room+' · '+p.id;
 const errors={STALE_RUN_REVISION:'План изменился в другой сессии. Загружена актуальная версия; действие не сохранено.',
  C1B_PILOT_BOUND:'Достигнут предел истории тестового плана (160 событий / 512 КиБ). Изменение не сохранено.',
+ C1D_RESOURCE_BOUND:'Достигнут предел размера записи или номера ревизии. Изменение не сохранено.',
  C1B_SNAPSHOT_CONSTRAINT:'Снимок не прошёл ограничение размера (512 КиБ) или целостности PostgreSQL. Изменение не сохранено.',
  C1B_REQUEST_KEY_CONFLICT:'Ключ запроса уже связан с другим действием. Изменение не сохранено.',
  C1B_CANONICAL_LINES_MISMATCH:'Строки принятой сметы не совпадают. План не создан.',
@@ -41,7 +42,7 @@ function historyHtml(h){
  return '<div class="record"><p class="small">'+esc('Рев. '+h.revision+' · '+h.actor+' · '+h.at+' · '+h.reason+' · '+detail)+'</p>'+
   btn('history',h.revision,'Снимок рев. '+h.revision)+'</div>';
 }
-function planHtml(result){
+function planHtml(result,page=result){
  const run=result.run,a=nextAction(run);
  return '<p class="muted small">Смета рев. '+run.estimateRevision+' · план рев. <strong data-c1-revision>'+result.revision+'</strong> · 6 монтажных работ</p>'+
  '<div class="card c1-a1" data-next-point="'+esc(a?.pointId||'')+'"><p class="muted small">Ближайшее действие / А1</p><strong>'+esc(a?(a.pointId==='ORDER'?'':pointLabel(run.points[a.pointId])+' · ')+a.title:'Нет готовых действий')+'</strong></div>'+
@@ -56,7 +57,11 @@ function planHtml(result){
  (stage.id==='finish'?'<p class="muted small">Отдельный фронт после отделки</p>'+Object.values(run.fronts).filter(f=>f.phase==='finish').map(f=>frontHtml(run,f)).join(''):'')+
  run.tasks.filter(t=>t.stage===stage.id).map(t=>taskHtml(run,t)).join('')+'</details>').join('')+
  (run.omitted.length?'<p role="alert">Есть строки без явной связи: '+run.omitted.map(o=>esc(o.lineKey)).join(', ')+'</p>':'')+
- '<details data-open="history"><summary>История подтверждений · '+run.history.length+'</summary>'+btn('history',0,'Исходный снимок')+run.history.slice().reverse().map(historyHtml).join('')+'</details>'+
+ '<details data-open="history"><summary>История подтверждений · '+(result.historyTotal??run.history.length)+'</summary>'+btn('history',0,'Исходный снимок')+
+ (page.formatVersion===2?'<p class="muted small">Ревизии '+(page.run.history[0]?.revision??0)+'–'+(page.run.history.at(-1)?.revision??0)+' из '+page.historyTotal+'</p>':'')+
+ page.run.history.slice().reverse().map(historyHtml).join('')+
+ (page.historyBefore?btn('older',page.historyBefore,'Более ранние события'):'')+
+ (page!==result?btn('latestHistory','','К последним событиям'):'')+'</details>'+
  '<p class="muted small">Тестовая сдача не закрывает заказ и не создаёт WorkLog.</p>';
 }
 const sessions=new Map();
@@ -67,7 +72,7 @@ function paint(s){
  root.innerHTML='<section class="card c1-panel" aria-label="Ход работ"><h2>Ход работ</h2><p class="muted small">Изолированный TEST · синтетический SOP 2.4</p>'+
  (s.note?'<p role="'+(s.error?'alert':'status')+'" class="c1-alert" data-c1-message>'+esc(s.note)+'</p>':'')+
  (s.busy?'<p role="status" data-c1-loading>Подтверждение сервера…</p>':'')+
- (s.loaded?(s.result?planHtml(s.result):'<p data-c1-empty>План ещё не создан.</p>'+btn('generate','','Сформировать план')):(s.busy?'':'<p>План не загружен.</p>'))+
+ (s.loaded?(s.result?planHtml(s.result,s.historyPage||s.result):'<p data-c1-empty>План ещё не создан.</p>'+btn('generate','','Сформировать план')):(s.busy?'':'<p>План не загружен.</p>'))+
  (s.pending&&!s.busy?btn('retry','','Повторить тот же запрос'):'')+
  (!s.busy?btn('reload','','Обновить с сервера'):'')+
  (s.historical?'<details open data-open="historical"><summary>Исторический снимок · рев. '+s.historical.revision+'</summary><p>Только чтение · '+esc(s.historical.run.template.sop.version)+'</p>'+
@@ -80,7 +85,7 @@ function paint(s){
 const endpoint=s=>'/api/checklist-c1/orders/'+encodeURIComponent(s.order);
 async function load(s,keepNote=false){
  s.busy=true;if(!keepNote){s.note='';s.error=false;}paint(s);
- try{const a=await s.api(endpoint(s));s.result=a.result;s.loaded=true;}
+ try{const a=await s.api(endpoint(s));s.result=a.result;s.historyPage=null;s.loaded=true;}
  catch(e){s.note=errorText(e);s.error=true;}
  finally{s.busy=false;paint(s);}
 }
@@ -106,6 +111,13 @@ async function click(s,b){
  if(a==='reload'){await load(s);return;}
  if(a==='retry'){await write(s);return;}
  if(s.pending)return;
+ if(a==='latestHistory'){s.historyPage=null;paint(s);return;}
+ if(a==='older'){
+  s.busy=true;paint(s);
+  try{s.historyPage=(await s.api(endpoint(s)+'?revision='+s.result.revision+'&before='+encodeURIComponent(id))).result;}
+  catch(e){s.note=errorText(e);s.error=true;}
+  finally{s.busy=false;paint(s);}return;
+ }
  if(a==='history'){
   s.busy=true;paint(s);
   try{s.historical=(await s.api(endpoint(s)+'?revision='+encodeURIComponent(id))).result;}

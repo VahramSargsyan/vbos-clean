@@ -103,7 +103,7 @@ export async function disabledBrowser(opts){
   console.log('C1C_DISABLED_ACTUAL_CARD_PASS');
  }});
 }
-export async function mainBrowser(opts,{externalStale,fillBound}){
+export async function mainBrowser(opts,{externalStale,fillBound,durable=false}){
  await withBrowser({...opts,flow:async b=>{
   await b.login();await b.openOrder(nonpilot.order.id);
   assert.equal(await b.evaluate('!!document.querySelector("[data-c1-order],.c1-panel")'),false);
@@ -153,17 +153,30 @@ export async function mainBrowser(opts,{externalStale,fillBound}){
   await b.shot('06-history-390','[data-open="historical"]');
   const bound=await fillBound(saved);
   await b.click('[data-c1-action="reload"]');await b.waitRev(bound);
-  // An extra mutation, UI must display real rejected response and keep historic state.
-  await b.click('[data-front="WASH-01/rough"] [data-condition=materials] [data-id="WASH-01/rough|materials|NOT_READY"]');
-  await b.until('document.querySelector("[data-c1-message]")?.textContent.includes("Достигнут предел")&&!document.querySelector("[data-c1-loading]")','visible bound error');
-  assert.equal(await b.rev(),bound);await b.shot('07-bound-390','.c1-panel');
+  if(durable){
+   await b.click('[data-open="history"] [data-c1-action="history"][data-id="'+bound+'"]');
+   await b.until('document.querySelector("[data-open=historical] summary")?.innerText.includes("'+bound+'")','history revision beyond 999');
+   assert.equal(await b.evaluate('document.querySelectorAll("[data-open=history] [data-c1-action=history]").length'),26);
+   await b.click('[data-c1-action="older"]');
+   await b.until('!!document.querySelector("[data-c1-action=latestHistory]")&&!document.querySelector("[data-c1-loading]")','older page');
+   assert.equal(await b.evaluate('document.querySelectorAll("[data-open=history] [data-c1-action=history]").length'),26);
+   await b.layout(390);await b.shot('07-durable-older-390','[data-open="history"]');
+   await b.click('[data-c1-action="latestHistory"]');
+   await b.until('!!document.querySelector("[data-open=history] [data-c1-action=history][data-id="'+bound+'"]")','latest page');
+  }else{
+   // Extra mutation on v1: actual rejected response, prior state retained.
+   await b.click('[data-front="WASH-01/rough"] [data-condition=materials] [data-id="WASH-01/rough|materials|NOT_READY"]');
+   await b.until('document.querySelector("[data-c1-message]")?.textContent.includes("Достигнут предел")&&!document.querySelector("[data-c1-loading]")','visible bound error');
+   assert.equal(await b.rev(),bound);await b.shot('07-bound-390','.c1-panel');
+  }
   console.log('C1C_BROWSER_UI_FLOW_PASS',JSON.stringify({completedRevision:saved,boundRevision:bound}));
  }});
 }
-export async function restartBrowser(opts,expected){
+export async function restartBrowser(opts,expected,durable=false){
  await withBrowser({...opts,flow:async b=>{
   await b.login(390);await b.openOrder();await b.waitRev(expected);
-  assert.equal(await b.status('ORDER','finalHandover'),'DONE');
+  if(!durable)assert.equal(await b.status('ORDER','finalHandover'),'DONE');
+  else assert.equal(await b.evaluate('document.querySelectorAll("[data-open=history] [data-c1-action=history]").length'),26);
   await b.layout(390);await b.shot('08-restart-390','.c1-panel');
   console.log('C1C_BROWSER_RESTART_PASS revision='+expected);
  }});

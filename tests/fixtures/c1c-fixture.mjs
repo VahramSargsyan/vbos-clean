@@ -17,7 +17,7 @@ export function fixture(n=0,flags={}){
  }
  return x;
 }
-export const pilots=[fixture(),fixture(1,{heating:true,ufh:true}),fixture(2)];
+export const pilots=[fixture(),fixture(1,{heating:true,ufh:true}),fixture(2),fixture(4)];
 export const pilotIds=pilots.map(x=>x.order.id);
 export const identity=x=>({orderId:x.order.id,estimateId:x.estimate.id,acceptedRevision:x.estimate.acceptedRevision});
 export const spec=x=>({points:x.points.map(p=>({id:p.id,room:p.room,fixture:p.fixture,

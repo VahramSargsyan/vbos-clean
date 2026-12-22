@@ -1,4 +1,4 @@
-// CHECKLIST-C1-B: isolated TEST-only adapter. Never imported by server/startup.
+// CHECKLIST-C1-B/D: isolated TEST-only adapter. Imported only behind C1-C guard.
 // Only exact disposable C1-B database names and synthetic trusted test actors.
 import {createHash} from 'node:crypto';
 import {projectPilot,evolvePilot,PILOT_TEMPLATE,FRONT_CONDITIONS} from './checklist-c1-model.mjs';
@@ -15,6 +15,7 @@ const canonical=x=>JSON.stringify(x,(_,v)=>isObject(v)?Object.fromEntries(Object
 export const c1Digest=x=>createHash('sha256').update(canonical(x)).digest('hex');
 const equal=(a,b)=>canonical(a)===canonical(b);
 const FORMAT=1, MAX_REVISION=160, MAX_SNAPSHOT_BYTES=524288;
+export const C1D_MAX_REVISION=2147483647, C1D_HISTORY_PAGE=25;
 export function assertC1BUrl(value){
  const u=new URL(value);
  require(u.protocol==='postgresql:'&&u.hostname==='127.0.0.1'&&u.port==='5432'&&
@@ -74,7 +75,7 @@ function normalizeSpec(spec){
 }
 function normalizedCommand(event){
  require(isObject(event)&&Number.isInteger(event.expectedRevision)&&event.expectedRevision>=0&&
-  event.expectedRevision<=MAX_REVISION&&text(event.reason,300),'INVALID_COMMAND');
+  event.expectedRevision<=C1D_MAX_REVISION&&text(event.reason,300),'INVALID_COMMAND');
  const base={type:event.type,expectedRevision:event.expectedRevision,reason:event.reason};
  const common=['type','expectedRevision','reason'];
  if(event.type==='front'){
@@ -154,12 +155,12 @@ function normalizedIdentity(i){
 const taskShape=t=>{const {status,fact,...shape}=t;return shape;};
 function validateState(header,row){
  const s=row?.snapshot;
- require(header.format_version===FORMAT&&row?.revision!==null&&Number.isInteger(row.revision)&&isObject(s)&&
+ require([1,2].includes(header.format_version)&&row?.revision!==null&&Number.isInteger(row.revision)&&isObject(s)&&
   s.revision===row.revision&&s.orderId===header.order_id&&s.estimateId===header.estimate_id&&
   s.estimateRevision===header.accepted_revision&&isObject(s.source)&&isObject(s.template)&&row.snapshot_sha256===c1Digest(s)&&
   c1Digest(s.source)===header.projection_sha256&&c1Digest(s.template)===header.template_sha256&&
-  Array.isArray(s.history)&&s.history.length===row.revision&&s.history.every((h,i)=>h.revision===i+1&&text(h.actor,80)&&
-   text(h.reason,300)&&Number.isFinite(Date.parse(h.at)))&&Array.isArray(s.tasks)&&isObject(s.points)&&isObject(s.fronts),
+  (header.format_version===1?Array.isArray(s.history)&&s.history.length===row.revision&&s.history.every((h,i)=>h.revision===i+1&&text(h.actor,80)&&
+   text(h.reason,300)&&Number.isFinite(Date.parse(h.at))):!Object.hasOwn(s,'history')&&row.format_version===2)&&Array.isArray(s.tasks)&&isObject(s.points)&&isObject(s.fronts),
   'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
  try{
   const base=projectPilot(s.source,s.template);
@@ -178,10 +179,33 @@ async function headerFor(db,id,lock=false){
  const h=(await db.query('SELECT * FROM public.mvp_checklist_c1_runs WHERE id=$1'+(lock?' FOR UPDATE':''),[id])).rows[0];
  require(h,'C1B_RUN_NOT_FOUND');return h;
 }
-async function readRevision(db,h,revision=null){
- const row=(await db.query('SELECT revision,snapshot,snapshot_sha256 FROM public.mvp_checklist_c1_revisions WHERE run_id=$1 AND revision IS NOT NULL'+
+function verifyEvent(r){
+ const e=r.event;
+ require(r.format_version===2&&keys(e,['revision','type','actor','at','reason','diff'])&&
+  e.revision===r.revision&&['front','complete','cancel','revisePoint'].includes(e.type)&&
+  /^TEST[- ].{1,70}$/.test(e.actor)&&text(e.actor,80)&&text(e.reason,300)&&Number.isFinite(Date.parse(e.at))&&
+  isObject(e.diff)&&r.event_sha256===c1Digest(e),'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
+ return e;
+}
+async function readRevision(db,h,revision=null,before=null){
+ require([1,2].includes(h.format_version),'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
+ const row=(await db.query('SELECT revision,snapshot,snapshot_sha256'+(h.format_version===2?',format_version,event,event_sha256':'')+
+  ' FROM public.mvp_checklist_c1_revisions WHERE run_id=$1 AND revision IS NOT NULL'+
   (revision===null?' ORDER BY revision DESC LIMIT 1':' AND revision=$2'),revision===null?[h.id]:[h.id,revision])).rows[0];
- require(row,'C1B_REVISION_NOT_FOUND');return validateState(h,row);
+ require(row,'C1B_REVISION_NOT_FOUND');
+ const result=validateState(h,row);
+ if(h.format_version===1){require(before===null,'C1B_READ_ID_REQUIRED');return result;}
+ if(row.revision===0)require(row.event===null&&row.event_sha256===null,'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
+ else verifyEvent(row);
+ // Inclusive upper anchor is immutable: same receipt always returns same page.
+ require(before===null||(Number.isInteger(before)&&before>=1&&before<=row.revision+1),'C1B_READ_ID_REQUIRED');
+ const upper=before===null?row.revision:before-1;
+ const low=Math.max(1,upper-C1D_HISTORY_PAGE+1);
+ const page=upper===0?[]:(await db.query(`SELECT revision,format_version,event,event_sha256 FROM public.mvp_checklist_c1_revisions
+  WHERE run_id=$1 AND revision BETWEEN $2 AND $3 ORDER BY revision`,[h.id,low,upper])).rows;
+ require(page.length===Math.max(0,upper-low+1)&&page.every((e,i)=>e.revision===low+i),'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
+ return {...result,formatVersion:2,historyTotal:row.revision,historyBefore:low>1?low:null,
+  run:{...result.run,history:page.map(verifyEvent)}};
 }
 async function receipt(db,key,digest){
  const r=(await db.query('SELECT run_id,revision,parent_revision,request_sha256 FROM public.mvp_checklist_c1_revisions WHERE request_key=$1',[key])).rows[0];
@@ -190,14 +214,28 @@ async function receipt(db,key,digest){
  return readRevision(db,await headerFor(db,r.run_id),r.revision??r.parent_revision);
 }
 async function append(db,{key,header,revision,parent,digest,run}){
+ if(header.format_version===2){
+  const history=run?.history;
+  require(revision===null||(revision<=C1D_MAX_REVISION&&Array.isArray(history)&&history.length===(revision===0?0:1)),'C1D_RESOURCE_BOUND');
+  const state=run===null?null:Object.fromEntries(Object.entries(run).filter(([k])=>k!=='history'));
+  const event=revision>0?history[0]:null;
+  require(state===null||Buffer.byteLength(canonical(state))<=MAX_SNAPSHOT_BYTES&&
+   (event===null||Buffer.byteLength(canonical(event))<=MAX_SNAPSHOT_BYTES),'C1D_RESOURCE_BOUND');
+  await db.query(`INSERT INTO public.mvp_checklist_c1_revisions(request_key,run_id,revision,parent_revision,request_sha256,snapshot,snapshot_sha256,format_version,event,event_sha256)
+   VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,2,$8::jsonb,$9)`,[key,header.id,revision,parent,digest,state===null?null:JSON.stringify(state),
+   state===null?null:c1Digest(state),event===null?null:JSON.stringify(event),event===null?null:c1Digest(event)]);
+  return;
+ }
+ require(header.format_version===1,'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
  require(revision===null||(revision<=MAX_REVISION&&Buffer.byteLength(canonical(run))<=MAX_SNAPSHOT_BYTES),'C1B_PILOT_BOUND');
  await db.query(`INSERT INTO public.mvp_checklist_c1_revisions(request_key,run_id,revision,parent_revision,request_sha256,snapshot,snapshot_sha256)
  VALUES($1,$2,$3,$4,$5,$6::jsonb,$7)`,[key,header.id,revision,parent,digest,run===null?null:JSON.stringify(run),run===null?null:c1Digest(run)]);
 }
-export function createC1BStore({pool,actor,fault=async()=>{}}){
+export function createC1BStore({pool,actor,fault=async()=>{},format=FORMAT}){
  // No caller actor field in commands. Test actor is fixed at the privileged harness boundary;
  // a future live handler must derive it from the actual authenticated session.
  require(/^TEST[- ].{1,70}$/.test(actor||'')&&text(actor,80),'C1B_TRUSTED_SYNTHETIC_ACTOR_REQUIRED');
+ require([1,2].includes(format),'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
  const target=assertC1BUrl(pool.options.connectionString);
  const transact=async fn=>{
   const db=await pool.connect();
@@ -223,7 +261,7 @@ export function createC1BStore({pool,actor,fault=async()=>{}}){
     const inserted=(await db.query(`INSERT INTO public.mvp_checklist_c1_runs(order_id,estimate_id,accepted_revision,format_version,
      accepted_snapshot_sha256,projection_sha256,template_sha256,generation_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
      ON CONFLICT(order_id,estimate_id,accepted_revision) DO NOTHING RETURNING *`,
-     [i.orderId,i.estimateId,i.acceptedRevision,FORMAT,source.rawDigest,c1Digest(initial.source),c1Digest(initial.template),digest])).rows[0];
+     [i.orderId,i.estimateId,i.acceptedRevision,format,source.rawDigest,c1Digest(initial.source),c1Digest(initial.template),digest])).rows[0];
     const h=inserted??(await db.query(`SELECT * FROM public.mvp_checklist_c1_runs WHERE order_id=$1 AND estimate_id=$2
      AND accepted_revision=$3 FOR UPDATE`,[i.orderId,i.estimateId,i.acceptedRevision])).rows[0];
     require(h,'C1B_RUN_NOT_FOUND');
@@ -244,21 +282,25 @@ export function createC1BStore({pool,actor,fault=async()=>{}}){
    const cmd=normalizedCommand(event),digest=c1Digest({action:'command',runId,event:cmd,actor});
    return transact(async db=>{
     const h=await headerFor(db,runId,true);
+    if(h.format_version===1)require(cmd.expectedRevision<=MAX_REVISION,'INVALID_COMMAND');
     const replay=await receipt(db,key,digest);if(replay)return replay;
     const current=await readRevision(db,h);
     require(cmd.expectedRevision===current.revision,'STALE_RUN_REVISION');
-    require(current.revision<MAX_REVISION,'C1B_PILOT_BOUND');
+    if(h.format_version===1){
+     require(current.revision<MAX_REVISION,'C1B_PILOT_BOUND');
+    }else require(current.revision<C1D_MAX_REVISION,'C1D_RESOURCE_BOUND');
     const at=await now(db),modelEvent={...cmd,actor,at,
      ...(cmd.type==='revisePoint'?{parameter:confirmedParameter(cmd.parameter,actor,at)}:{})};
-    const next=evolvePilot(current.run,modelEvent);
+    // Unchanged C1-A model produces exactly one event if given empty history.
+    const next=evolvePilot(h.format_version===2?{...current.run,history:[]}:current.run,modelEvent);
     await append(db,{key,header:h,revision:next.revision,parent:current.revision,digest,run:next});
     await fault('after-receipt',db);
     return readRevision(db,h,next.revision);
    });
   },
-  async read(runId,revision=null){
-   require(uuid(runId)&&(revision===null||(Number.isInteger(revision)&&revision>=0)),'C1B_READ_ID_REQUIRED');
-   return transact(async db=>readRevision(db,await headerFor(db,runId),revision));
+  async read(runId,revision=null,before=null){
+   require(uuid(runId)&&(revision===null||(Number.isInteger(revision)&&revision>=0&&revision<=C1D_MAX_REVISION)),'C1B_READ_ID_REQUIRED');
+   return transact(async db=>readRevision(db,await headerFor(db,runId),revision,before));
   }
  };
 }

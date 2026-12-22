@@ -1,10 +1,13 @@
 # Exact source, public standard CI, isolated service container only.
-name: Checklist C1-C authenticated actual order card PG17 Chromium
+name: Checklist C1-D durable history PG17 HTTP Chromium recovery
 on:
   push:
     branches: [feature/checklist-c1-pilot-20261222]
     paths:
       - .github/workflows/checklist-c1-c-20261222.yml
+      - checklist-c1-persistence.mjs
+      - migrations/checklist_c1_d_history*
+      - tests/c1d-history.pg.e2e.mjs
       - checklist-c1c-http.mjs
       - public/checklist-c1c-view.mjs
       - public/checklist-c1c.css
@@ -20,7 +23,7 @@ concurrency:
 jobs:
   qualify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17
@@ -38,31 +41,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Install existing dependency
         run: npm install --no-save --ignore-scripts --no-audit --no-fund
-      - name: Exact source, unchanged C1-B and mandatory regression
+      - name: Exact source, unchanged C1-A and original C1-B SQL
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.sha }}"
-          git diff --exit-code 2a6c0c9a3fdd56572a46c903f4f62c413eff9fd8 HEAD -- checklist-c1-model.mjs checklist-c1-persistence.mjs migrations/checklist_c1_b_persistence_CANDIDATE_TEST_ONLY.sql
+          git diff --exit-code 2a6c0c9a3fdd56572a46c903f4f62c413eff9fd8 HEAD -- checklist-c1-model.mjs migrations/checklist_c1_b_persistence_CANDIDATE_TEST_ONLY.sql
           npm run verify:source
           npm test
-      - name: Actual authenticated HTTP PG17 and mobile Chromium
+      - name: Actual mixed-format PG17 migration, HTTP, Chromium and recovery
         env:
           C1B_PG_CONTAINER: ${{ job.services.postgres.id }}
           C1C_SCREENSHOTS: ${{ runner.temp }}/c1c-screenshots
-        run: node tests/c1c-integration.pg.e2e.mjs
+        run: node tests/c1d-history.pg.e2e.mjs
       - name: Actual isolated mobile screenshots
         uses: actions/upload-artifact@v4
         with:
-          name: checklist-c1-c-mobile
+          name: checklist-c1-d-mobile
           path: ${{ runner.temp }}/c1c-screenshots
           if-no-files-found: error
           retention-days: 3
       - name: Exact candidate receipt
-        run: echo "C1_C_SHA=${{ github.sha }} SOURCE=PASS NODE=PASS PG17=PASS HTTP=PASS CHROMIUM=PASS"
+        run: echo "C1_D_SHA=${{ github.sha }} SOURCE=PASS NODE=PASS PG17=PASS HTTP=PASS CHROMIUM=PASS RECOVERY=PASS"

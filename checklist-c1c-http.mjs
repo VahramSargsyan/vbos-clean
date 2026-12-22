@@ -1,5 +1,5 @@
 // C1-C strictly isolated HTTP boundary. Loaded only by explicitly guarded TEST activation.
-import {assertC1BUrl,assertC1BTarget,createC1BStore,c1Digest} from './checklist-c1-persistence.mjs';
+import {assertC1BUrl,assertC1BTarget,createC1BStore,c1Digest,C1D_MAX_REVISION} from './checklist-c1-persistence.mjs';
 import {pilots,pilotIds,identity,spec,testLogin} from './tests/fixtures/c1c-fixture.mjs';
 
 export function activationTarget(env){
@@ -16,6 +16,9 @@ export async function verifyActivation(pool,target,system){
  // Existing schema is required, never install from a server process.
  const s=(await pool.query("SELECT to_regclass('public.mvp_checklist_c1_runs') r,to_regclass('public.mvp_checklist_c1_revisions') v")).rows[0];
  if(!s.r||!s.v)throw Error('C1C_QUALIFIED_SCHEMA_REQUIRED');
+ const f=(await pool.query(`SELECT count(*)::int n FROM pg_constraint WHERE conrelid='public.mvp_checklist_c1_revisions'::regclass
+  AND conname IN ('mvp_checklist_c1_revision_format_fk','mvp_checklist_c1_revisions_check') AND convalidated`)).rows[0];
+ if(f.n!==2)throw Error('C1D_QUALIFIED_SCHEMA_REQUIRED');
  console.log('C1C_SERVER_GUARD_PASS',result.db,result.version);
 }
 export {pilotIds};
@@ -28,7 +31,7 @@ export async function checklistHttp({pool,req,pathname,ownerLogin,readBody,AppEr
  if(account!==testLogin)fail(403,'CHECKLIST_SYNTHETIC_OWNER_REQUIRED');
  const target=assertC1BUrl(pool.options.connectionString);
  await assertC1BTarget(pool,target);
- const actor='TEST-'+account,store=createC1BStore({pool,actor});
+ const actor='TEST-'+account,store=createC1BStore({pool,actor,format:2});
  const m=/^\/api\/checklist-c1\/orders\/([0-9a-f-]{36})(?:\/(generate|command))?$/.exec(pathname);
  if(!m)fail(404,'CHECKLIST_NOT_FOUND');
  const [,orderId,action]=m,x=pilots.find(p=>p.order.id===orderId);
@@ -50,11 +53,14 @@ export async function checklistHttp({pool,req,pathname,ownerLogin,readBody,AppEr
  const envelope=result=>({result,digest:result?c1Digest(result.run):null});
  try{
   if(req.method==='GET'&&!action){
-   if(query.length>1||query.some(k=>k!=='revision')||
-      (query.length&&!/^(0|[1-9][0-9]{0,2})$/.test(url.searchParams.get('revision'))))fail(400,'CHECKLIST_QUERY_INVALID');
+   const number=k=>{const v=url.searchParams.get(k);return v!==null&&/^(0|[1-9][0-9]{0,9})$/.test(v)?Number(v):NaN;};
+   const revision=query.includes('revision')?number('revision'):null,before=query.includes('before')?number('before'):null;
+   if(query.length>2||new Set(query).size!==query.length||query.some(k=>!['revision','before'].includes(k))||
+      (revision!==null&&(!Number.isInteger(revision)||revision>C1D_MAX_REVISION))||
+      (before!==null&&(revision===null||!Number.isInteger(before)||before<1||before>revision+1)))fail(400,'CHECKLIST_QUERY_INVALID');
    const h=await header();
    if(!h&&query.length)fail(404,'C1B_RUN_NOT_FOUND');
-   return {orderId,estimateRevision:i.acceptedRevision,...envelope(h?await store.read(h.id,query.length?Number(url.searchParams.get('revision')):null):null)};
+   return {orderId,estimateRevision:i.acceptedRevision,...envelope(h?await store.read(h.id,revision,before):null)};
   }
   if(req.method!=='POST'||query.length)fail(404,'CHECKLIST_NOT_FOUND');
   const body=await readBody(req);
@@ -77,7 +83,7 @@ export async function checklistHttp({pool,req,pathname,ownerLogin,readBody,AppEr
   if(e.code==='23514'&&e.schema==='public'&&e.table==='mvp_checklist_c1_revisions'&&
      e.constraint==='mvp_checklist_c1_revisions_check')fail(409,'C1B_SNAPSHOT_CONSTRAINT');
   const code=e.code||e.message;
-  if(code==='STALE_RUN_REVISION'||code==='C1B_PILOT_BOUND'||code==='C1B_REQUEST_KEY_CONFLICT'||
+  if(code==='STALE_RUN_REVISION'||code==='C1B_PILOT_BOUND'||code==='C1D_RESOURCE_BOUND'||code==='C1B_REQUEST_KEY_CONFLICT'||
      code==='C1B_GENERATION_CONTEXT_CONFLICT'||code==='TASK_NOT_READY'||code==='TASK_CANNOT_CANCEL'||
      code==='C1B_CANONICAL_LINES_MISMATCH'||code==='C1B_CANONICAL_ACCEPTED_REVISION_REQUIRED')fail(409,code);
   if(code==='C1B_RUN_NOT_FOUND'||code==='C1B_REVISION_NOT_FOUND')fail(404,code);
