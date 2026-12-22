@@ -32,7 +32,6 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       C1B_TEST_DATABASE_URL: postgresql://postgres:c1b_synthetic_test_only@127.0.0.1:5432/vbos_checklist_c1b_ci
-      C1B_PG_CONTAINER: ${{ job.services.postgres.id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +52,8 @@ jobs:
           npm run verify:source
           npm test
       - name: PostgreSQL 17 source validation, transactions, concurrency, restart and recovery
+        env:
+          C1B_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: node tests/checklist-persistence-c1b.pg.e2e.mjs
       - name: Exact candidate receipt
         run: echo "C1_B_SHA=${{ github.sha }} SOURCE=PASS NODE=PASS PG17=PASS RECOVERY=PASS"
