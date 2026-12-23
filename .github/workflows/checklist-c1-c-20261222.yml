@@ -1,0 +1,74 @@
+# Exact source, public standard CI, isolated service container only.
+name: Checklist C1-E canonical mapping PG17 HTTP Chromium recovery
+on:
+  push:
+    branches: [feature/checklist-c1-pilot-20261222, feature/checklist-c1-release-20261224]
+    paths:
+      - .github/workflows/checklist-c1-c-20261222.yml
+      - checklist-c1-persistence.mjs
+      - migrations/checklist_c1_d_history*
+      - tests/c1e-canonical.pg.e2e.mjs
+      - checklist-c1e-source.mjs
+      - checklist-c1-model.mjs
+      - tests/fixtures/c1e-fixture.mjs
+      - checklist-c1c-http.mjs
+      - public/checklist-c1c-view.mjs
+      - public/checklist-c1c.css
+      - server.mjs
+      - public/app.js
+      - tests/c1c-integration.pg.e2e.mjs
+      - tests/fixtures/c1c-*.mjs
+permissions:
+  contents: read
+concurrency:
+  group: checklist-c1-c-20261222
+  cancel-in-progress: false
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: c1c_synthetic_test_only
+          POSTGRES_DB: vbos_checklist_c1b_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vbos_checklist_c1b_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      C1B_TEST_DATABASE_URL: postgresql://postgres:c1c_synthetic_test_only@127.0.0.1:5432/vbos_checklist_c1b_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing dependency
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund
+      - name: Exact source and unchanged qualified checklist schema
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          git diff --exit-code 267d5ccf6caf1bb2e078d4694a2a901be3b417d5 HEAD -- migrations/checklist_c1_b_persistence_CANDIDATE_TEST_ONLY.sql migrations/checklist_c1_d_history_CANDIDATE_TEST_ONLY.sql
+          npm run verify:source
+          npm test
+      - name: Actual targeted canonical PG17 HTTP Chromium recovery
+        env:
+          C1B_PG_CONTAINER: ${{ job.services.postgres.id }}
+          C1C_SCREENSHOTS: ${{ runner.temp }}/c1c-screenshots
+        run: node tests/c1e-canonical.pg.e2e.mjs
+      - name: Actual isolated mobile screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: checklist-c1-e-mobile
+          path: ${{ runner.temp }}/c1c-screenshots
+          if-no-files-found: error
+          retention-days: 3
+      - name: Exact candidate receipt
+        run: echo "C1_E_SHA=${{ github.sha }} SOURCE=PASS NODE=PASS PG17=PASS HTTP=PASS CHROMIUM=PASS RECOVERY=PASS"

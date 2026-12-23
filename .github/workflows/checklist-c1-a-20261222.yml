@@ -1,0 +1,42 @@
+# CHECKLIST-C1-A only: public standard runner, exact source, no secrets, DB, deploy or external service.
+name: Checklist C1-A source, model and mobile Chromium
+on:
+  push:
+    branches: [feature/checklist-c1-pilot-20261222]
+    paths: [.github/workflows/checklist-c1-a-20261222.yml, checklist-c1-model.mjs, tests/checklist-c1-*.mjs, tests/fixtures/checklist-c1-*.mjs]
+permissions:
+  contents: read
+concurrency:
+  group: checklist-c1-a-20261222
+  cancel-in-progress: false
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact source and mandatory Node tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          npm run verify:source
+          npm test
+      - name: Chromium synthetic mobile card
+        env:
+          C1_SCREENSHOTS: ${{ runner.temp }}/c1-screenshots
+        run: node tests/checklist-c1-browser.mjs
+      - name: Synthetic mobile screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: checklist-c1-a-mobile
+          path: ${{ runner.temp }}/c1-screenshots
+          if-no-files-found: error
+          retention-days: 3
+      - name: Exact candidate receipt
+        run: echo "C1_A_SHA=${{ github.sha }} SOURCE=PASS NODE=PASS CHROMIUM=PASS"
