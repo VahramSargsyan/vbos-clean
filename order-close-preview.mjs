@@ -17,7 +17,7 @@ export async function orderClosePreview(pool,url,{authorizeOwner,AppError}={}){
  // Point-in-time snapshot: MUST NEVER authorize a later write by itself.
  const sql=[
   'SELECT o.id::text AS id,o.title,o.status,o.revision,',
-  "EXISTS(SELECT 1 FROM public.mvp_legacy_import_map m WHERE m.target_id=o.id AND m.source_entity='WorkOrders' AND m.source_system='Working IP APP / M8C cutover baseline') AS google_owned,",
+  "EXISTS(SELECT 1 FROM public.mvp_legacy_import_map m WHERE m.target_id=o.id AND m.source_entity='WorkOrders') AS google_owned,",
   "(SELECT count(*)::int FROM public.mvp_worker_tasks t WHERE t.order_id=o.id AND t.status='active') AS active_tasks,",
   '(SELECT count(*)::int FROM public.mvp_sessions s WHERE s.order_id=o.id AND s.ended_at IS NULL) AS open_sessions,',
   "(SELECT count(*)::int FROM public.mvp_worker_order_assignments a WHERE a.order_id=o.id AND a.status='active') AS active_assignments,",
@@ -37,19 +37,19 @@ export async function orderClosePreview(pool,url,{authorizeOwner,AppError}={}){
  });
  const blockers=[];
  if(googleOwned)blockers.push('Источник статуса — старый Google VBOS. Закрытие этого заказа в Clean запрещено.');
- if(o.status==='done'||o.status==='cancelled')
+ if(!['open','active'].includes(o.status))
    blockers.push('Заказ уже помечен как завершённый или отменённый; повторно закрыть его нельзя.');
  if(counts.activeTasks>0)blockers.push('Есть активные задания работников: '+counts.activeTasks+'.');
  if(counts.openSessions>0)blockers.push('Есть незавершённые рабочие сессии: '+counts.openSessions+'.');
- // Finance/ClientAssessment writer has NOT been migrated. Do not advertise eligibility.
- blockers.push('Полная транзакция закрытия, проверка финансов и сохранение оценки клиента ещё не подключены.');
+ // Read-only eligibility to prepare the native form, never authorization to write.
+ const canPrepareClose=blockers.length===0;
  const warnings=[];
  if(counts.activeAssignments>0)warnings.push('При закрытии потребуется снять назначения работников: '+counts.activeAssignments+'.');
  if(counts.futureManualPlans>0)warnings.push('Будущие ручные планы необходимо сверить: '+counts.futureManualPlans+'.');
  if(counts.pendingAutoPlans>0)warnings.push('Автоматическое расписание требует обновления при закрытии.');
  warnings.push('Остаток расчётов с клиентом не подтверждён: финансовые данные заказа недоступны для проверки в Clean.');
  return Object.freeze({
-  readonly:true,previewOnly:true,canClose:false,
+  readonly:true,previewOnly:true,canClose:false,canPrepareClose,
   source:'CLEAN_ORDER_WITH_LEGACY_AUTHORITY_GATE',
   order:{id:o.id,title:o.title,status:o.status,revision:o.revision,googleOwned},
   counts,blockers,warnings,

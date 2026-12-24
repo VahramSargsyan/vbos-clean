@@ -937,7 +937,8 @@ try{
  assert.equal(closeNative.body.order.googleOwned,false);
  assert.equal(closeNative.body.finance.status,'UNVERIFIED_IN_CLEAN');
  assert.equal(closeNative.body.counts.pendingAutoPlans,1);
- assert.ok(closeNative.body.blockers.some(x=>x.includes('транзакция закрытия')));
+ assert.equal(closeNative.body.canPrepareClose,true);
+ assert.deepEqual(closeNative.body.blockers,[]);
  assert.equal((await request('/api/orders/close-preview?id=not-uuid',undefined,cookie)).status,400);
  assert.equal((await request('/api/orders/close-preview?id='+randomUUID(),undefined,cookie)).status,404);
  const directDoneKey=randomUUID();
@@ -1932,7 +1933,9 @@ try{
   await database.query('DROP TRIGGER zz_ci_native_close_fail ON public.mvp_orders');
   await database.query('DROP FUNCTION public.ci_native_close_fail()');
   // Same requestKey succeeds once after failed transaction, then gives a byte-equivalent replay.
-  const accepted=await close(closePayload);
+  const accepted=process.env.VBOS_ORDER_CLOSURE_BROWSER==='1'
+   ?await (await import('./order-closure.browser.mjs')).verifyOrderClosureBrowser({base,cookie,native,imported,closePayload})
+   :await close(closePayload);
   assert.equal(accepted.status,200,accepted.body.error);
   assert.equal(accepted.body.saved,true);
   assert.equal(accepted.body.closed,true);

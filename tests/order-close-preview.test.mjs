@@ -38,6 +38,7 @@ test('Google-owned order is never closeable, even if all work tasks are done',as
  assert.ok(calls[0].sql.includes('mvp_schedule_items'));
  assert.ok(!/\b(UPDATE|INSERT|DELETE|LOCK TABLE|FOR UPDATE)\b/i.test(calls[0].sql));
  assert.equal(r.canClose,false);
+ assert.equal(r.canPrepareClose,false);
  assert.equal(r.previewOnly,true);
  assert.equal(r.readonly,true);
  assert.equal(r.order.googleOwned,true);
@@ -47,13 +48,14 @@ test('Google-owned order is never closeable, even if all work tasks are done',as
  assert.ok(r.warnings.some(s=>s.includes('ручные планы')));
  assert.equal(Object.hasOwn(r,'financeAmount'),false);
 });
-test('Native order with no tasks remains in preflight-only mode pending finance/assessment writer',async()=>{
+test('Native order with no tasks can prepare form; preview never authorizes write',async()=>{
  const row={...template(),google_owned:false,active_assignments:0,future_manual_plans:0,pending_auto_plans:0};
  const p=await orderClosePreview(mock(row).pool,u(),opts);
  assert.equal(p.order.googleOwned,false);
  assert.equal(p.canClose,false);
  assert.equal(p.counts.activeTasks,0);
- assert.ok(p.blockers.some(x=>x.includes('транзакция закрытия')));
+ assert.equal(p.canPrepareClose,true);
+ assert.deepEqual(p.blockers,[]);
  assert.ok(!p.blockers.some(x=>x.includes('Google VBOS')));
 });
 test('Active tasks and sessions are blockers; completed/cancelled not eligible',async()=>{
@@ -64,12 +66,14 @@ test('Active tasks and sessions are blockers; completed/cancelled not eligible',
  const terminal=await orderClosePreview(mock({...row,status:'done'}).pool,u(),opts);
  assert.ok(terminal.blockers.some(s=>s.includes('повторно')));
  assert.equal(terminal.canClose,false);
+ assert.equal(p.canPrepareClose,false);
+ assert.equal(terminal.canPrepareClose,false);
 });
 test('Malformed counts are rejected rather than claiming a clean order',async()=>{
  await assert.rejects(orderClosePreview(mock({...template(),active_tasks:-1}).pool,u(),opts),/V13B_BAD_COUNT/);
 });
 test('Mobile summary escapes data and does not render a close action',()=>{
- const payload={readonly:true,previewOnly:true,canClose:false,source:'CLEAN_ORDER_WITH_LEGACY_AUTHORITY_GATE',
+ const payload={readonly:true,previewOnly:true,canClose:false,canPrepareClose:false,source:'CLEAN_ORDER_WITH_LEGACY_AUTHORITY_GATE',
   order:{googleOwned:true,status:'active<img>',id},finance:{status:'UNVERIFIED_IN_CLEAN'},
   counts:{activeTasks:0,openSessions:0,activeAssignments:1,futureManualPlans:0,pendingAutoPlans:1},
   blockers:['<script>alert(1)</script>'],warnings:['<img onerror=evil>']};

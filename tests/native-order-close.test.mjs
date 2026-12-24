@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {nativeOrderCloseAction} from '../native-order-close.mjs';
-import {renderNativeCloseForm,renderNativeCloseReceipt} from '../public/native-order-close-view.mjs';
+import {renderNativeCloseForm,renderNativeCloseReceipt,canPrepareNativeClose,nativeCloseFinanceReference} from '../public/native-order-close-view.mjs';
 
 class AppError extends Error{constructor(status,message){super(message);this.status=status;}}
 const uuid=id=>{if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(id))throw new AppError(400,'ID');return id;};
@@ -52,4 +52,23 @@ test('source never re-enables old one-click done or bypasses migration guard',()
  assert.ok(ddl.includes('MVP_GOOGLE_ORDER_CLOSE_FORBIDDEN'));
  assert.ok(ddl.includes('MVP_CLOSE_PROTOCOL_REQUIRED'));
  assert.ok(ddl.includes('mvp_native_closed_active_guard'));
+});
+
+test('form eligibility requires fresh native preview for exact order and revision',()=>{
+ const order={id,status:'open',revision:1};
+ const p={readonly:true,previewOnly:true,canClose:false,canPrepareClose:true,source:'CLEAN_ORDER_WITH_LEGACY_AUTHORITY_GATE',finance:{status:'UNVERIFIED_IN_CLEAN'},order:{...order,googleOwned:false},blockers:[]};
+ assert.equal(canPrepareNativeClose(order,p),true);
+ for(const bad of [{...p,canPrepareClose:false},{...p,blockers:['session']},{...p,order:{...p.order,googleOwned:true}},{...p,order:{...p.order,revision:2}},{...p,canClose:true}])assert.equal(canPrepareNativeClose(order,bad),false);
+ assert.equal(canPrepareNativeClose(order,null),false);
+});
+test('explicit finance source produces unchanged writer reference without false defaults',()=>{
+ for(const source of ['Личный учёт','Excel / Google Sheets','Банковская выписка'])assert.equal(nativeCloseFinanceReference(source,''),source);
+ assert.equal(nativeCloseFinanceReference('OTHER','  Книга учёта  '),'Книга учёта');
+ assert.equal(nativeCloseFinanceReference('OTHER','нет'),null);
+ assert.equal(nativeCloseFinanceReference('','anything'),null);
+ assert.equal(nativeCloseFinanceReference('Личный учёт','x'.repeat(500)),null);
+ const html=renderNativeCloseForm({id,status:'open',revision:1},'2026-11-05');
+ assert.equal((html.match(/type="radio"/g)||[]).length,25);
+ assert.doesNotMatch(html,/ checked| selected/);
+ assert.match(html,/name="financeSource" required/);
 });
