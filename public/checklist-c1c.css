@@ -68,3 +68,4 @@
 .c1-form label:not(.c1-row-label),.c1-more label:not(.c1-row-label){display:block;font-size:13px;margin:7px 0}.c1-form input:not([type=checkbox]),.c1-form select,.c1-more input:not([type=checkbox]),.c1-more select{font-size:14px;width:100%;padding:8px;min-height:42px;margin:3px 0}
 .c1-more{padding:0 0 7px 26px}.c1-more summary{font-size:12px;color:#79561e}.c1-status{font-size:20px;color:#9b782c;width:19px;text-align:center}
 .c1-compact [hidden]{display:none!important}
+.c1-plan-select summary{display:flex;justify-content:space-between;align-items:center}.c1-plan-select summary small{float:none}.c1-room-plan{margin:9px 0;border-top:1px solid #dce1e8;padding-top:7px}.c1-room-plan>b{display:block;font-size:15px}.c1-room-plan small,.c1-line>span small{display:block;font-size:11px;color:#64748b}.c1-sublabel{font-size:15px;margin:11px 0 4px}.c1-room-plan .c1-line{min-height:42px}

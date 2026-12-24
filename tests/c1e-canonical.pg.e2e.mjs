@@ -142,9 +142,9 @@ try{
  await withBrowser({origin,password:pw,flow:async b=>{
   await b.login();
   await b.cdp('Page.navigate',{url:origin+'/checklist-c1-preview'});
-  await b.until('!!document.querySelector("[data-execution-panel] [data-execution-task]")');
-  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-task]").length'),11);
-  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-action=room]").length'),2);
+  await b.until('!!document.querySelector("[data-execution-panel] [data-execution-action=prep]")');
+  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-action=prep]").length'),3);
+  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-action=room]").length'),0);
   await b.cdp('Page.reload');await b.until('document.querySelector("[data-execution-panel]")?.innerText.includes("Работы: 0 / 18")');
  }});
  assert.deepEqual(await oldRows(db),protectedBefore);assert.equal(await all(db),checklistBefore);
