@@ -1,5 +1,5 @@
 // Owner-only in-browser acceptance: no fetch, storage, real records or PostgreSQL writer.
-import {projectPilot,pilotSession,C1E_TEMPLATE} from '../checklist-c1-model.mjs';
+import {projectPilot,pilotSession,evolvePilot,C1E_TEMPLATE} from '../checklist-c1-model.mjs';
 import {mount} from './checklist-c1c-view.mjs';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 export const previewOrderId=id(503);
@@ -60,7 +60,27 @@ export function createPreviewApi(){
    }else if(u.pathname===base+'/command'&&session&&body.runId===runId&&body.event){
     const at=new Date().toISOString(),event={...body.event,actor,at};
     if(event.type==='revisePoint')event.parameter={...event.parameter,actor,at};
-    const next=session.submit(body.key,event);snapshots.push(next);r=result(next.revision);
+    if(event.type==='sharedFront'||event.type==='pointAgreement'){
+     // Expand an explicit shared confirmation into the existing immutable SOP events.
+     // Validate the entire group before publishing any revision; no partial writes on error.
+     let next=session.run;const staged=[];
+     if(event.expectedRevision!==next.revision)fail('STALE_RUN_REVISION');
+     const apply=e=>{next=evolvePilot(next,{...e,actor,at,reason:event.reason,expectedRevision:next.revision});staged.push(next);};
+     if(event.type==='sharedFront'){
+      if(!['tools','responsible'].includes(event.condition)||!['READY','NOT_READY'].includes(event.state))fail('INVALID_FRONT_CONDITION');
+      for(const f of Object.values(next.fronts))if(f.conditions[event.condition].state!==event.state)
+       apply({type:'front',frontId:f.id,condition:event.condition,state:event.state});
+     }else{
+      if(!Object.hasOwn(next.points,event.pointId))fail('UNKNOWN_FRONT');
+      const t=next.tasks.find(t=>t.pointId===event.pointId&&t.code==='agreement');
+      if(t&&t.status!=='DONE')apply({type:'complete',taskId:t.id});
+      for(const f of Object.values(next.fronts).filter(f=>f.pointId===event.pointId))
+       if(f.conditions.agreement.state!=='READY')apply({type:'front',frontId:f.id,condition:'agreement',state:'READY'});
+     }
+     snapshots.push(...staged);session=pilotSession(next);r=result(next.revision);
+    }else{
+     const next=session.submit(body.key,event);snapshots.push(next);r=result(next.revision);
+    }
    }else fail('CHECKLIST_PREVIEW_SCOPE');
    receipts.set(body.key,{fingerprint,result:r});return {result:r};
   }catch(e){throw Object.assign(e,{status:e.status||409});}

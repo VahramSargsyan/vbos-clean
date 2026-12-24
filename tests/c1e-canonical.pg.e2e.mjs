@@ -10,6 +10,7 @@ import {C1E_TEST_TEXT} from '../checklist-c1e-source.mjs';
 import {assertC1BUrl,assertC1BTarget,createC1BStore,c1Digest} from '../checklist-c1-persistence.mjs';
 import {C1E_TEMPLATE,C1E_CONDITIONS,taskState} from '../checklist-c1-model.mjs';
 import {withBrowser} from './fixtures/c1c-browser.mjs';
+import {exerciseSimplePreview} from './fixtures/c1c-preview-simplification.mjs';
 
 const connection=process.env.C1B_TEST_DATABASE_URL,target=assertC1BUrl(connection);
 assert.equal(target,'vbos_checklist_c1b_ci');
@@ -142,13 +143,7 @@ try{
  await withBrowser({origin,password:pw,flow:async b=>{
   await b.login();
   await b.cdp('Page.navigate',{url:origin+'/checklist-c1-preview'});
-  await b.until('!!document.querySelector("[data-checklist-preview] [data-c1-empty]")');
-  await b.click('[data-c1-action="generate"]');await b.waitRev(0);
-  await b.until('document.querySelector(".c1-panel").innerText.includes("Демонстрация в памяти браузера")');
-  await b.layout(375);
-  await b.act('[data-c1-action="revise"][data-id="WASH-01"]');
-  await b.until('document.querySelector("[data-c1-message]").innerText.includes("в демонстрации")');
-  await b.shot('c1-release-preview');
+  await exerciseSimplePreview(b);
   await b.cdp('Page.reload');await b.until('!!document.querySelector("[data-checklist-preview] [data-c1-empty]")');
  }});
  assert.deepEqual(await oldRows(db),protectedBefore);assert.equal(await all(db),checklistBefore);

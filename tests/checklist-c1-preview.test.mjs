@@ -27,3 +27,34 @@ test('preview code has no network/storage writer, scoped server route and restri
  assert.match(server,/if\(!sessionValid\(req\)\)throw new AppError\(pathname\.startsWith\('\/checklist-c1-preview'\)\?401:404,'Войди в приложение\.'\);\n\s+res\.setHeader\('Content-Security-Policy',".*connect-src 'none'; form-action 'none'/);
  assert.match(server,/if\(!checklistTest\)throw new AppError\(404/);
 });
+
+test('C1 simplification shares explicit object conditions and agreement without losing immutable history',async()=>{
+ const api=createPreviewApi(),gen=await api(path+'/generate',{key:randomUUID()});
+ let r=gen.result;
+ const cmd=async(event,key=randomUUID())=>{
+  const out=await api(path+'/command',{key,runId:r.runId,event:{expectedRevision:r.revision,reason:'TEST',...event}});
+  r=out.result;return r;
+ };
+ await cmd({type:'sharedFront',condition:'tools',state:'READY'});
+ assert.equal(r.revision,4);
+ assert.ok(Object.values(r.run.fronts).every(f=>f.conditions.tools.state==='READY'));
+ assert.equal(r.run.history.filter(h=>h.diff.condition==='tools').length,4);
+ await cmd({type:'sharedFront',condition:'tools',state:'READY'});
+ assert.equal(r.revision,4,'no redundant event');
+ await cmd({type:'sharedFront',condition:'responsible',state:'READY'});
+ await cmd({type:'pointAgreement',pointId:'WASH-02'});
+ assert.equal(r.revision,11);
+ assert.equal(r.run.fronts['WASH-01/rough'].conditions.agreement.state,'UNKNOWN');
+ assert.equal(r.run.fronts['WASH-02/rough'].conditions.agreement.state,'READY');
+ assert.equal(r.run.fronts['WASH-02/finish'].conditions.agreement.state,'READY');
+ assert.equal(r.run.tasks.find(t=>t.pointId==='WASH-02'&&t.code==='agreement').status,'DONE');
+ const before=r;
+ await assert.rejects(cmd({type:'sharedFront',condition:'materials',state:'READY'}),/INVALID_FRONT_CONDITION/);
+ assert.deepEqual((await api(path)).result,before);
+ await cmd({type:'revisePoint',pointId:'WASH-02',parameter:{value:620,unit:'мм',basis:'TEST'}});
+ assert.equal(r.run.fronts['WASH-01/rough'].conditions.tools.state,'READY');
+ assert.equal(r.run.fronts['WASH-02/rough'].conditions.tools.state,'UNKNOWN');
+ await cmd({type:'sharedFront',condition:'tools',state:'READY'});
+ assert.equal(r.revision,14,'only two affected fronts reconfirmed');
+ assert.equal((await api(path+'?revision=11')).result.run.points['WASH-02'].parameter.value,570);
+});

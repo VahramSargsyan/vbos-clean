@@ -17,3 +17,24 @@
 .c1-panel .c1-alert{padding:8px;border:1px solid currentColor;border-radius:8px}
 
 .c1-panel input[type=checkbox]{width:auto}.c1-panel select{max-width:100%}
+
+/* Compact acceptance preview; non-preview TEST presentation is unchanged. */
+.c1-simple h3{margin:14px 0 4px;font-size:15px}
+.c1-simple .c1-next{padding:10px;border:1px solid var(--border,#ddd);border-radius:8px;margin:8px 0}
+.c1-simple .c1-next p{margin:4px 0 0}
+.c1-simple .c1-area{padding:4px 0}
+.c1-simple .c1-simple-front{padding:4px 0 4px 6px}
+.c1-simple .c1-check-row{display:flex;align-items:center;gap:6px;min-width:0}
+.c1-simple .c1-check{display:flex;align-items:center;gap:9px;flex:1;min-width:0;width:100%;text-align:left;background:transparent;color:inherit;font:inherit;border:0;border-radius:8px;padding:6px 5px;box-shadow:none}
+.c1-simple .c1-check:disabled{opacity:0.85;cursor:default}
+.c1-simple .c1-square{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border:1.5px solid #82949e;border-radius:5px;color:transparent}
+.c1-simple .c1-check[aria-checked=true] .c1-square{background:#1a7955;border-color:#1a7955;color:white}
+.c1-simple .c1-check-row>button.compact{flex:none;min-width:52px;padding:6px}
+.c1-simple .c1-simple-condition,.c1-simple .c1-simple-task{border-bottom:1px solid var(--border,#ddd);padding:2px 0}
+.c1-simple .c1-simple-condition details{border:0;padding:0}
+.c1-simple .c1-blocked{margin:2px 0 6px 29px;color:#9b3b29;font-size:12px}
+.c1-simple .c1-fields label{display:block;margin:6px 0}
+.c1-simple .c1-fields input[type=checkbox]{width:20px;height:20px;vertical-align:middle}
+.c1-simple .c1-fields select{width:100%}
+.c1-simple .c1-check{justify-content:flex-start}
+.c1-simple .c1-fields input[type=checkbox]{display:inline-block;min-height:20px;margin:0 5px 0 0;padding:0}

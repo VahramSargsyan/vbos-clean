@@ -13,6 +13,11 @@ const errors={STALE_RUN_REVISION:'План изменился в другой с
  C1B_REQUEST_KEY_CONFLICT:'Ключ запроса уже связан с другим действием. Изменение не сохранено.',
  C1B_CANONICAL_LINES_MISMATCH:'Строки принятой сметы не совпадают. План не создан.',
  C1B_CANONICAL_ACCEPTED_REVISION_REQUIRED:'Не подтверждена принятая версия сметы.',
+ C1E_FRONT_SEQUENCE_REQUIRED:'Сначала подтверди все предыдущие условия этого участка и этапа.',
+ C1E_SCOPE_EVIDENCE_REQUIRED:'Укажи масштаб, участок, длительность и достаточность фронта. Для среднего/большого объекта — норматив дней/этажей или обоснованное исключение.',
+ C1E_WRITTEN_EVIDENCE_REQUIRED:'Нужна ссылка на письменное подтверждение и актуальные фото/видео именно этого участка.',
+ C1E_START_WINDOW_REQUIRED:'Дата старта должна быть не раньше подтверждения и не позже трёх дней после него.',
+ POINT_PARAMETER_UNKNOWN:'Сначала согласуй параметр точки.',
  TASK_NOT_READY:'Работа ещё не готова. Изменение не сохранено.'};
 const errorText=e=>errors[e.message]||e.message||'Не удалось получить подтверждение сервера.';
 const canonicalHints={
@@ -63,7 +68,7 @@ function historyHtml(h){
  const d=h.diff;
  let detail='';
  if(d.pointId)detail= d.before.parameter.value+' → '+d.after.parameter.value+' мм; затронуто '+d.invalidated.length+' подтверждений/фактов';
- else if(d.condition)detail=(FRONT_CONDITIONS[d.condition]||d.condition)+': '+d.before.state+' → '+d.after.state;
+ else if(d.condition)detail=(conditionsFor(C1E_TEMPLATE)[d.condition]||d.condition)+': '+d.before.state+' → '+d.after.state;
  else if(d.taskId)detail=d.taskId.split('/').slice(-2).join(' · ')+': '+d.before.status+' → '+d.after.status;
  return '<div class="record"><p class="small">'+esc('Рев. '+h.revision+' · '+h.actor+' · '+h.at+' · '+h.reason+' · '+detail)+'</p>'+
   btn('history',h.revision,'Снимок рев. '+h.revision)+'</div>';
@@ -90,15 +95,134 @@ function planHtml(result,page=result){
  (page!==result?btn('latestHistory','','К последним событиям'):'')+'</details>'+
  '<p class="muted small">Тестовая сдача не закрывает заказ и не создаёт WorkLog.</p>';
 }
+// Preview-only presentation. The qualified model and the actual TEST HTTP UI stay unchanged.
+const simpleNames={agreement:'Согласование решений',access:'Доступ',place:'Место подготовлено',
+ materials:'Материалы',tools:'Инструмент на объекте',conflicts:'Нет помех от других работ',
+ scope:'Достаточный фронт',utilities:'Свет, вода и безопасность',responsible:'Уполномоченное лицо определено',
+ evidence:'Письменное подтверждение и фото/видео',schedule:'Назначить старт',departure:'Перед выездом',
+ onsite:'Проверка на месте'};
+const simpleCheck=(action,id,label,checked,disabled=false)=>
+ '<button type="button" class="c1-check" role="checkbox" aria-checked="'+checked+'" data-c1-action="'+esc(action)+'" data-id="'+esc(id)+'"'+(disabled?' data-locked="1" disabled':'')+'><span class="c1-square" aria-hidden="true">'+(checked?'✓':'')+'</span><span>'+esc(label)+'</span></button>';
+function simpleFields(run,f,key){
+ const c=f.conditions[key],p=run.points[f.pointId];
+ if(key==='scope'){
+  const a=c.scope||{};
+  return '<div class="c1-fields"><label>Участок<input data-scope-section maxlength="120" value="'+esc(a.section||p.room+' · '+(f.phase==='rough'?'Черновая':'Чистовая'))+'"></label>'+
+   '<label>Ожидаемая длительность<input data-scope-duration maxlength="100" value="'+esc(a.expectedDuration||'')+'"></label>'+
+   '<label>Масштаб<select data-scope-scale>'+[['','Выбрать'],['SMALL','Малый'],['MEDIUM','Средний'],['LARGE','Большой']].map(([v,n])=>'<option value="'+v+'"'+(a.scale===v?' selected':'')+'>'+n+'</option>').join('')+'</select></label>'+
+   '<label><input type="checkbox" data-scope-enough'+(a.sufficient?' checked':'')+'> Фронт достаточен</label>'+
+   '<details data-open="scope-extra:'+esc(f.id)+'"><summary>Дни, этажи или исключение</summary>'+
+   '<label>Полные рабочие дни (средний)<input data-scope-days type="number" min="0" max="365" value="'+esc(a.fullDays??'')+'"></label>'+
+   '<label>Этажи (большой)<input data-scope-floors type="number" min="0" max="100" value="'+esc(a.floors??'')+'"></label>'+
+   '<label><input type="checkbox" data-scope-week'+(a.workWeek?' checked':'')+'> Полная рабочая неделя</label>'+
+   '<label><input type="checkbox" data-scope-exception'+(a.exception?' checked':'')+'> Осознанное исключение</label>'+
+   '<label>Последствия исключения<input data-scope-consequences maxlength="300" value="'+esc(a.consequences||'')+'"></label></details></div>';
+ }
+ if(key==='evidence')return '<div class="c1-fields"><label>Ссылка на подтверждение (TEST)<input data-front-evidence maxlength="160" value="'+esc((c.evidenceRef||'').replace(/^synthetic:/,''))+'"></label>'+
+  '<label><input type="checkbox" data-front-written'+(c.written?' checked':'')+'> Письменное подтверждение</label>'+
+  '<label><input type="checkbox" data-front-current'+(c.currentArea?' checked':'')+'> Актуальные фото/видео этого участка</label></div>';
+ if(key==='schedule')return '<label>Дата старта<input data-front-start type="date" value="'+esc(c.startDate||'')+'"></label>';
+ return '';
+}
+function simpleCondition(run,f,key){
+ const c=f.conditions[key],done=c.state==='READY',waiting=c.state==='UNKNOWN',fields=['scope','evidence','schedule'].includes(key);
+ const id=f.id+'|'+key;
+ const controls=simpleCheck('front',id+'|'+(done?'UNKNOWN':'READY'),simpleNames[key],done)+
+  (c.state==='NOT_READY'?tag('NOT_READY'):'')+
+  (done||waiting?btn('front',id+'|NOT_READY','Блок'):'');
+ return '<div class="c1-simple-condition" data-condition="'+key+'">'+
+  (fields?'<details data-open="condition:'+esc(id)+'"><summary>'+esc(simpleNames[key])+' '+tag(c.state)+'</summary><p class="muted small">'+esc(canonicalHints[key])+'</p>'+simpleFields(run,f,key)+controls+'</details>':
+   '<div class="c1-check-row">'+controls+'</div>')+
+  (c.state==='NOT_READY'||c.reason.startsWith('Устарело')||c.reason.startsWith('Требуется повторная')?'<p class="c1-blocked">'+esc(c.reason)+'</p>':'')+'</div>';
+}
+function simpleFront(run,f){
+ const status=frontStatus(run,f.id),blockers=status.blockers,explicit=blockers.find(x=>x.state==='NOT_READY');
+ const first=explicit||blockers[0];
+ const pre=['access','place','materials','conflicts','utilities','scope'];
+ const sequence=['evidence','schedule','departure','onsite'];
+ return '<details class="c1-simple-front" data-open="front:'+esc(f.id)+'" data-front="'+esc(f.id)+'"><summary>'+
+  (f.phase==='rough'?'Черновые работы':'Чистовые работы')+' · '+tag(status.state)+' <span class="muted small">'+(13-blockers.length)+'/13</span></summary>'+
+  (first?'<p class="c1-blocked">Причина: '+esc((simpleNames[first.key]||first.label)+' — '+first.reason)+'</p>':'')+
+  '<label>Причина блокировки<input data-local-reason maxlength="300" placeholder="Например, нет переходника"></label>'+
+  '<div class="c1-checklist">'+pre.map(k=>simpleCondition(run,f,k)).join('')+'</div>'+
+  '<details data-open="guide:'+esc(f.id)+'"><summary>Что проверить по SOP 2.4</summary>'+[...pre,'departure','onsite'].map(k=>'<p class="muted small"><strong>'+esc(simpleNames[k])+':</strong> '+esc(canonicalHints[k])+'</p>').join('')+'</details>'+
+  '<details data-open="sequence:'+esc(f.id)+'"><summary>Подтверждение и старт · '+sequence.filter(k=>f.conditions[k].state==='READY').length+'/4</summary>'+
+  sequence.map(k=>simpleCondition(run,f,k)).join('')+'</details></details>';
+}
+function simpleTask(run,t){
+ const s=taskState(run,t.id),front=t.frontId&&frontStatus(run,t.frontId);
+ const frontBlock=front?.blockers.find(x=>x.state==='NOT_READY')||front?.blockers[0];
+ const dependency=t.dependencies.map(id=>run.tasks.find(x=>x.id===id)).find(x=>x.status!=='DONE');
+ const why=s.state==='BLOCKED'?(frontBlock?(simpleNames[frontBlock.key]||frontBlock.label)+' — '+frontBlock.reason:dependency?'Сначала: '+dependency.title:s.blockers[0]):'';
+ return '<div class="c1-simple-task" data-task="'+esc(t.id)+'" data-point="'+esc(t.pointId)+'" data-code="'+esc(t.code||t.stage)+'" data-status="'+s.state+'">'+
+  '<div class="c1-check-row">'+simpleCheck('complete',t.id,t.title+(t.quantity!==undefined?' · '+t.quantity+' '+(t.unit==='point'?'точка':'шт.') : ''),s.state==='DONE',!['READY','RECHECK_READY'].includes(s.state))+
+  (s.state==='RECHECK_READY'?tag(s.state):'')+'</div>'+
+  (why?'<p class="c1-blocked">'+esc(why)+'</p>':'')+
+  (t.status==='RECHECK_REQUIRED'?'<p class="muted small">Предыдущий факт сохранён; нужна повторная проверка.</p>':'')+'</div>';
+}
+function simplePlan(result,page=result){
+ const run=result.run,all=Object.values(run.fronts),a=nextAction(run);
+ const common=['responsible','tools'].map(k=>{
+  const count=all.filter(f=>f.conditions[k].state==='READY').length,done=count===all.length;
+  return '<div class="c1-check-row">'+simpleCheck('shared',k+'|'+(done?'NOT_READY':'READY'),simpleNames[k],done)+
+   (!done&&count>0?'<span class="muted small">Повторить только для '+(all.length-count)+' фронт.</span>':'')+
+   (all.some(f=>f.conditions[k].state==='NOT_READY')?tag('NOT_READY'):'')+'</div>'+
+   (all.find(f=>f.conditions[k].state==='NOT_READY')?'<p class="c1-blocked">'+esc(all.find(f=>f.conditions[k].state==='NOT_READY').conditions[k].reason)+'</p>':'');
+ }).join('');
+ const points=Object.values(run.points).map(p=>{
+  const fronts=all.filter(f=>f.pointId===p.id);
+  const agreed=fronts.every(f=>f.conditions.agreement.state==='READY')&&run.tasks.filter(t=>t.pointId===p.id&&t.code==='agreement').every(t=>t.status==='DONE');
+  const local=run.tasks.filter(t=>t.pointId===p.id&&t.code!=='agreement');
+  const tasks=run.stages.filter(stage=>local.some(t=>t.stage===stage.id)).map(stage=>'<details data-open="point-stage:'+esc(p.id+':'+stage.id)+'"><summary>'+esc(stage.title)+' · '+local.filter(t=>t.stage===stage.id&&t.status==='DONE').length+'/'+local.filter(t=>t.stage===stage.id).length+'</summary>'+local.filter(t=>t.stage===stage.id).map(t=>simpleTask(run,t)).join('')+'</details>').join('');
+  return '<details class="c1-area" data-open="area:'+esc(p.id)+'"><summary>'+esc(p.room)+' · '+esc(p.fixture)+' <span class="muted small">'+local.filter(t=>t.status==='DONE').length+'/'+local.length+'</span></summary>'+
+   '<p class="muted small">'+esc(p.id)+' · '+esc(p.parameter.value)+' '+esc(p.parameter.unit)+' · из сметы / рев. '+p.revision+'</p>'+
+   simpleCheck('agree',p.id,'Точка и решения согласованы',agreed,agreed)+
+   (p.parameter.value===570?btn('revise',p.id,'Изменить на 620 мм (TEST)'):'')+
+   fronts.map(f=>simpleFront(run,f)).join('')+tasks+'</details>';
+ }).join('');
+ return '<p class="muted small">Смета рев. '+run.estimateRevision+' · план рев. <strong data-c1-revision>'+result.revision+'</strong> · '+run.tasks.filter(t=>t.kind==='WORK').length+' монтажных работ</p>'+
+ '<div class="c1-next"><strong>Следующее действие</strong><p>'+esc(a?(a.pointId==='ORDER'?'':run.points[a.pointId].room+' · ')+a.title:'Нет готовых действий')+'</p></div>'+
+ '<label class="c1-reason">Комментарий / подтверждение<input data-c1-reason maxlength="300" value="Проверено в TEST"></label>'+
+ '<details data-open="common" open><summary>Общие условия объекта</summary><p class="muted small">Одно подтверждение для всех участков и этапов: инструмент для всего фронта, лицо с правом решений. При изменении точки — только её затронутые подтверждения.</p>'+common+'</details>'+
+ '<h3>Участки</h3>'+points+
+ '<details data-open="handover"><summary>Сдача заказа</summary>'+run.tasks.filter(t=>t.pointId==='ORDER').map(t=>simpleTask(run,t)).join('')+'</details>'+
+ '<details data-open="history"><summary>История подтверждений · '+(result.historyTotal??run.history.length)+'</summary>'+btn('history',0,'Исходный снимок')+
+ page.run.history.slice().reverse().map(historyHtml).join('')+(page.historyBefore?btn('older',page.historyBefore,'Более ранние события'):'')+(page!==result?btn('latestHistory','','К последним событиям'):'')+'</details>'+
+ '<p class="muted small">Тестовая сдача не закрывает заказ и не создаёт WorkLog.</p>';
+}
+// A repaint is not a reset. Preserve every editable field by semantic front/condition, not DOM order.
+function previewDraft(root){
+ const fields=new Map();
+ for(const el of root.querySelectorAll('input,select')){
+  const attr=[...el.attributes].find(a=>a.name.startsWith('data-'))?.name;
+  if(!attr)continue;
+  const key=[el.closest('[data-front]')?.dataset.front||'',el.closest('[data-condition]')?.dataset.condition||'',attr].join('|');
+  fields.set(key,{value:el.value,checked:el.checked});
+ }
+ return fields;
+}
+function restoreDraft(root,fields){
+ for(const el of root.querySelectorAll('input,select')){
+  const attr=[...el.attributes].find(a=>a.name.startsWith('data-'))?.name;
+  const key=[el.closest('[data-front]')?.dataset.front||'',el.closest('[data-condition]')?.dataset.condition||'',attr].join('|');
+  const saved=fields.get(key);if(saved){el.value=saved.value;if(el.type==='checkbox')el.checked=saved.checked;}
+ }
+}
+
 const sessions=new Map();
 function paint(s){
  const root=s.root;if(!root?.isConnected)return;
  const open=new Map([...root.querySelectorAll('details[data-open]')].map(d=>[d.dataset.open,d.open]));
  const reason=root.querySelector('[data-c1-reason]')?.value;
- root.innerHTML='<section class="card c1-panel" aria-label="Ход работ"><h2>Ход работ</h2><p class="muted small">'+(s.preview?'Демонстрация в памяти браузера · ':'Изолированный TEST · ')+(s.result?.run.template.id===C1E_TEMPLATE.id?'SOP 2.4 · '+esc(C1E_TEMPLATE.sop.knowledgeId)+' · '+esc(C1E_TEMPLATE.sop.version):'синтетический SOP 2.4')+'</p>'+
+ const draft=s.preview?previewDraft(root):null;
+ if(draft&&s.resetDraftPoints?.length){
+  for(const key of draft.keys())if(s.resetDraftPoints.some(p=>key.startsWith(p+'/')))draft.delete(key);
+  s.resetDraftPoints=null;
+ }
+ root.innerHTML='<section class="card c1-panel'+(s.preview?' c1-simple':'')+'" aria-label="Ход работ"><h2>Ход работ</h2><p class="muted small">'+(s.preview?'Демонстрация в памяти браузера · ':'Изолированный TEST · ')+(s.result?.run.template.id===C1E_TEMPLATE.id?'SOP 2.4 · '+esc(C1E_TEMPLATE.sop.knowledgeId)+' · '+esc(C1E_TEMPLATE.sop.version):'синтетический SOP 2.4')+'</p>'+
  (s.note?'<p role="'+(s.error?'alert':'status')+'" class="c1-alert" data-c1-message>'+esc(s.note)+'</p>':'')+
  (s.busy?'<p role="status" data-c1-loading>'+(s.preview?'Проверка действия…':'Подтверждение сервера…')+'</p>':'')+
- (s.loaded?(s.result?planHtml(s.result,s.historyPage||s.result):'<p data-c1-empty>План ещё не создан.</p>'+btn('generate','','Сформировать план')):(s.busy?'':'<p>План не загружен.</p>'))+
+ (s.loaded?(s.result?(s.preview?simplePlan:planHtml)(s.result,s.historyPage||s.result):'<p data-c1-empty>План ещё не создан.</p>'+btn('generate','','Сформировать план')):(s.busy?'':'<p>План не загружен.</p>'))+
  (s.pending&&!s.busy?btn('retry','','Повторить тот же запрос'):'')+
  (!s.busy?btn('reload','',s.preview?'Обновить экран':'Обновить с сервера'):'')+
  (s.historical?'<details open data-open="historical"><summary>Исторический снимок · рев. '+s.historical.revision+'</summary><p>Только чтение · '+esc(s.historical.run.template.sop.version)+'</p>'+
@@ -106,12 +230,15 @@ function paint(s){
  s.historical.run.tasks.filter(t=>t.fact).map(t=>'<p>'+esc(t.title+' · '+t.status+' · '+t.fact.actor+' · '+t.fact.reason)+'</p>').join('')+'</details>':'')+'</section>';
  for(const d of root.querySelectorAll('details[data-open]'))if(open.has(d.dataset.open))d.open=open.get(d.dataset.open);
  if(reason!==undefined&&root.querySelector('[data-c1-reason]'))root.querySelector('[data-c1-reason]').value=reason;
- for(const b of root.querySelectorAll('button[data-c1-action]'))b.disabled=!!s.busy||(!!s.pending&&!['retry','reload'].includes(b.dataset.c1Action));
+ if(draft)restoreDraft(root,draft);
+ for(const b of root.querySelectorAll('button[data-c1-action]'))b.disabled=!!b.dataset.locked||!!s.busy||(!!s.pending&&!['retry','reload'].includes(b.dataset.c1Action));
 }
 const endpoint=s=>'/api/checklist-c1/orders/'+encodeURIComponent(s.order);
 async function load(s,keepNote=false){
  s.busy=true;if(!keepNote){s.note='';s.error=false;}paint(s);
- try{const a=await s.api(endpoint(s));s.result=a.result;s.historyPage=null;s.loaded=true;}
+ try{const a=await s.api(endpoint(s));
+  if(s.preview&&s.result&&a.result)s.resetDraftPoints=Object.keys(a.result.run.points).filter(p=>a.result.run.points[p].revision!==s.result.run.points[p].revision);
+  s.result=a.result;s.historyPage=null;s.loaded=true;}
  catch(e){s.note=errorText(e);s.error=true;}
  finally{s.busy=false;paint(s);}
 }
@@ -152,12 +279,23 @@ async function click(s,b){
  }
  if(a==='generate'){s.pending={path:'/generate',body:{key:crypto.randomUUID()}};await write(s);return;}
  if(!s.result)return;
- const reason=s.root.querySelector('[data-c1-reason]')?.value.trim();
+ const local=s.preview?b.closest('[data-front]')?.querySelector('[data-local-reason]')?.value.trim():'';
+ const reason=(id.endsWith('|NOT_READY')&&local)||s.root.querySelector('[data-c1-reason]')?.value.trim();
+ if(s.preview&&id.endsWith('|NOT_READY')&&(!reason||reason==='Проверено в TEST')){
+  s.note='Укажи конкретную причину блокировки.';s.error=true;paint(s);return;
+ }
  if(!reason){s.note='Укажи причину подтверждения.';s.error=true;paint(s);return;}
  let event={expectedRevision:s.result.revision,reason};
- if(a==='front'){const [frontId,condition,state]=id.split('|');event={...event,type:'front',frontId,condition,state};
+ if(a==='shared'){const [condition,state]=id.split('|');event={...event,type:'sharedFront',condition,state};}
+ else if(a==='agree'){event={...event,type:'pointAgreement',pointId:id};}
+ else if(a==='front'){const [frontId,condition,state]=id.split('|');event={...event,type:'front',frontId,condition,state};
   if(state==='READY'&&s.result.run.template.id===C1E_TEMPLATE.id){
    const r=b.closest('[data-condition]'),v=k=>r.querySelector(k)?.value.trim(),checked=k=>r.querySelector(k)?.checked===true;
+   if(s.preview){
+    const deps=condition==='evidence'?['scope','agreement','access','place','materials','tools','conflicts','utilities','responsible']:condition==='schedule'?['evidence']:condition==='departure'?['schedule']:condition==='onsite'?['departure']:[];
+    const missing=deps.filter(k=>s.result.run.fronts[frontId].conditions[k].state!=='READY');
+    if(missing.length){s.note='Сначала: '+missing.map(k=>simpleNames[k]).join(', ')+'.';s.error=true;paint(s);return;}
+   }
    if(condition==='scope'){
     event.scope={scale:v('[data-scope-scale]'),section:v('[data-scope-section]'),expectedDuration:v('[data-scope-duration]'),sufficient:checked('[data-scope-enough]'),
      ...(v('[data-scope-days]')?{fullDays:Number(v('[data-scope-days]'))}:{}),...(v('[data-scope-floors]')?{floors:Number(v('[data-scope-floors]'))}:{}),
