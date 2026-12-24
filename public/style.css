@@ -856,3 +856,8 @@ html[data-theme] #pwConfig .plumbing-action-compact .plumbing-choice,#pwConfig .
 #pwConfig .est-room-assignments{display:grid;gap:6px;margin:5px 0 4px;min-width:0}
 #pwConfig label.est-room-assignment{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.28fr);align-items:center;gap:8px;margin:4px 0;font-size:14px;min-width:0}
 html[data-theme] #pwConfig .est-room-assignment select,#pwConfig .est-room-assignment select{min-width:0;max-width:100%;width:100%;min-height:44px;margin:0;padding:6px 9px;font-size:14px}
+
+/* Estimate relink checkbox: keep a comfortable touch row without inflating the checkbox. */
+html[data-theme] #estimateDraftEditor .estimate-relink-choice input[type=checkbox],#estimateDraftEditor .estimate-relink-choice input[type=checkbox]{width:20px;height:20px;min-width:20px;min-height:20px;max-width:20px;flex:0 0 20px;padding:0;margin:0;accent-color:var(--accent)}
+#estimateDraftEditor .estimate-relink-choice{min-height:44px;align-items:center;gap:10px}
+[data-estimate-save-feedback]{margin:0;overflow-wrap:anywhere}

@@ -105,7 +105,7 @@ export function validateCalculationBatches(lines,batches,previous,E){
   const b=byId.get(c.batchId),input=b.inputSnapshot;
   if(b.mode==='COMBINED_V1'){
    const row=input.rows.find(x=>x.quoteKey===c.quoteKey),key=b.id+'|'+c.quoteKey;
-   if(!row||usedQuotes.has(key)||row.kind!==line.kind||combinedRowCardKey(row)!==c.cardKey||row.sourceAction!==c.sourceAction||!same(combinedRowOriginal(row),c.original,E))bad(E,'Исходная строка комбинированного расчёта не совпадает.');
+   if(!row||usedQuotes.has(key)||row.kind!==line.kind||cardId(combinedRowCardKey(row),E)!==c.cardKey||row.sourceAction!==c.sourceAction||!same(combinedRowOriginal(row),c.original,E))bad(E,'Исходная строка комбинированного расчёта не совпадает.');
    usedQuotes.add(key);continue;
   }
   if(c.quoteKey!==undefined||isCombinedHeatingAction(c.sourceAction)||(c.sourceAction==='COMBINED_MATERIAL'||['MAGISTRAL_INSTALL','MAGISTRAL_INSULATION'].includes(c.sourceAction)))bad(E,'Отопление требует комбинированного snapshot.');

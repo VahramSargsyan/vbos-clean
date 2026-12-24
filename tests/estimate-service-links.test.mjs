@@ -98,3 +98,23 @@ test('exact import replay verifies canonical projection and source, not just sto
   await assert.rejects(()=>importEstimatorBridgeSnapshotTx(base,rows,m.sha256,E),e=>e.status===409);
  }
 });
+
+test('combined snapshot accepts the same custom card UUID independent of hex case without accepting another card',async()=>{
+ const {calculatePlumbingEstimateBatch}=await import('../public/estimate-material-pricing.mjs');
+ const {emptyHeatingProjection}=await import('../public/estimate-heating-view.mjs');
+ const {prepareCombinedDraftAppend}=await import('../public/estimate-combined-projection.mjs');
+ const card={cardKey:'USR:deac0000-0000-4000-8000-000000000123',sourceType:'USER',status:'active',displayName:'Synthetic riser tap',category:'SANITARY',unit:'шт',supportsWater:false,supportsSewer:false,supportsInstall:true,waterPoints:0,sewerPoints:0,recipeMode:'OWNER_OVERRIDE',materials:[]};
+ const plumbingInput={tariff:'ECONOM',includeMaterials:false,cards:[{cardKey:card.cardKey,quantity:1,water:false,sewer:false,install:true,installPrice:'20000'}],cardCatalog:[card]};
+ const plumbing=calculatePlumbingEstimateBatch(plumbingInput);
+ const {batch,lines}=await prepareCombinedDraftAppend({heat:emptyHeatingProjection('ECONOM',null),plumbing,plumbingInput,tariff:'ECONOM',heatingSelection:{},heatingConfig:{},includeMaterials:false});
+ assert.equal(batch.inputSnapshot.rows[0].cardKey,card.cardKey.toUpperCase());
+ assert.equal(lines[0].calculation.cardKey,card.cardKey.toUpperCase());
+ const normalized=lines.map(l=>({...l,...normalizeLineCalculation(l,l,opts)}));
+ assert.equal(normalized[0].calculation.cardKey,card.cardKey);
+ const batches=normalizeCalculationBatches([batch],opts);
+ assert.doesNotThrow(()=>validateCalculationBatches(normalized,batches,[],E));
+ assert.equal(batches[0].snapshotSha256,batch.snapshotSha256);
+ for(const other of ['USR:deac0000-0000-4000-8000-000000000124','WC']){
+  assert.throws(()=>validateCalculationBatches(normalized.map(l=>({...l,calculation:{...l.calculation,cardKey:other}})),batches,[],E),/Исходная строка комбинированного расчёта не совпадает/);
+ }
+});

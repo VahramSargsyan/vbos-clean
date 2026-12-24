@@ -44,7 +44,19 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
   assert.equal(totals.length,2);assert.notEqual(totals[0].total,totals[1].total);
   await p.selectOption('#estimatorLeadId',String(lead));await p.click('[data-estimator-bind]');await p.click('[data-act="estimate_create"] button');
   await p.click('[data-pw-add]');await p.locator('#pwPriceEditor').waitFor({state:'detached'});
+  const relink=p.locator('#estimateDraftEditor .estimate-relink-choice input').first();
+  const size=await relink.boundingBox();assert.equal(size.width,20);assert.equal(size.height,20);
+  const saveRoute='**/api/estimates/save';
+  await p.route(saveRoute,route=>route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'Проверка ошибки сохранения'})}));
+  const draftsBefore=await p.locator('#estimateDraftEditor input[name^="estDescription_"]').count();
+  await p.click('#estimateDraftEditor button[type=submit]');
+  await p.locator('[data-estimate-save-feedback]').filter({hasText:'Не сохранено:'}).waitFor();
+  assert.match(await p.locator('[data-estimate-save-feedback]').innerText(),/Проверка ошибки сохранения/);
+  assert.equal(await p.locator('#estimateDraftEditor input[name^="estDescription_"]').count(),draftsBefore);
+  await p.unroute(saveRoute);
   const sr=p.waitForResponse(r=>r.url().endsWith('/api/estimates/save'));await p.click('#estimateDraftEditor button[type=submit]');const response=await sr;assert.equal(response.status(),200,(await response.json()).error);
+  await p.locator('[data-estimate-save-feedback]').filter({hasText:'Смета сохранена:'}).waitFor();
+  console.log('ESTIMATE_SAVE_INLINE_FAILURE_RETRY_AND_CHECKBOX_PASS');
   const read=(await request('/api/estimates?leadId='+lead)).body;
   assert.equal(read.calculationBatches.length,2);assert.deepEqual(read.calculationBatches.map(b=>b.inputSnapshot.roomAllocation.name),['Кухня','Ванная']);
   assert.equal(read.calculationBatches[1].inputSnapshot.cards.WASH.quantity,'2');
@@ -90,10 +102,18 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
   // Real browser -> existing writer, four systems and selected canonical material.
   await db.query("INSERT INTO public.mvp_material_identities(material_id,name,base_unit,status,origin,system_code,product_type) VALUES ('MAT-2099-9701','Труба канализационная Ø110','м','active','SYNTHETIC_CI','SEWER','PIPE'),('MAT-2099-9702','Теплоизоляция 22/4 синяя','м','active','SYNTHETIC_CI',NULL,'INSULATION')");
   const insLead=(await q("INSERT INTO public.mvp_leads(request_key,title) VALUES($1,'Insulation synthetic') RETURNING id",[randomUUID()]))[0].id;
+  const materialRows=['Муфта 110 синтетическая','Патрубок 110 синтетический','Тройник 110 синтетический','Угольник 110 синтетический'].map((name,i)=>({material_id:'MAT-2099-'+(9710+i),name,base_unit:'шт'}));
+  for(const m of materialRows)await db.query("INSERT INTO public.mvp_material_identities(material_id,name,base_unit,status,origin,system_code,product_type) VALUES($1,$2,$3,'active','SYNTHETIC_CI','SEWER','FITTING')",[m.material_id,m.name,m.base_unit]);
+  const packet={version:1,operation:'cards.create',rows:[{displayName:'Synthetic riser tap',category:'SANITARY',unit:'шт',supportsInstall:true,supportsWater:false,supportsSewer:false,waterPoints:0,sewerPoints:0,materials:materialRows.map(x=>({materialId:x.material_id,name:x.name,unit:x.base_unit,quantity:'1',section:'Канализация'}))}]};
+  const preview=await request('/api/estimator/cards/recipes/import/preview',{packet});assert.equal(preview.status,200,preview.body.error);assert.equal(preview.body.counts.new,1);
+  const imported=await request('/api/estimator/cards/recipes/import/confirm',{packet,selected:[0],previewDigest:preview.body.previewDigest});assert.equal(imported.status,200,imported.body.error);
+  const customKey=imported.body.receipt.inserted[0].entityId,customPick=customKey.toUpperCase();
+  assert.notEqual(customKey,customPick);
   const fourth=await open(375),p4=fourth.p;
   await p4.click('[data-pw-domain="heating"]');
   assert.equal(await p4.evaluate(()=>Boolean(document.querySelector('[data-pw-domain-panel="heating"]').compareDocumentPosition(document.querySelector('[data-magistrals]'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
   await p4.click('[data-pw-domain="plumbing"]');await p4.selectOption('[name="pwTariff"]','STANDARD_PLUS');
+  await p4.check('[data-pw-pick="'+customPick+'"]');await p4.check('[data-pw-pick="WC"]');
   const section=p4.locator('[data-magistrals]');if(!await section.evaluate(x=>x.open))await section.locator('summary').click();
   await p4.locator('[data-mag-load]').click();await p4.locator('[data-mag-material]').waitFor();
   for(const [system,materialId,length,price,mode,insLength,insMaterial] of [
@@ -110,6 +130,9 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
    await p4.click('[data-mag-add]');assert.equal(await p4.locator('[data-mag-error]').isVisible(),false,await p4.locator('[data-mag-error]').innerText());
   }
   await p4.click('[data-pw-next]');await p4.locator('#pwConfig').waitFor();await layout(p4);
+  await p4.locator('[data-pw-actions="'+customPick+'"] details summary').click();await p4.fill('[name="pwInstallPrice_'+customPick+'"]','20000');
+  await p4.selectOption('[data-room-assign="fixture:'+customPick+':0"]','room-bath');
+  await p4.selectOption('[data-room-assign="fixture:WC:0"]','room-bath');
   await p4.selectOption('[data-room-assign="mains:0"]','shared');
   await p4.selectOption('[data-room-assign="mains:1"]','room-kitchen');
   await p4.selectOption('[data-room-assign="mains:2"]','room-bath');
@@ -127,6 +150,11 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
   const isr=p4.waitForResponse(r=>r.url().endsWith('/api/estimates/save'));await p4.click('#estimateDraftEditor button[type=submit]');const insSave=await isr;assert.equal(insSave.status(),200,(await insSave.json()).error);
   const resultIns=(await request('/api/estimates?leadId='+insLead)).body;
   const insStored=resultIns.calculationBatches[0].inputSnapshot;
+  const savedCustom=resultIns.lines.find(l=>l.calculation?.cardKey===customKey);
+  assert.equal(savedCustom.unitPriceAMD,'20000');assert.equal(savedCustom.quantity,'1.000');
+  assert.ok(insStored.rows.some(r=>r.cardKey===customPick&&r.sourceAction==='FIXTURE_INSTALL'));
+  assert.ok(materialRows.every(m=>insStored.rows.some(r=>r.materialId===m.material_id)));
+  console.log('CUSTOM_CARD_CANONICAL_RECIPE_MIXED_MAGISTRALS_PG_SAVE_PASS');
   assert.ok(insStored.plumbingInputs.magistrals.every(r=>r.mount==='suspended'));
   assert.equal(insStored.rows.filter(r=>r.sourceAction==='MAGISTRAL_INSTALL'&&r.description.endsWith(' · подвесной')).length,4);
   const insRows=insStored.rows.filter(r=>r.sourceAction==='MAGISTRAL_INSULATION');

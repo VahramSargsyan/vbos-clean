@@ -1775,7 +1775,7 @@ function estimateLineContextMarkup(line,i,readonly=false){
   (line.serviceId?'<p class="small">Услуга: '+esc(line.serviceSnapshot?.serviceName||line.serviceId)+' · '+esc(line.serviceId)+'</p>':
    (estimateLinkSupported(line)?'<p class="muted small">Связь не установлена; название услуги не угадывается.</p>':''))+
   (!readonly&&estimateLinkSupported(line)?'<label>Услуга · точный SRV ID (необязательно)<input name="estService_'+i+'" maxlength="100" value="'+esc(line.serviceId||'')+'" placeholder="SRV-YYYY-NNNN"></label>'+
-   '<label><input type="checkbox" name="estRelink_'+i+'"'+(line.relink?' checked':'')+'> Обновить связь из карточки при сохранении</label>':'');
+   '<label class="plumbing-choice estimate-relink-choice"><input type="checkbox" name="estRelink_'+i+'"'+(line.relink?' checked':'')+'> Обновить связь из карточки при сохранении</label>':'');
 }
 function estimateBatchesMarkup(batches,readonly=false){
  return (batches||[]).map((b,i)=>'<details class="card"><summary>Исходный расчёт '+(i+1)+' · '+esc(b.inputSnapshot.origin==='CATALOG_ADDITION'?'Дополнительный материал из каталога':b.inputSnapshot.tariff)+'</summary>'+
@@ -1799,6 +1799,14 @@ function estimateCaptureForm(){
   unit:d['estUnit_'+i]??line.unit,
   unitPriceAMD:d['estPrice_'+i]??line.unitPriceAMD??''
  }));
+}
+function estimateSaveFeedback(text,error=false,pending=false){
+ const feedback={text,error,pending};
+ estimateUI.saveFeedback=feedback;
+ const node=$('[data-estimate-save-feedback]');
+ if(node){node.textContent=text;node.classList.toggle('error',error);node.hidden=!text;}
+ const button=$('#estimateDraftEditor button[type="submit"]');
+ if(button){button.disabled=pending;button.textContent=pending?'Сохраняю…':'Сохранить изменения сметы';}
 }
 function estimateView(lead){
  if(estimateUI.leadId!==lead.id)return '';
@@ -1867,7 +1875,8 @@ function estimateView(lead){
   '<button type="button" data-estimate-add class="compact"'+(editor.lines.length>=500?' disabled':'')+'>+ Добавить работу или материал</button>'+
   (typeof estimatorPriceState!=='undefined'&&estimatorPriceState.combinedEstimateReady?'<button type="button" data-estimate-catalog-open class="compact"'+(editor.lines.length>=500?' disabled':'')+'>+ Материал из каталога</button>'+estimateCatalogPickerMarkup(editor):'')+
   '<p class="muted small">Цена только вручную. При сохранении предыдущая версия остаётся в истории базы. НДС/скидки/оплата не рассчитываются.</p>'+
-  '<button type="submit" class="primary wide">Сохранить изменения сметы</button></form></section>'+acceptPanel;
+  '<button type="submit" class="primary wide"'+(estimateUI.saveFeedback?.pending?' disabled':'')+'>'+(estimateUI.saveFeedback?.pending?'Сохраняю…':'Сохранить изменения сметы')+'</button>'+
+  '<p class="wide '+(estimateUI.saveFeedback?.error?'error':'')+'" data-estimate-save-feedback role="status" aria-live="polite"'+(estimateUI.saveFeedback?.text?'':' hidden')+'>'+esc(estimateUI.saveFeedback?.text??'')+'</p></form></section>'+acceptPanel;
 }
 async function loadLeadEstimate(){
  const id=estimateUI.leadId;if(!id||estimateUI.loading)return;
@@ -3825,16 +3834,18 @@ async function refresh(){
  const [state,a1]=await Promise.all([api('/api/state'),api('/api/a1')]);data=state;worklogDraftSetOwner(state.draftOwnerScope);dailyA1=a1;$('#loginPanel').hidden=true;$('#appPanel').hidden=false;$('#logout').hidden=false;$('#menuToggle').hidden=false;setMenuOpen(false,{restoreFocus:false});render();if(tab==='today')void loadTodayDashboard();
 }
 async function sendAction(type,payload,form){
- if(busy)return;
+ if(busy){if(type==='estimate_save')estimateSaveFeedback('Дождись завершения предыдущего действия.',true);return;}
  const fromClientLead=type==='lead_create'&&Boolean(form?.hasAttribute?.('data-client-lead-form'));
  const isFullLog=Boolean(form?.hasAttribute?.('data-full-worklog-form'));
  busy=true;
+ if(type==='estimate_save')estimateSaveFeedback('Сохраняю смету…',false,true);
  if(isFullLog)fullWorkLogSavePending(form,true);
  let id=payload.requestKey||form?.dataset.requestKey||crypto.randomUUID();
  if(form)form.dataset.requestKey=id;
  try{
   const out=await api(type==='estimate_save'?'/api/estimates/save':'/api/action',{type,payload:{...payload,requestKey:id}});
   if(!out.saved)throw Error('Сервер не подтвердил сохранение.');
+  if(type==='estimate_save')estimateSaveFeedback('✓ Смета сохранена: версия '+out.item.revision+', '+out.totals.lineCount+' поз.',false,false);
   if(fromClientLead){crmClientLeadContext=null;crmDetailId=null;}
   if(type==='crm_won_order_create')crmWonOrderClose(true);
   if(isFullLog){
@@ -3902,10 +3913,12 @@ async function sendAction(type,payload,form){
    if(type!=='crm_won_order_create'&&type!=='lead_convert')message('Изменения сохранены в PostgreSQL.');
   }catch(e){
    message('PostgreSQL подтвердил сохранение. Не удалось обновить экран: '+e.message,true);
+   if(type==='estimate_save')estimateSaveFeedback('Смета сохранена, но экран не обновился: '+e.message,true);
   }
  }catch(e){
   const detail=e.message+' Если запрос оборвался, сначала проверь список и затем повтори с тем же ключом.';
   if(type==='crm_won_order_create')crmWonOrderFeedback('Не сохранено: '+detail,true);
+  if(type==='estimate_save')estimateSaveFeedback('Не сохранено: '+detail,true);
   if(isFullLog){worklogDraftSaveFailed(form,e.status,e.message);fullWorkLogStatus(form,'Не сохранено: '+detail,'error');}
   message(detail,true);
  }
@@ -3996,6 +4009,9 @@ $('#content').addEventListener('toggle',e=>{
  }
  if(detail.matches?.('details[data-crm-advanced]'))crmAdvancedOpen=detail.open;
  if(detail.matches?.('details[data-crm-legacy-archive]'))crmArchiveOpen=detail.open;
+},true);
+$('#content').addEventListener('invalid',e=>{
+ if(e.target.closest?.('#estimateDraftEditor'))estimateSaveFeedback('Не сохранено: проверь обязательные поля сметы.',true);
 },true);
 $('#content').addEventListener('submit',async e=>{
  if(e.target.matches('[data-knowledge-form]'))return; // SOP owns its form
