@@ -103,6 +103,7 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
    ['HEATING','MAT-2026-0005','2','500','during','','']
   ]){
    await p4.selectOption('[data-mag-system]',system);await p4.selectOption('[data-mag-material]',materialId);
+   await p4.selectOption('[data-mag-mount]','suspended');
    await p4.fill('[data-mag-length]',length);await p4.fill('[data-mag-price]',price);await p4.check('[data-mag-insulate]');
    await p4.selectOption('[data-mag-ins-mode]',mode);await p4.fill('[data-mag-ins-length]',insLength);
    if(insMaterial)await p4.selectOption('[data-mag-ins-material]',insMaterial);
@@ -119,12 +120,15 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
   const insDetails=await p4.evaluate(()=>plumbingUI.roomModule.roomQuoteDetails(plumbingWizard.roomResult));
   const sewerWork=insDetails.find(a=>a.id==='shared').entries.find(r=>r.name.includes('Изоляция магистрали'));assert.equal(sewerWork.quantity,'12.000');assert.equal(sewerWork.price,'1000');
   assert.match(await p4.locator('[data-plumbing-wizard]').innerText(),/Материал изоляции не выбран/);
+  assert.match(await p4.locator('[data-plumbing-wizard]').innerText(),/Крепления подвесного монтажа не рассчитаны/);
   await layout(p4);
   await p4.selectOption('#estimatorLeadId',String(insLead));await p4.click('[data-estimator-bind]');await p4.click('[data-act="estimate_create"] button');
   await p4.click('[data-combined-add]');await p4.locator('#combinedQuoteEditor').waitFor({state:'detached'});
   const isr=p4.waitForResponse(r=>r.url().endsWith('/api/estimates/save'));await p4.click('#estimateDraftEditor button[type=submit]');const insSave=await isr;assert.equal(insSave.status(),200,(await insSave.json()).error);
   const resultIns=(await request('/api/estimates?leadId='+insLead)).body;
   const insStored=resultIns.calculationBatches[0].inputSnapshot;
+  assert.ok(insStored.plumbingInputs.magistrals.every(r=>r.mount==='suspended'));
+  assert.equal(insStored.rows.filter(r=>r.sourceAction==='MAGISTRAL_INSTALL'&&r.description.endsWith(' · подвесной')).length,4);
   const insRows=insStored.rows.filter(r=>r.sourceAction==='MAGISTRAL_INSULATION');
   assert.equal(insRows.length,4);assert.equal(insRows.find(r=>r.description.includes('Канализация')).totalAMD,'12000.000');
   assert.equal(insStored.rows.find(r=>r.materialId==='MAT-2099-9702').quantity,'1.000');
@@ -132,6 +136,7 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
   await p4.locator('[data-room-assign="mains:0"]').waitFor();
   assert.equal(await p4.evaluate(()=>plumbingWizard.magistrals.filter(m=>m.insulationMode).length),4);
   await p4.locator('[data-mag-edit="0"]').click();assert.equal(await p4.locator('[data-mag-insulate]').isChecked(),true);
+  assert.equal(await p4.locator('[data-mag-mount]').inputValue(),'suspended');
   await fourth.c.close();
   console.log('MAGISTRAL_INSULATION_FOUR_SYSTEMS_BROWSER_POSTGRES_SAVE_TEMPLATE_REOPEN_PASS');
   assert.deepEqual(errors,[]);

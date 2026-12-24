@@ -141,7 +141,7 @@ export async function verifyCombinedNewLineTx(db,row,line,E,verifiedServiceSourc
   const m=snapshot?.plumbingInputs?.magistrals?.[row.magistralIndex];
   if(!m)bad('Нет исходной магистрали.');
   const item=await verifyMagistralIdentityTx(db,m,E);
-  if(row.description!==(row.sourceAction==='MAGISTRAL_INSULATION'?insulationWorkDescription(m,item.name):magistralWorkDescription(m.system,item.name))||line.unit!=='м'||line.serviceId||line.relink)bad('Труба магистрали изменилась или недоступна.');
+  if(row.description!==(row.sourceAction==='MAGISTRAL_INSULATION'?insulationWorkDescription(m,item.name):magistralWorkDescription(m.system,item.name,m.mount))||line.unit!=='м'||line.serviceId||line.relink)bad('Труба магистрали изменилась или недоступна.');
   return {actionCode:null,serviceId:null,serviceSnapshot:null};
  }
  if(row.kind==='WORK'&&row.domain==='heating'){

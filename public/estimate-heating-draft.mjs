@@ -85,14 +85,15 @@ export function heatingRouteGroups(routes,{extended=false}={}){
  const exteriorMm=new Map(),groups=[];
  const add=(key,materials)=>groups.push({key,materials});
  for(const row of array(routes)){
-  const d=options(row.diameter,diameters),mount=options(row.mount,['external','hidden']),length=mm(row.meters);
+  const d=options(row.diameter,diameters),mount=options(row.mount,extended?['external','hidden','suspended']:['external','hidden']),length=mm(row.meters);
   const {corners90,corners45}=pprRouteBends(row);
   if(!length&&(corners90||corners45))fail('ROUTE_LENGTH_REQUIRED');
   if(!length)continue;
   const materials=[m(pipe(d),length/1000,'м')];
   if(corners90)materials.push(m(elbow(d,90),corners90));
   if(corners45)materials.push(m(elbow(d,45),corners45));
-  if(mount==='external')exteriorMm.set(d,(exteriorMm.get(d)??0)+length);else hiddenMm+=length;
+  if(mount==='external')exteriorMm.set(d,(exteriorMm.get(d)??0)+length);else if(mount==='hidden')hiddenMm+=length;
+  // Suspended fittings require separately confirmed hanger materials; do not guess.
   add('ROUTE:'+d+':'+mount,materials);
  }
  // lengths are actual summed pipe lengths, not centreline lengths. Beams/corners count per pipe.

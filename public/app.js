@@ -998,7 +998,8 @@ function plumbingWizardMarkup(){
  }
  const result=w.preview,heat=w.heatPreview;
  const missingInsulation=(w.roomResult?.magistrals??w.magistrals??[]).filter(m=>m.insulationMode&&!m.insulationMaterialId).length;
- const roomDetails=(w.roomResult&&plumbingUI.roomModule?plumbingUI.roomModule.roomDetailsMarkup(w.roomResult,heat?w.combinedQuotePrices:w.quotePrices):'')+(w.includeMaterials&&missingInsulation?'<p class="error">Материал изоляции не выбран для '+missingInsulation+' магистрал(ей). Добавь отдельно; в итог материала не включён.</p>':'');
+ const suspended=(w.roomResult?.magistrals??w.magistrals??[]).filter(m=>m.mount==='suspended').length;
+ const roomDetails=(w.roomResult&&plumbingUI.roomModule?plumbingUI.roomModule.roomDetailsMarkup(w.roomResult,heat?w.combinedQuotePrices:w.quotePrices):'')+(w.includeMaterials&&missingInsulation?'<p class="error">Материал изоляции не выбран для '+missingInsulation+' магистрал(ей). Добавь отдельно; в итог материала не включён.</p>':'')+(w.includeMaterials&&suspended?'<p class="error">Крепления подвесного монтажа не рассчитаны для '+suspended+' магистрал(ей). Добавь отдельно.</p>':'');
  if(heat&&typeof mod.combinedQuoteEditorMarkup==='function'){
   const existing=estimateUI.editor?.lines?.length||0,rows=mod.combinedQuoteRows(heat,result?.lines??[],w.heatMaterialSnapshot??null);
   const cap=existing+rows.works.length+rows.materials.length>500;

@@ -219,3 +219,28 @@ test('optional insulation on four systems is separate labour with explicit, inde
  assert.equal(restored[0].insulationMode,'during');assert.equal(restored[0].insulationMaterialId,ins.material_id);assert.equal(restored[3].insulationPrice,'');
  assert.equal(restored[3].insulationLength,'12');assert.equal(normalizeTemplate(config).roomPlan.version,2);
 });
+
+test('suspended magistrals retain route type, pipe, bends and price; hangers are not guessed',()=>{
+ const rows=[
+  v2('COLD_WATER',p20,'2','3000','suspended','1'),
+  v2('HOT_WATER',p20,'2','3000','suspended','1'),
+  v2('HEATING',p20,'2','3000','suspended','1'),
+  v2('SEWER',s50,'2','3000','suspended','1')
+ ];
+ const normalized=normalizeMagistrals(rows);
+ assert.ok(normalized.every(r=>r.mount==='suspended'));
+ const materials=magistralAccessories(normalized,v2items);
+ assert.deepEqual(materials.map(x=>x.item.material_id).sort(),['MAT-2026-0012','MAT-2026-0019','MAT-2026-0019','MAT-2026-0019']);
+ const groups=magistralGroups(rows,v2snap,true);
+ assert.equal(groups.flatMap(g=>g.lines).filter(x=>x.kind==='WORK'&&x.description.endsWith(' · подвесной')&&x.unitPriceAMD==='3000').length,4);
+ const form=magistralsMarkup({magistralCatalog:v2snap,magistrals:rows,magistralEdit:0});
+ assert.match(form,/<option value="suspended" selected>Подвесной<\/option>/);
+ assert.match(form,/подвесного монтажа автоматически не рассчитываются/);
+ const c=normalizeTemplate({cards:{},config:{},tariff:'ECONOM',includeMaterials:true,magistrals:rows});
+ assert.deepEqual(instantiateTemplate(c).magistrals.map(r=>r.mount),rows.map(r=>r.mount));
+ const input={tariff:'ECONOM',includeMaterials:true,cards:[],magistrals:rows,materialSnapshot:v2snap,materialQuotePrices:v2snap.prices};
+ const p=calculatePlumbingEstimateBatch(input),heat=emptyHeatingProjection('ECONOM',null);
+ const {snapshot:s}=buildCombinedSnapshot({heat,plumbing:p,plumbingInput:input,tariff:'ECONOM',heatingSelection:{},heatingConfig:{},includeMaterials:true,materialSnapshot:v2snap});
+ validateCombinedSnapshot(s,combinedSnapshotDigest(s));
+ assert.ok(s.plumbingInputs.magistrals.every(r=>r.mount==='suspended'));
+});
