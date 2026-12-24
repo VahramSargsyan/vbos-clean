@@ -125,13 +125,13 @@ function heatingFormDefaults(s,c){
  const mountTypes=new Set([...existing.map(x=>x.mount),...occupied.map(x=>x.mount)].filter(Boolean));
  return {valves:[...valveTypes][0]??'ppr',mount:[...mountTypes][0]??'external',mixed:valveTypes.size>1||mountTypes.size>1};
 }
-export function combinedHeatingConfigMarkup(s,c={}, {unified=false}={}){
+export function combinedHeatingConfigMarkup(s,c={}, {unified=false,roomAssignment=null}={}){
  s=s??defaultHeat();
  const common=heatingFormDefaults(s,c);
  const legacy=common.mixed;
- const devices=deviceKeys(s).filter(({code})=>legacy||code==='PS').map(({code,name,index,key})=>{
+ const devices=deviceKeys(s).filter(({code})=>legacy||code==='PS'||roomAssignment).map(({code,name,index,key})=>{
   const p=c.devices?.[key]??{};
-  return '<article class="heating-config-block"><h4>'+esc(name)+' · '+(index+1)+'</h4>'+
+  return '<article class="heating-config-block"><h4>'+esc(name)+' · '+(index+1)+'</h4>'+(roomAssignment?roomAssignment('heat:'+key):'')+
    (legacy?choice('hv_'+key,'Вентили',valves,p.valves??common.valves)+choice('hm_'+key,'Монтаж',mounts,p.mount??common.mount):'')+
    (code==='PS'?choice('hp_'+key,'Положение',[['last','Последний'],['middle','Промежуточный']],p.position??'last'):'')+'</article>';
  }).join('');
@@ -140,9 +140,9 @@ export function combinedHeatingConfigMarkup(s,c={}, {unified=false}={}){
   const body=legacy?mounts.map(([mount,label])=>'<div class="heating-legacy-route"><h5>'+label+'</h5>'+routeInputs(diameter+'_'+mount,c.routes?.[diameter+'_'+mount])+'</div>').join(''):routeInputs(String(diameter),c.routes?.[diameter+'_'+common.mount]);
   return '<article class="heating-config-block" data-heating-diameter="'+diameter+'"><h4>Ø'+diameter+'</h4>'+body+'</article>';
  }).join('');
- const collectors=Array.from({length:Number(s.collectors??0)},(_,i)=>'<article class="heating-config-block"><h4>Коллектор '+(i+1)+'</h4>'+field('hc_'+i,'Количество выходов',c.collectors?.[i]??'5')+'</article>').join('');
+ const collectors=Array.from({length:Number(s.collectors??0)},(_,i)=>'<article class="heating-config-block"><h4>Коллектор '+(i+1)+'</h4>'+(roomAssignment?roomAssignment('collector:'+i):'')+field('hc_'+i,'Количество выходов',c.collectors?.[i]??'5')+'</article>').join('');
  const parameters=legacy?'<p class="muted small" data-heating-legacy>Сохранённые индивидуальные варианты: исходные вентили и монтаж сохранены без автоматического объединения.</p>':'<div class="heating-common">'+choice('heatSystemValves','Вентили',valves,common.valves)+choice('heatSystemMount','Монтаж',mounts,common.mount)+'</div>';
- return '<section class="heating-system-config" data-heating-config><h3>Отопление · комплектация</h3>'+parameters+devices+collectors+(unified?'':'<h3>Магистрали по диаметрам</h3><p class="muted small">Фактические длины каждой трубы без длин из рецептов приборов. Обход пары труб — 2 обхода, его повороты повторно не вводить.</p><div class="heating-route-grid">'+routes+'</div>')+'<p class="muted small">Тёплый пол: '+esc(s.floorMeters)+' м · стояки: '+esc(s.risers)+' пар. Коллекторы: стандартный комплект на каждый узел. Указывай отдельно только дополнительную длину трасс, без 6 м трубы из комплекта каждого коллектора. BAXI сохраняет собственный рецепт; исключения корректируются в черновике.</p></section>';
+ return '<section class="heating-system-config" data-heating-config><h3>Отопление · комплектация</h3>'+parameters+devices+collectors+(roomAssignment&&Number(s.floorMeters)>0?'<article class="heating-config-block"><h4>Тёплый пол</h4>'+roomAssignment('floor')+'</article>':'')+(roomAssignment&&Number(s.risers)>0?'<article class="heating-config-block"><h4>Стояки отопления</h4>'+roomAssignment('risers')+'</article>':'')+(unified?'':'<h3>Магистрали по диаметрам</h3><p class="muted small">Фактические длины каждой трубы без длин из рецептов приборов. Обход пары труб — 2 обхода, его повороты повторно не вводить.</p><div class="heating-route-grid">'+routes+'</div>')+'<p class="muted small">Тёплый пол: '+esc(s.floorMeters)+' м · стояки: '+esc(s.risers)+' пар. Коллекторы: стандартный комплект на каждый узел. Указывай отдельно только дополнительную длину трасс, без 6 м трубы из комплекта каждого коллектора. BAXI сохраняет собственный рецепт; исключения корректируются в черновике.</p></section>';
 }
 export function readCombinedHeatingConfig(form,s,{unified=false}={}){
  s=s??defaultHeat();

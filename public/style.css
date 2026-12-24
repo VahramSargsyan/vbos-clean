@@ -851,3 +851,8 @@ html[data-theme] #pwConfig .plumbing-action-compact .plumbing-choice,#pwConfig .
 .native-close-form .close-options label:has(input:checked){background:var(--accent-soft);border-color:var(--accent)}
 .native-close-form h3{margin:8px 0 0}
 .native-close-form :is(label,fieldset,span){overflow-wrap:anywhere}
+
+/* Room assignment is an inline second-stage control, not another wizard. */
+#pwConfig .est-room-assignments{display:grid;gap:6px;margin:5px 0 4px;min-width:0}
+#pwConfig label.est-room-assignment{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.28fr);align-items:center;gap:8px;margin:4px 0;font-size:14px;min-width:0}
+html[data-theme] #pwConfig .est-room-assignment select,#pwConfig .est-room-assignment select{min-width:0;max-width:100%;width:100%;min-height:44px;margin:0;padding:6px 9px;font-size:14px}

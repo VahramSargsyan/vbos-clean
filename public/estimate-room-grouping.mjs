@@ -202,3 +202,100 @@ export function combinedRoomInputs(plan,{tariff,includeMaterials,useFixedPrices}
 export function roomSnapshot(plan,id,prices={}){
  return {version:1,id,rooms:copy(plan.rooms),details:roomQuoteDetails(plan,prices)};
 }
+
+// Step-2 assignment: the ordinary first-step selection remains unchanged.
+// One room per fixture instance, heating item or individual route.
+export const UNASSIGNED_ROOM='unassigned';
+export const DEFAULT_ROOMS=Object.freeze([
+ {id:'room-kitchen',name:'Кухня'},{id:'room-bath',name:'Ванная'},
+ {id:'room-hall',name:'Прихожая'},{id:'room-bedroom',name:'Спальня'},
+ {id:'room-living',name:'Гостиная'},{id:SHARED_ROOM,name:'Общие магистрали'}
+]);
+const roomOptions=rooms=>[...rooms??DEFAULT_ROOMS].map(r=>({id:r.id,name:r.name}));
+const blankHeat=()=>({heatSelection:{counts:{BAXI:0,SEC:0,SECL:0,PS:0},floorMeters:'0',risers:0,collectors:0,routes:false},heatConfig:{devices:{},routes:Object.fromEntries([20,25,32].flatMap(d=>['external','hidden'].map(m=>[d+'_'+m,{meters:'0',corners90:'0',corners45:'0',beams:'0'}]))),collectors:[]}});
+export function allocationKeys(w){
+ const keys=[];
+ for(const [key,row] of Object.entries(w.cards??{}))for(let i=0;i<Number(row.quantity);i++)keys.push('fixture:'+key+':'+i);
+ for(const [key,n] of Object.entries(w.heatSelection?.counts??{}))for(let i=0;i<Number(n);i++)keys.push('heat:'+key+'_'+i);
+ for(let i=0;i<Number(w.heatSelection?.collectors??0);i++)keys.push('collector:'+i);
+ if(Number(w.heatSelection?.floorMeters)>0)keys.push('floor');
+ if(Number(w.heatSelection?.risers)>0)keys.push('risers');
+ if(w.chasing)keys.push('chasing');
+ if(w.extraMaterials)keys.push('extra');
+ for(let i=0;i<(w.magistrals??[]).length;i++)keys.push('mains:'+i);
+ return keys;
+}
+export function allocateWizardRooms(w){
+ const assignments=w.roomAssignments??{},keys=allocationKeys(w),directory=new Map(roomOptions(w.roomDirectory).map(r=>[r.id,r]));
+ // Entirely unassigned calculations still use the unchanged legacy path.
+ if(!keys.some(k=>Boolean(assignments[k])))return null;
+ directory.set(UNASSIGNED_ROOM,{id:UNASSIGNED_ROOM,name:'Не распределено'});
+ const byId=new Map();
+ function forKey(key){
+  const id=assignments[key]||UNASSIGNED_ROOM;
+  if(!directory.has(id))error('Неизвестное помещение: '+id);
+  if(!byId.has(id))byId.set(id,{...directory.get(id),input:{cards:{},config:{},magistrals:[],...blankHeat()},configured:true,step:2});
+  return byId.get(id).input;
+ }
+ for(const [key,row] of Object.entries(w.cards??{})){
+  if(!w.config?.[key])error('Не настроены действия карточки '+key);
+  for(let i=0;i<Number(row.quantity);i++){
+   const area=forKey('fixture:'+key+':'+i);
+   area.cards[key]={quantity:String(Number(area.cards[key]?.quantity??0)+1)};
+   area.config[key]=copy(w.config[key]);
+  }
+ }
+ for(const [key,n] of Object.entries(w.heatSelection?.counts??{}))for(let i=0;i<Number(n);i++){
+  const area=forKey('heat:'+key+'_'+i),index=area.heatSelection.counts[key]++;
+  area.heatConfig.devices[key+'_'+index]=copy(w.heatConfig.devices[key+'_'+i]);
+ }
+ for(let i=0;i<Number(w.heatSelection?.collectors??0);i++){
+  const area=forKey('collector:'+i);area.heatSelection.collectors++;area.heatConfig.collectors.push(w.heatConfig.collectors[i]);
+ }
+ if(Number(w.heatSelection?.floorMeters)>0)forKey('floor').heatSelection.floorMeters=w.heatSelection.floorMeters;
+ if(Number(w.heatSelection?.risers)>0)forKey('risers').heatSelection.risers=w.heatSelection.risers;
+ if(w.heatSelection?.routes)error('Сначала перенеси старые трассы отопления в единые магистрали.');
+ if(w.chasing)Object.assign(forKey('chasing'),{chasing:true,chasingMeters:w.chasingMeters,chasingPrice:w.chasingPrice});
+ if(w.extraMaterials)Object.assign(forKey('extra'),{extraMaterials:true,extraMaterialsAmount:w.extraMaterialsAmount,extraMaterialsNote:w.extraMaterialsNote});
+ for(const [i,row] of (w.magistrals??[]).entries())forKey('mains:'+i).magistrals.push(copy(row));
+ const rooms=[...byId.values()];
+ validateRooms(rooms);
+ return rooms;
+}
+// Reopen a room-aware estimate/template in the new assignment UI if the
+// original grouped settings can be represented without merging unequal
+// action choices. Earlier heterogeneous room-by-room edits remain readable
+// in their original editor rather than silently changing the work.
+export function restoreRoomAssignments(rawRooms){
+ const rooms=validateRooms(rawRooms),w={cards:{},config:{},magistrals:[],roomAssignments:{},roomDirectory:[],...blankHeat()};
+ const add=(k,id)=>{w.roomAssignments[k]=id===UNASSIGNED_ROOM?'':id;};
+ const canonical=x=>JSON.stringify(Object.keys(x??{}).sort().map(k=>[k,x[k]]));
+ for(const room of rooms){
+  const x=room.input;
+  if(room.id!==UNASSIGNED_ROOM)w.roomDirectory.push({id:room.id,name:room.name});
+  for(const [key,row] of Object.entries(x.cards??{})){
+   const prior=Number(w.cards[key]?.quantity??0),n=Number(row.quantity);
+   if(w.config[key]&&canonical(w.config[key])!==canonical(x.config?.[key]))return null;
+   if(prior+n>50)return null;
+   w.cards[key]={quantity:String(prior+n)};w.config[key]=copy(x.config[key]);
+   for(let i=0;i<n;i++)add('fixture:'+key+':'+(prior+i),room.id);
+  }
+  for(const [key,n] of Object.entries(x.heatSelection?.counts??{}))for(let i=0;i<Number(n);i++){
+   const index=w.heatSelection.counts[key]++;
+   w.heatConfig.devices[key+'_'+index]=copy(x.heatConfig.devices[key+'_'+i]);add('heat:'+key+'_'+index,room.id);
+  }
+  for(const col of x.heatConfig?.collectors??[]){add('collector:'+w.heatSelection.collectors++,room.id);w.heatConfig.collectors.push(col);}
+  if(x.heatSelection?.routes)return null;
+  if(Number(x.heatSelection?.floorMeters)>0){if(Number(w.heatSelection.floorMeters)>0)return null;w.heatSelection.floorMeters=x.heatSelection.floorMeters;add('floor',room.id);}
+  if(Number(x.heatSelection?.risers)>0){if(w.heatSelection.risers)return null;w.heatSelection.risers=x.heatSelection.risers;add('risers',room.id);}
+  if(x.chasing){if(w.chasing)return null;w.chasing=true;w.chasingMeters=x.chasingMeters;w.chasingPrice=x.chasingPrice;add('chasing',room.id);}
+  if(x.extraMaterials){if(w.extraMaterials)return null;w.extraMaterials=true;w.extraMaterialsAmount=x.extraMaterialsAmount;w.extraMaterialsNote=x.extraMaterialsNote;add('extra',room.id);}
+  for(const row of x.magistrals??[]){add('mains:'+w.magistrals.length,room.id);w.magistrals.push(copy(row));}
+ }
+ for(const preset of DEFAULT_ROOMS)if(!w.roomDirectory.some(r=>r.id===preset.id||r.name.toLocaleLowerCase('ru')===preset.name.toLocaleLowerCase('ru')))w.roomDirectory.push({...preset});
+ return w;
+}
+export function roomAssignmentSelect(w,key,label='Помещение'){
+ const selected=w.roomAssignments?.[key]??'';
+ return '<label class="est-room-assignment">'+e(label)+'<select data-room-assign="'+e(key)+'" aria-label="'+e(label)+'"><option value="">Не выбрано</option>'+roomOptions(w.roomDirectory).map(r=>'<option value="'+e(r.id)+'"'+(r.id===selected?' selected':'')+'>'+e(r.name)+'</option>').join('')+'<option value="add-new">+ Другое помещение</option></select></label>';
+}

@@ -104,3 +104,43 @@ test('room template preserves heterogeneous actions, independent room counts and
  assert.equal(opened.roomPlan.rooms[1].input.config.WASH.water,false);
  assert.equal(opened.roomPlan.rooms[0].input.magistrals[0].installPrice,'0');
 });
+
+import {allocateWizardRooms,restoreRoomAssignments,roomAssignmentSelect,DEFAULT_ROOMS} from '../public/estimate-room-grouping.mjs';
+test('stage 2 assigns identical fixtures independently, keeps global quantity and changes no formula',()=>{
+ const w={...fixture(3),roomAssignments:{'fixture:WASH:0':'room-kitchen','fixture:WASH:1':'room-bath','fixture:WASH:2':'room-bath'},roomDirectory:DEFAULT_ROOMS};
+ const rooms=allocateWizardRooms(w);
+ assert.deepEqual(rooms.map(r=>[r.name,r.input.cards.WASH.quantity]),[['Кухня','1'],['Ванная','2']]);
+ const plan=calculateRoomPlan(rooms,opts),flat=calculatePlumbingEstimateBatch({...opts,cards:[row(3)]});
+ assert.equal(plumbingApplyQuotePrices(plan.plumbing).totals.knownTotalAMD,plumbingApplyQuotePrices(flat).totals.knownTotalAMD);
+ assert.deepEqual(qtyMap(plumbingQuoteRows(plan.plumbing).materials),qtyMap(plumbingQuoteRows(flat).materials));
+ const restored=restoreRoomAssignments(rooms);
+ assert.deepEqual(restored.cards,w.cards);assert.deepEqual(restored.roomAssignments,w.roomAssignments);
+ assert.match(roomAssignmentSelect(restored,'fixture:WASH:1'),/value="room-bath" selected/);
+ assert.equal(allocateWizardRooms({...w,roomAssignments:{}}),null);
+});
+test('partial assignment remains explicitly undistributed; each route remains exact after reopen',()=>{
+ const w={...fixture(2),magistrals:[route('0.3'),route('0.2','HOT_WATER')],roomAssignments:{'fixture:WASH:0':'room-kitchen','mains:0':'room-bath','mains:1':'shared'}};
+ const rooms=allocateWizardRooms(w);
+ assert.deepEqual(rooms.map(r=>r.id),['room-kitchen','unassigned','room-bath','shared']);
+ const restored=restoreRoomAssignments(rooms);assert.deepEqual(restored.magistrals,w.magistrals);
+ assert.equal(restored.roomAssignments['fixture:WASH:1'],'');assert.equal(restored.roomAssignments['mains:1'],'shared');
+ const plan=calculateRoomPlan(rooms,opts);assert.equal(plan.magistrals.length,2);
+});
+test('old room-specific action choices are never silently flattened; new templates reopen assignment',()=>{
+ const a=fixture(),b=fixture();b.config.WASH.water=false;
+ assert.equal(restoreRoomAssignments([zone('kitchen',a),zone('bath',b)]),null);
+ const w={...fixture(2),roomAssignments:{'fixture:WASH:0':'room-kitchen','fixture:WASH:1':'room-bath'}};
+ const rooms=allocateWizardRooms(w);
+ const config=normalizeTemplate({tariff:'ECONOM',includeMaterials:true,useFixedPrices:true,roomPlan:{version:1,rooms}});
+ const opened=instantiateTemplate(config);
+ const restored=restoreRoomAssignments(opened.roomPlan.rooms);
+ assert.equal(restored.cards.WASH.quantity,'2');assert.equal(restored.roomAssignments['fixture:WASH:1'],'room-bath');
+});
+test('step 2 heating device and shared collector assignments restore their original configurations',()=>{
+ const routes=Object.fromEntries([20,25,32].flatMap(d=>['external','hidden'].map(m=>[d+'_'+m,{meters:'0',corners90:'0',corners45:'0',beams:'0'}])));
+ const w={cards:{},config:{},heatSelection:{counts:{SEC:2,BAXI:0,SECL:0,PS:0},floorMeters:'0',risers:0,collectors:1,routes:false},heatConfig:{devices:{SEC_0:{valves:'ppr',mount:'external'},SEC_1:{valves:'metal',mount:'hidden'}},routes,collectors:['5']},roomAssignments:{'heat:SEC_0':'room-kitchen','heat:SEC_1':'room-bedroom','collector:0':'shared'}};
+ const rooms=allocateWizardRooms(w),restored=restoreRoomAssignments(rooms);
+ assert.deepEqual(restored.heatSelection,w.heatSelection);
+ assert.deepEqual(restored.heatConfig,w.heatConfig);
+ assert.deepEqual(restored.roomAssignments,w.roomAssignments);
+});
