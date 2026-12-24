@@ -332,7 +332,10 @@ for(const [id,name,action,unit] of [['SRV-2026-0063','Монтаж радиат�
  const materials=await importPacket('materials',JSON.parse(read('docs/product/heating-v1/materials-create-candidate.json')),22,'public.mvp_material_identities','material_id');
  const newServices=await importPacket('services',JSON.parse(read('docs/product/heating-v1/services-create-candidate.json')),2,'public.mvp_services_catalog','service_id');
  console.log('RECOVERY_SAME_DB_EXACT_22_MATERIAL_2_SERVICE_HTTP_IMPORT_PASS');
- if(process.env.CLIENT_EXPORT_ONLY==='1'){
+ if(process.env.ROOM_GROUPING_ONLY==='1'){
+  const {qualifyRoomGrouping}=await import('./estimator-room-grouping.browser.mjs');
+  await qualifyRoomGrouping({db,q,request,base,migration});
+ }else if(process.env.CLIENT_EXPORT_ONLY==='1'){
   const {qualifyClientExcelExport}=await import('./estimator-client-export.browser.mjs');
   const sewerPipes=await importPacket('materials',JSON.parse(read('docs/product/magistrals-v1/materials-create-candidate.json')),2,'public.mvp_material_identities','material_id');
   await qualifyClientExcelExport({db,q,request,base,migration,sewerPipes});

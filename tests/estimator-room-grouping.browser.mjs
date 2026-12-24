@@ -1,0 +1,88 @@
+// Reuses the authenticated, disposable PostgreSQL Estimator fixture.
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {randomUUID} from 'node:crypto';
+export async function qualifyRoomGrouping({db,q,request,base,migration}){
+ await db.query(migration('estimator_templates_v1_CANDIDATE.sql'));
+ await db.query(migration('material_reference_prices_v1_CANDIDATE.sql'));
+ const lead=(await q("INSERT INTO public.mvp_leads(request_key,title) VALUES($1,'Rooms synthetic') RETURNING id",[randomUUID()]))[0].id;
+ const mixedLead=(await q("INSERT INTO public.mvp_leads(request_key,title) VALUES($1,'Room mains synthetic') RETURNING id",[randomUUID()]))[0].id;
+ const old={type:'create',id:randomUUID(),requestKey:randomUUID(),name:'Legacy roomless',configuration:{tariff:'ECONOM',cards:{WC:{quantity:'1'}},config:{WC:{water:true,sewer:true,install:true}},includeMaterials:true,useFixedPrices:true}};
+ const oldResp=await request('/api/estimator/templates',old);assert.equal(oldResp.status,200,oldResp.body.error);
+ const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+ const errors=[];
+ const open=async width=>{
+  const c=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+  const auth=await c.request.post(base+'/api/login',{headers:{Origin:base},data:{login:'recovery-ci-owner',password:'synthetic-recovery-ci-password-123'}});assert.equal(auth.status(),200);
+  const p=await c.newPage();p.setDefaultTimeout(10000);p.on('pageerror',e=>errors.push(String(e)));
+  await p.goto(base);await p.click('#menuToggle');const group=p.locator('details.nav-group').filter({has:p.locator('summary').getByText('Инструменты',{exact:true})});if(!await group.evaluate(x=>x.open))await group.locator('summary').click();await p.click('[data-tab="estimator"]');await p.locator('[data-room-start]').waitFor();return {c,p};
+ };
+ const choose=async(p,which,qty)=>{
+  await p.check('[data-pw-pick="WASH"]');await p.fill('[data-pw-qty="WASH"]',String(qty));await p.click('[data-pw-next]');await p.locator('#pwConfig').waitFor();await p.locator('[data-pw-actions="WASH"] details summary').click();await p.fill('[name="pwInstallPrice_WASH"]','10000');
+ };
+ const selectLabel=async(p,label)=>{const select=p.locator('[data-room-select]');const value=await select.locator('option').evaluateAll((xs,n)=>xs.find(x=>x.textContent.trim().startsWith(n))?.value,label);assert.ok(value,label);await select.selectOption(value);};
+ const layout=async p=>assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+ try{
+  const {c,p}=await open(375);
+  await p.selectOption('[data-room-start]','Кухня');await choose(p,'Кухня',1);
+  await p.selectOption('[data-room-select]','preset:Ванная');await choose(p,'Ванная',2);
+  await p.uncheck('[name="pwWater_WASH"]');
+  await selectLabel(p,'Кухня');assert.equal(await p.locator('[name="pwWater_WASH"]').isChecked(),true);assert.match(await p.locator('[data-pw-actions="WASH"] h3').innerText(),/× 1/);
+  await selectLabel(p,'Ванная');assert.equal(await p.locator('[name="pwWater_WASH"]').isChecked(),false);assert.match(await p.locator('[data-pw-actions="WASH"] h3').innerText(),/× 2/);
+  await layout(p);
+  const savedTemplate=p.waitForResponse(r=>r.url().endsWith('/api/estimator/templates')&&r.request().method()==='POST');p.once('dialog',d=>d.accept('Room template'));await p.click('[data-template-action="create"]');
+  const tr=await savedTemplate;assert.equal(tr.status(),200,(await tr.json()).error);
+  const item=(await tr.json()).item;assert.equal(item.configuration.roomPlan.rooms.length,2);assert.equal(item.configuration.roomPlan.rooms.find(r=>r.name==='Ванная').configuration.config.WASH.water,false);
+  const oldAfter=(await request('/api/estimator/templates')).body.items.find(x=>x.id===old.id);assert.deepEqual(oldAfter,oldResp.body.item);
+  await p.click('[data-pw-calculate]');await p.locator('#pwPriceEditor').waitFor();
+  assert.equal(await p.locator('[data-room-result]').count(),2);await layout(p);
+  const totals=await p.evaluate(()=>plumbingUI.roomModule.roomQuoteDetails(plumbingWizard.roomResult).map(x=>({name:x.name,total:x.totalAMD})));
+  assert.equal(totals.length,2);assert.notEqual(totals[0].total,totals[1].total);
+  await p.selectOption('#estimatorLeadId',String(lead));await p.click('[data-estimator-bind]');await p.click('[data-act="estimate_create"] button');
+  await p.click('[data-pw-add]');await p.locator('#pwPriceEditor').waitFor({state:'detached'});
+  const sr=p.waitForResponse(r=>r.url().endsWith('/api/estimates/save'));await p.click('#estimateDraftEditor button[type=submit]');const response=await sr;assert.equal(response.status(),200,(await response.json()).error);
+  const read=(await request('/api/estimates?leadId='+lead)).body;
+  assert.equal(read.calculationBatches.length,2);assert.deepEqual(read.calculationBatches.map(b=>b.inputSnapshot.roomAllocation.name),['Кухня','Ванная']);
+  assert.equal(read.calculationBatches[1].inputSnapshot.config.WASH.water,false);
+  await c.close();
+  const second=await open(390),p2=second.p;
+  await p2.click('.estimator-lead-chooser summary');await p2.selectOption('#estimatorLeadId',String(lead));await p2.click('[data-estimator-bind]');await p2.locator('#estimateDraftEditor').waitFor({state:'attached'});
+  const draft=p2.locator('.plumbing-draft-expander');if(!await draft.evaluate(x=>x.open))await draft.locator('summary').first().click();
+  const restore=p2.locator('[data-estimate-restore-input]').first();await restore.locator('..').locator('summary').click();p2.once('dialog',d=>d.accept());await restore.click();
+  await p2.locator('[data-room-select]').waitFor();await selectLabel(p2,'Ванная');assert.equal(await p2.locator('[name="pwWater_WASH"]').isChecked(),false);
+  await layout(p2);
+  await p2.click('[data-template-action="list"]');const apply=p2.locator('[data-template-action="apply"][data-template-id="'+item.id+'"]');p2.once('dialog',d=>d.accept());await apply.click();await p2.locator('[data-room-select]').waitFor();await selectLabel(p2,'Ванная');assert.equal(await p2.locator('[name="pwWater_WASH"]').isChecked(),false);
+  await layout(p2);await second.c.close();
+  console.log('ROOM_GROUPING_BROWSER_375_390_TEMPLATE_AND_NATIVE_ESTIMATE_SAVE_REOPEN_PASS');
+  // The same mobile path now uses the existing COMBINED_V1 writer for mains.
+  const third=await open(390),p3=third.p;
+  const addPipe=async(system,length)=>{
+   const section=p3.locator('[data-magistrals]');if(!await section.evaluate(x=>x.open))await section.locator('summary').click();
+   const load=p3.locator('[data-mag-load]');if(!await p3.locator('[data-mag-material]').count())await load.click();
+   await p3.locator('[data-mag-material]').waitFor();await p3.selectOption('[data-mag-system]',system);
+   await p3.selectOption('[data-mag-material]','MAT-2026-0005');await p3.fill('[data-mag-length]',length);await p3.fill('[data-mag-price]','700');
+   await p3.click('[data-mag-add]');assert.equal(await p3.locator('[data-mag-error]').isVisible(),false,await p3.locator('[data-mag-error]').innerText());
+   await p3.click('[data-pw-next]');await p3.locator('#pwConfig').waitFor();
+  };
+  await p3.selectOption('[data-room-start]','Кухня');await addPipe('COLD_WATER','0.3');
+  await p3.selectOption('[data-room-select]','preset:Ванная');await addPipe('HOT_WATER','0.2');
+  await p3.click('[data-pw-calculate]');await p3.locator('#combinedQuoteEditor').waitFor();
+  assert.equal(await p3.locator('[data-room-result]').count(),3);
+  const detail=await p3.evaluate(()=>plumbingUI.roomModule.roomQuoteDetails(plumbingWizard.roomResult));
+  assert.equal(detail.find(a=>a.id==='shared').entries.find(e=>e.name==='Клипса 20').quantity,'2.000');
+  await layout(p3);
+  await p3.selectOption('#estimatorLeadId',String(mixedLead));await p3.click('[data-estimator-bind]');await p3.click('[data-act="estimate_create"] button');
+  await p3.click('[data-combined-add]');await p3.locator('#combinedQuoteEditor').waitFor({state:'detached'});
+  const mr=p3.waitForResponse(r=>r.url().endsWith('/api/estimates/save'));await p3.click('#estimateDraftEditor button[type=submit]');const mresponse=await mr;assert.equal(mresponse.status(),200,(await mresponse.json()).error);
+  const mixed=(await request('/api/estimates?leadId='+mixedLead)).body;
+  assert.equal(mixed.calculationBatches.length,1);assert.equal(mixed.calculationBatches[0].mode,'COMBINED_V1');
+  const stored=mixed.calculationBatches[0].inputSnapshot;assert.equal(stored.plumbingInputs.magistrals.length,2);assert.equal(stored.roomGrouping.rooms.length,2);assert.equal(stored.roomGrouping.details.length,3);
+  assert.equal(stored.rows.find(r=>r.description==='Клипса 20').quantity,'2.000');
+  await third.c.close();
+  // Stale legacy template input cannot overwrite a new grouped configuration.
+  const stale=await request('/api/estimator/templates',{type:'update',id:item.id,revision:item.revision,requestKey:randomUUID(),name:item.name,configuration:old.configuration});assert.equal(stale.status,409);
+  const still=(await request('/api/estimator/templates')).body.items.find(x=>x.id===item.id);assert.deepEqual(still,item);
+  assert.deepEqual(errors,[]);
+  console.log('ROOM_GROUPING_COMBINED_MAINS_POOLED_PG_SAVE_AND_STALE_TEMPLATE_DENY_PASS');
+ }finally{await browser.close();}
+}

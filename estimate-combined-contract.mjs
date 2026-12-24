@@ -75,6 +75,23 @@ export function validateCombinedSnapshot(snapshot,hash){
    else if(!mat.test(row.materialId??'')||row.quoteKey!=='M:ID:'+row.materialId)fail('MATERIAL_ID_REQUIRED');
   }else fail('ROW_ORIGIN');
  }
+ if(snapshot.roomGrouping!==undefined){
+  const group=snapshot.roomGrouping,ids=new Set(),seen=new Set(),sums=new Map();
+  if(!object(group)||group.version!==1||typeof group.id!=='string'||!Array.isArray(group.rooms)||!group.rooms.length||group.rooms.length>21||!Array.isArray(group.details)||group.details.length>21)fail('ROOM_GROUPING');
+  for(const room of group.rooms){if(!object(room)||typeof room.id!=='string'||typeof room.name!=='string'||!room.name.trim()||room.name.length>60||ids.has(room.id)||!object(room.input))fail('ROOM_GROUPING');ids.add(room.id);}
+  ids.add('shared');
+  const byKey=new Map(snapshot.rows.map(r=>[r.quoteKey,r]));
+  for(const area of group.details){
+   if(!object(area)||!ids.has(area.id)||seen.has(area.id)||!Array.isArray(area.entries)||area.entries.length>500)fail('ROOM_GROUPING');
+   seen.add(area.id);
+   for(const entry of area.entries){
+    const row=byKey.get(entry.quoteKey);
+    if(!row||entry.kind!==row.kind||entry.unit!==row.unit||entry.materialId!==(row.materialId??null)||entry.price!==row.unitPriceAMD||milli(entry.quantity)<=0n)fail('ROOM_ORIGIN');
+    sums.set(entry.quoteKey,(sums.get(entry.quoteKey)??0n)+milli(entry.quantity));
+   }
+  }
+  if(snapshot.rows.some(r=>sums.get(r.quoteKey)!==milli(r.quantity)))fail('ROOM_QUANTITY');
+ }
  if(mainRows.size!==mains.length)fail('MAGISTRAL_ORIGIN');
  if(snapshot.includeMaterials)for(const materialId of new Set(mains.map(x=>x.materialId))){
   const quantity=mains.filter(x=>x.materialId===materialId).reduce((n,x)=>n+milli(x.length),0n);

@@ -127,7 +127,7 @@ export function plumbingQuoteRows(result){
  result.lines.forEach((line,index)=>{
   const qty=quoteQuantityMilli(line.quantity);
   if(line.kind==='WORK'){
-   work.push({key:'W:'+index,index,name:String(line.description||''),
+   work.push({key:'W:'+index,index,name:String(line.description||''),...(line.roomName?{roomName:line.roomName}:{}),
     unit:String(line.unit||''),quantity:quoteScaled(qty),
     referenceUnitPriceAMD:line.suggestedUnitPriceAMD??null,
     currentUnitPriceAMD:line.unitPriceAMD??'',priceMode:line.priceMode});

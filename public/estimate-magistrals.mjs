@@ -77,9 +77,9 @@ function sewerElbow(items,d,a){
  return system==='SEWER'&&code(x.product_type)==='ELBOW'?x:null;
 }
 const unavailable=name=>{throw Error('Материал магистрали недоступен: '+name+'. Исключи или замени позицию.');};
-export function magistralAccessories(rows,items){
- const out=[],ppr=[];
- for(const r of rows){
+export function magistralAccessories(rows,items,{provenance=false}={}){
+ const out=[],ppr=[],pprOrigins=[];
+ for(const [sourceIndex,r] of rows.entries()){
   const pipe=pipeFor(r,items);if(!pipe)unavailable(r.materialId);
   if(!r.mount)continue; // historical V1 row, no new norm applied
   const d=magistralDiameter(pipe.name);
@@ -88,17 +88,21 @@ export function magistralAccessories(rows,items){
    for(const [a,n] of [[90,Number(r.corners90)],[45,Number(r.corners45)+8*Number(r.beams)]]){
     if(!n)continue;
     const item=sewerElbow(items,d,a);if(!item)unavailable('канализация Ø'+d+' '+a+'°');
-    out.push({item,quantity:n});
+    out.push({item,quantity:n,...(provenance?{sourceIndex}:{})});
    }
-  }else ppr.push({diameter:d,mount:r.mount,meters:r.length,corners90:Number(r.corners90),corners45:Number(r.corners45),beams:Number(r.beams)});
+  }else {ppr.push({diameter:d,mount:r.mount,meters:r.length,corners90:Number(r.corners90),corners45:Number(r.corners45),beams:Number(r.beams)});pprOrigins.push(sourceIndex);}
  }
  // One shared norm, including pooled open and hidden fixings. No second pipe
  // row here: the explicit canonical pipe is already in the magistral group.
- for(const g of heatingRouteGroups(ppr,{extended:true}))for(const m of g.materials){
+ let routeIndex=0;
+ for(const g of heatingRouteGroups(ppr,{extended:true})){
+  const sourceIndex=g.key.startsWith('ROUTE:')?pprOrigins[routeIndex++]:null;
+  for(const m of g.materials){
   if(m.unit==='м')continue;
   const item=resolveRouteHeatingMaterial(m,items);
   if(!item||['SEWER','SEWERAGE','DRAINAGE'].includes(code(item.system_code)))unavailable(m.name);
-  out.push({item,quantity:m.quantity});
+  out.push({item,quantity:m.quantity,...(provenance?{sourceIndex}:{})});
+  }
  }
  return out;
 }
@@ -128,7 +132,7 @@ function materialLine(item,quantity,snapshot){
  const price=/^(0|[1-9]\d{0,9})$/.test(raw)&&Number(raw)<=1000000000?raw:null;
  return {kind:'MATERIAL',description:item.name,quantity:Number(quantity).toFixed(3),unit:item.base_unit,cardKey:'SPECIAL:MAGISTRAL',materialId:item.material_id,sourceAction:'MAGISTRAL_MATERIAL',unitPriceAMD:price,suggestedUnitPriceAMD:price,priceMode:price===null?'MATERIAL_PRICE_NOT_VERIFIED':'MATERIAL_REFERENCE_PRICE'};
 }
-export function magistralGroups(rows,snapshot,includeMaterials){
+export function magistralGroups(rows,snapshot,includeMaterials,{provenance=false}={}){
  const normalized=normalizeMagistrals(rows);
  if(!normalized.length)return [];
  if(snapshot?.authority!=='CLEAN'||!Array.isArray(snapshot.items))throw Error('Каталог труб не подтверждён.');
@@ -138,10 +142,10 @@ export function magistralGroups(rows,snapshot,includeMaterials){
   const quantity=Number(r.length).toFixed(3),cardKey='SPECIAL:MAGISTRAL',name=magistralWorkDescription(r.system,item.name);
   const lines=[{kind:'WORK',description:name,quantity,unit:'м',cardKey,sourceAction:'MAGISTRAL_INSTALL',magistralIndex:index,unitPriceAMD:r.installPrice,suggestedUnitPriceAMD:r.installPrice,priceMode:'OWNER_ENTERED'}];
   if(includeMaterials)lines.push(materialLine(item,quantity,snapshot));
-  return {cardKey,displayName:name,quantity:1,materialsStatus:includeMaterials?'READY':'NOT_REQUESTED',lines};
+  return {cardKey,displayName:name,quantity:1,...(provenance?{magistralIndex:index}:{}),materialsStatus:includeMaterials?'READY':'NOT_REQUESTED',lines};
  });
  if(includeMaterials){
-  const extra=magistralAccessories(normalized,snapshot.items).map(x=>materialLine(x.item,x.quantity,snapshot));
+  const extra=magistralAccessories(normalized,snapshot.items,{provenance}).map(x=>({...materialLine(x.item,x.quantity,snapshot),...(provenance?{magistralIndex:x.sourceIndex}: {})}));
   if(extra.length)groups.push({cardKey:'SPECIAL:MAGISTRAL',displayName:'Магистрали · фитинги и крепления',quantity:1,materialsStatus:'READY',lines:extra});
  }
  return groups;

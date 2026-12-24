@@ -1,3 +1,4 @@
+import {validateRooms,roomHasWork,roomInput,SHARED_ROOM} from './estimate-room-grouping.mjs';
 import {normalizeMagistrals} from './estimate-magistrals.mjs';
 import {listPlumbingItems} from './estimate-plumbing.mjs';
 const systemKeys=new Set(listPlumbingItems().map(x=>x.cardKey));
@@ -10,7 +11,7 @@ const bool=x=>x===true;
 const cardKey=/^(?:USR:[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})$/;
 const heatCodes=['BAXI','SEC','SECL','PS'];
 const routeKeys=[20,25,32].flatMap(d=>['external','hidden'].map(m=>d+'_'+m));
-export function normalizeTemplate(raw){
+function normalizeLegacyTemplate(raw){
  assert(object(raw)&&object(raw.cards)&&object(raw.config));
  const cards={},config={};
  const keys=Object.keys(raw.cards).sort();assert(keys.length<=500);
@@ -44,11 +45,36 @@ export function normalizeTemplate(raw){
  const extraMaterialsNote=typeof raw.extraMaterialsNote==='string'?raw.extraMaterialsNote.slice(0,180):'';
  return {version:1,cards,config,...(magistrals.length?{magistrals}:{}),tariff:raw.tariff,includeMaterials:bool(raw.includeMaterials),useFixedPrices:bool(raw.useFixedPrices),chasing,chasingMeters:chasing?decimal(raw.chasingMeters,10000,0.001):'1',extraMaterials,extraMaterialsNote,heatSelection,heatConfig:{devices,routes,collectors}};
 }
+// Additive JSON within the current version-1 table constraint. The old UI
+// refuses the intentionally empty legacy selection rather than silently
+// applying or overwriting only a subset of a multi-room template.
+export function normalizeTemplate(raw){
+ if(raw?.roomPlan===undefined)return normalizeLegacyTemplate(raw);
+ const plan=raw.roomPlan;
+ assert(object(plan)&&plan.version===1&&['ECONOM','STANDARD_PLUS','VIP'].includes(raw.tariff));
+ const rooms=validateRooms(plan.rooms.map(r=>({id:r.id,name:r.name,input:r.input??r.configuration})));
+ const configured=rooms.filter(r=>roomHasWork(r.input)).map(r=>({id:r.id,name:r.name,configuration:normalizeLegacyTemplate({...r.input,tariff:raw.tariff,includeMaterials:raw.includeMaterials,useFixedPrices:raw.useFixedPrices})}));
+ assert(configured.length>0,'Шаблон помещений пуст.');
+ const totalMains=configured.flatMap(r=>r.configuration.magistrals??[]);
+ assert(totalMains.length<=100,'Магистрали: максимум 100 позиций на объект.');
+ return {version:1,cards:{},config:{},tariff:raw.tariff,includeMaterials:bool(raw.includeMaterials),useFixedPrices:bool(raw.useFixedPrices),roomPlan:{version:1,rooms:configured}};
+}
+export function templateMagistrals(configuration){
+ return configuration?.roomPlan?configuration.roomPlan.rooms.flatMap(r=>r.configuration.magistrals??[]):configuration?.magistrals??[];
+}
 export function unavailableTemplateCards(configuration,activeKeys){
  const available=new Set(activeKeys);
- return Object.keys(configuration.cards).filter(k=>!available.has(k));
+ const configurations=configuration.roomPlan?configuration.roomPlan.rooms.map(r=>r.configuration):[configuration];
+ return [...new Set(configurations.flatMap(c=>Object.keys(c.cards).filter(k=>!available.has(k))))];
+}
+function instantiateLegacyTemplate(configuration){
+ const c=normalizeLegacyTemplate(configuration);
+ return {...c,step:2,domain:Object.keys(c.cards).length||c.magistrals?.length?'plumbing':'heating',magistrals:normalizeMagistrals(c.magistrals),chasingPrice:'',extraMaterialsAmount:'0',preview:null,quotePrices:{},pricedResult:null,heatPreview:null,heatMaterialSnapshot:null,combinedQuotePrices:{}};
 }
 export function instantiateTemplate(configuration){
+ if(!configuration.roomPlan)return instantiateLegacyTemplate(configuration);
  const c=normalizeTemplate(configuration);
- return {...c,step:2,domain:Object.keys(c.cards).length||c.magistrals?.length?'plumbing':'heating',magistrals:normalizeMagistrals(c.magistrals),chasingPrice:'',extraMaterialsAmount:'0',preview:null,quotePrices:{},pricedResult:null,heatPreview:null,heatMaterialSnapshot:null,combinedQuotePrices:{}};
+ const rooms=c.roomPlan.rooms.map(r=>{const w=instantiateLegacyTemplate(r.configuration);return {id:r.id,name:r.name,input:roomInput(w),step:2,configured:true,domain:w.domain};});
+ if(!rooms.some(r=>r.id===SHARED_ROOM))rooms.push({id:SHARED_ROOM,name:'Общие магистрали',input:{cards:{},config:{},magistrals:[]},step:1,configured:false});
+ return {tariff:c.tariff,includeMaterials:c.includeMaterials,useFixedPrices:c.useFixedPrices,roomPlan:{id:null,activeId:rooms[0].id,rooms}};
 }

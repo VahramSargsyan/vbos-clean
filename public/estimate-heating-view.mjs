@@ -346,7 +346,7 @@ export function combinedQuoteRows(heat,plumbingLines=[],snapshot=null){
  const works=[],heatGroups=new Map();
  for(const [index,l] of plumbingLines.entries()){
   if(l.kind!=='WORK')continue;
-  works.push({key:'P:'+index,domain:'plumbing',name:String(l.description),unit:String(l.unit),quantity:scaledMaterial(materialMilli(l.quantity)),unitPriceAMD:materialPrice(l.unitPriceAMD),referenceUnitPriceAMD:materialPrice(l.suggestedUnitPriceAMD),priceMode:l.priceMode??''});
+  works.push({key:'P:'+index,domain:'plumbing',name:String(l.description),...(l.roomName?{roomName:l.roomName}:{}),unit:String(l.unit),quantity:scaledMaterial(materialMilli(l.quantity)),unitPriceAMD:materialPrice(l.unitPriceAMD),referenceUnitPriceAMD:materialPrice(l.suggestedUnitPriceAMD),priceMode:l.priceMode??''});
  }
  for(const g of heat.groups)for(const w of g.works){
   const key='H:'+JSON.stringify([w.key,w.unit,w.rateAMD]);
@@ -403,7 +403,7 @@ const recipeResultSystem=section=>/^Канализация(?: Ø\d+)?$/.test(sec
  /^Вода(?: Ø\d+)?$/.test(section??'')?'plumbing':resultSystem(section);
 function resultMaterialEvidence(lines,snapshot,magistrals,cardCatalog,plumbingGroups,keyForLine){
  const items=snapshot?.items??[],index=new Map(items.map(x=>[x.material_id,x]));
- const cards=new Map(cardCatalog.map(x=>[x.cardKey,x])),counts=new Map(plumbingGroups.map(x=>[x.cardKey,x.quantity]));
+ const cards=new Map(cardCatalog.map(x=>[x.cardKey,x])),counts=new Map(plumbingGroups.map(x=>[(x.roomId?x.roomId+'|':'')+x.cardKey,x.quantity]));
  const routeUse=new Map(),use=new Map();
  const add=(map,key,section)=>{const set=map.get(key)??new Set();set.add(section);map.set(key,set);};
  // Only source membership is projected: quantities, prices, and the consolidated
@@ -426,8 +426,8 @@ function resultMaterialEvidence(lines,snapshot,magistrals,cardCatalog,plumbingGr
   let section='';
   if(l.sourceAction==='NODE_CARD_MATERIAL'){
    const matches=(cards.get(l.cardKey)?.materials??[]).filter(m=>m.name===name&&m.unit===l.unit&&
-    (m.canonicalMaterialId??null)===(l.materialId??null)&&(!counts.has(l.cardKey)||
-    Math.round(Number(m.quantity)*counts.get(l.cardKey)*1000)===Math.round(Number(l.quantity)*1000)));
+    (m.canonicalMaterialId??null)===(l.materialId??null)&&(!counts.has((l.roomId?l.roomId+'|':'')+l.cardKey)||
+    Math.round(Number(m.quantity)*counts.get((l.roomId?l.roomId+'|':'')+l.cardKey)*1000)===Math.round(Number(l.quantity)*1000)));
    if(matches.length===1)section=recipeResultSystem(matches[0].section);
   }
   add(use,key,section||resultSystem(item?.system_code));
@@ -451,7 +451,7 @@ function combinedMaterialSections(materials,lines,snapshot,magistrals,cardCatalo
 }
 const resultGroups=()=>Object.fromEntries(COMBINED_RESULT_SECTIONS.map(([key])=>[key,[]]));
 function compactResultRow(r,{inputName,value='',placeholder='—',warnings=[],total='—',disabled=false}){
- const notes=warnings.filter(Boolean);
+ const notes=[r.roomName,...warnings].filter(Boolean);
  return '<div class="plumbing-price-line combined-result-row"><div class="combined-result-name"><strong>'+esc(r.name)+'</strong>'+(notes.length?'<small class="combined-result-warning">'+esc(notes.join(' · '))+'</small>':'')+'</div><span class="combined-result-quantity">'+num(Number(r.quantity))+' '+esc(r.unit)+'</span><input aria-label="Цена AMD/ед.: '+esc(r.name)+'" name="'+esc(inputName)+'" type="text" inputmode="numeric" autocomplete="off" maxlength="10"'+(disabled?' disabled':'')+' value="'+esc(value??'')+'" placeholder="'+esc(placeholder)+'"><span class="combined-result-total" aria-label="Сумма: '+esc(total)+'">'+total+'</span></div>';
 }
 function compactResultSections(groups,openSections){

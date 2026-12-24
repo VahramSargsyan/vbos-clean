@@ -100,6 +100,7 @@ const files = {
  '/knowledge.js': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/knowledge.js',import.meta.url))],
  '/knowledge.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/knowledge.css',import.meta.url))],
  '/estimate-plumbing.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-plumbing.mjs',import.meta.url))],
+ '/estimate-room-grouping.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-room-grouping.mjs',import.meta.url))],
  '/estimate-magistrals.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-magistrals.mjs',import.meta.url))],
  '/estimate-material-pricing.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-material-pricing.mjs',import.meta.url))],
  '/estimate-client-export.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-client-export.mjs',import.meta.url))],

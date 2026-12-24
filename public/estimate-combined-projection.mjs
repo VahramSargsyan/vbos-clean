@@ -63,7 +63,7 @@ function heatingLink(key,unit,services,bindings){
 
 // Shared browser/server projection of the actual edited quote, not a new pricing engine.
 export {id,mat,heatingServices,fail,object,stable,milli,decimal,validateLine};
-export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelection,heatingConfig,plumbingInput=null,includeMaterials=true,materialSnapshot=null,quotePrices={},services=[],newServiceBindings={},existingLineCount=0}){
+export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelection,heatingConfig,plumbingInput=null,includeMaterials=true,materialSnapshot=null,quotePrices={},services=[],newServiceBindings={},existingLineCount=0,roomGrouping=null}){
  if(!heat||heat.status!=='DRAFT_ONLY'||heat.transferAllowed!==false||!['ECONOM','STANDARD_PLUS','VIP'].includes(tariff)||typeof includeMaterials!=='boolean'||!Array.isArray(services)||!object(newServiceBindings)||Object.keys(newServiceBindings).some(k=>!['UNDERFLOOR','RISER'].includes(k))||!Number.isInteger(existingLineCount)||existingLineCount<0||existingLineCount>500)fail('INPUT');
  if(plumbingInput!==null&&(!plumbing||plumbingInput.tariff!==tariff||plumbingInput.includeMaterials!==includeMaterials))fail('SHARED_INPUT');
  const quote=applyCombinedQuotePrices(combinedQuoteRows(heat,plumbing?.lines??[],materialSnapshot),quotePrices);
@@ -88,7 +88,7 @@ export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelectio
  // Persist only selected source inputs/line origins, not the entire catalog.
  const snapshot=stable({version:COMBINED_ESTIMATE_VERSION,tariff,heatingSelection,heatingConfig,includeMaterials,tariffProfile:heat.tariffProfile,
   plumbingInputs:plumbingInput===null?null:{...(plumbingInput.magistrals?.length?{magistrals:plumbingInput.magistrals}:{}),cards:plumbingInput.cards??[],chasing:plumbingInput.chasing??false,chasingMeters:plumbingInput.chasingMeters??null,chasingPrice:plumbingInput.chasingPrice??null,extraMaterials:plumbingInput.extraMaterials??false,extraMaterialsAmount:plumbingInput.extraMaterialsAmount??null,extraMaterialsNote:plumbingInput.extraMaterialsNote??null,applyFixedReferencePrices:plumbingInput.applyFixedReferencePrices??false,sourcePackageSha256:plumbing.sourcePackageSha256},
-  recipeRevisions:heat.recipeRevisions??[],quotePrices,rows,totals:{laborAMD:quote.knownLaborAMD,materialsAMD:quote.knownMaterialsAMD,totalAMD:quote.knownTotalAMD,unpriced:quote.unpriced},blockers});
+  recipeRevisions:heat.recipeRevisions??[],...(roomGrouping?{roomGrouping}:{}),quotePrices,rows,totals:{laborAMD:quote.knownLaborAMD,materialsAMD:quote.knownMaterialsAMD,totalAMD:quote.knownTotalAMD,unpriced:quote.unpriced},blockers});
  const serialized=JSON.stringify(snapshot);
  if(serialized.length>1000000)fail('SNAPSHOT_LIMIT');
  return {snapshot,blockers};
