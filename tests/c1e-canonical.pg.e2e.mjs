@@ -10,7 +10,6 @@ import {C1E_TEST_TEXT} from '../checklist-c1e-source.mjs';
 import {assertC1BUrl,assertC1BTarget,createC1BStore,c1Digest} from '../checklist-c1-persistence.mjs';
 import {C1E_TEMPLATE,C1E_CONDITIONS,taskState} from '../checklist-c1-model.mjs';
 import {withBrowser} from './fixtures/c1c-browser.mjs';
-import {exerciseSimplePreview} from './fixtures/c1c-preview-simplification.mjs';
 
 const connection=process.env.C1B_TEST_DATABASE_URL,target=assertC1BUrl(connection);
 assert.equal(target,'vbos_checklist_c1b_ci');
@@ -143,8 +142,10 @@ try{
  await withBrowser({origin,password:pw,flow:async b=>{
   await b.login();
   await b.cdp('Page.navigate',{url:origin+'/checklist-c1-preview'});
-  await exerciseSimplePreview(b);
-  await b.cdp('Page.reload');await b.until('!!document.querySelector("[data-checklist-preview] [data-c1-empty]")');
+  await b.until('!!document.querySelector("[data-execution-panel] [data-execution-agreement]")');
+  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-agreement]").length'),3);
+  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-open^=area]").length'),2);
+  await b.cdp('Page.reload');await b.until('document.querySelector("[data-execution-panel]")?.innerText.includes("Работы: 0 / 6")');
  }});
  assert.deepEqual(await oldRows(db),protectedBefore);assert.equal(await all(db),checklistBefore);
  console.log('C1_RELEASE_MEMORY_PREVIEW_PASS AUTH=PASS NETWORK_CSP=PASS DB_UNCHANGED=PASS CHROMIUM=375 RESET=PASS');

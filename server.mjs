@@ -190,7 +190,11 @@ const files = {
 // Preview uses only public synthetic code and the pure model. No live store import.
 const checklistPreviewFiles={
  '/checklist-c1-preview':['text/html; charset=utf-8',readFileSync(new URL('./public/checklist-c1-preview.html',import.meta.url))],
- '/checklist-c1-preview.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-c1-preview.mjs',import.meta.url))]
+ '/checklist-c1-preview.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-c1-preview.mjs',import.meta.url))],
+ '/checklist-estimate-preview.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-estimate-preview.mjs',import.meta.url))],
+ '/checklist-estimate-execution-view.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-estimate-execution-view.mjs',import.meta.url))],
+ '/checklist-c1-estimate-execution.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./checklist-c1-estimate-execution.mjs',import.meta.url))],
+ '/public/checklist-estimate-plan.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-estimate-plan.mjs',import.meta.url))]
 };
 if(checklistTest)await checklistTest.verifyActivation(pool,checklistTarget,process.env.C1C_PG_SYSTEM_ID);
 for(const [route,path] of [['/checklist-c1c-view.mjs','./public/checklist-c1c-view.mjs'],['/checklist-c1-model.mjs','./checklist-c1-model.mjs'],['/checklist-c1c.css','./public/checklist-c1c.css']]){
