@@ -110,7 +110,7 @@ test('Lead bound screen uses old 3-stage wizard and create/save existing Postgre
 test('preview cannot be transferred without an owner-bound draft; can transfer after draft exists',()=>{
  const free=resultPreview(false);
  assert.match(free,/data-pw-add disabled aria-disabled="true"/);
- assert.match(free,/Чтобы сохранить его, выбери лид и создай черновик/);
+ assert.match(free,/Выбери лид. Кнопка сохранения создаст черновик автоматически/);
  assert.match(free,/Доп. материалы/);
  const bound=resultPreview(true);
  assert.match(bound,/data-pw-add>/);

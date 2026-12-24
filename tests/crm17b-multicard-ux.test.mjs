@@ -62,7 +62,7 @@ test('independent in-app Estimator workspace with 3 stages; draft is saved by ex
  assert.match(ui,/Выбери все услуги и количество/);
  assert.match(ui,/Настроить комплектацию →/);
  assert.match(ui,/Рассчитать → Итог/);
- assert.match(ui,/Добавить все позиции в черновик/);
+ assert.match(ui,/Сохранить смету в лид/);
  assert.match(ui,/data-pw-pick/);
  assert.match(ui,/data-pw-qty/);
  assert.match(ui,/data-estimate-back/);

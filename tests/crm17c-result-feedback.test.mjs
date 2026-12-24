@@ -71,7 +71,7 @@ test('CRM17C calculate action scrolls to result, errors adjacent, preview transf
  assert.match(ui,/catch\(err\)\{plumbingShowStepError\(err\);\}/);
  assert.match(ui,/data-pw-error hidden/);
  assert.match(ui,/const transferBlocked=existingLines\+result\.lines\.length>500;/);
- assert.match(ui,/data-pw-add'\+\(transferBlocked\?' disabled/);
+ assert.match(ui,/data-pw-add'\+\(transferBlocked\|\|heat\|\|requiresDraft\?' disabled/);
  assert.match(ui,/data-pw-calculate/);
  assert.match(css,/\[data-plumbing-wizard\]\{scroll-margin-top:96px\}/);
 });

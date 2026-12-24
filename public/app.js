@@ -919,7 +919,15 @@ function plumbingPriceError(error){
  else plumbingShowStepError(error);
 }
 
+function estimateCanCreateDraft(){
+ return !!estimateUI.leadId&&estimateUI.loaded===true&&!estimateUI.loading&&!estimateUI.error&&!estimateUI.result?.estimate&&
+  (data?.leads||[]).some(l=>l.id===estimateUI.leadId&&l.status!=='lost');
+}
 function plumbingWizardMarkup(){
+ function estimateDirectButton(attr,enabled,count=0){
+ return '<button type="button" class="primary" '+attr+' data-estimate-direct'+(enabled?'':' disabled aria-disabled="true"')+'>'+(count?'Добавить в смету и сохранить':'Сохранить смету в лид')+'</button>';
+}
+ const canCreateDraft=typeof estimateCanCreateDraft==='function'&&estimateCanCreateDraft();
  const mod=plumbingUI.module;
  if(!mod)return '<section class="card"><p class="muted">'+esc(plumbingUI.error||'Подключаю старые инженерные правила…')+'</p></section>';
  const cardCatalog=typeof estimatorCardCatalog==='function'?estimatorCardCatalog():[];
@@ -1004,11 +1012,11 @@ function plumbingWizardMarkup(){
   const existing=estimateUI.editor?.lines?.length||0,rows=mod.combinedQuoteRows(heat,result?.lines??[],w.heatMaterialSnapshot??null);
   const cap=existing+rows.works.length+rows.materials.length>500;
   const ready=typeof estimatorPriceState!=='undefined'&&estimatorPriceState.combinedEstimateReady===true&&((typeof tab!=='undefined'&&tab==='estimator')||(typeof estimateWorkspaceOpen!=='undefined'&&estimateWorkspaceOpen))&&estimateUI.result?.estimate?.status==='draft'&&!!estimateUI.editor;
-  const canTransfer=ready&&!cap&&!rows.unresolvedBlocking&&rows.works.length+rows.materials.length>0;
-  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+roomDetails+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{},ready,{magistrals:w.roomResult?.magistrals??w.magistrals??[],cardCatalog:w.combinedResultCardCatalog??[],plumbingGroups:result?.groups??[],openSections:w.combinedResultOpen??[],selectedSections:w.clientExportSections})+
+  const canTransfer=(ready||canCreateDraft&&estimatorPriceState.combinedEstimateReady)&&!cap&&!rows.unresolvedBlocking&&rows.works.length+rows.materials.length>0;
+  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+roomDetails+mod.combinedQuoteEditorMarkup(heat,result?.lines??[],w.heatMaterialSnapshot??null,w.combinedQuotePrices??{},(ready||canCreateDraft&&estimatorPriceState.combinedEstimateReady),{magistrals:w.roomResult?.magistrals??w.magistrals??[],cardCatalog:w.combinedResultCardCatalog??[],plumbingGroups:result?.groups??[],openSections:w.combinedResultOpen??[],selectedSections:w.clientExportSections})+
    (cap?'<p class="error">Лимит 500 строк сохранённой сметы будет превышен.</p>':'')+
    '<p class="error" role="alert" data-pw-error hidden></p><div class="actions"><button type="button" data-pw-edit>← Изменить действия</button>'+
-   (ready?'<button type="button" class="primary" data-combined-add'+(canTransfer?'':' disabled aria-disabled="true"')+'>Добавить все позиции в черновик</button>':result?'<button type="button" data-pw-add disabled aria-disabled="true">Добавить все позиции в черновик</button>':'')+
+   (ready||canCreateDraft?estimateDirectButton('data-combined-direct',canTransfer,existing):'<p class="muted">Выбери лид в разделе сохранения выше.</p>')+(ready?'<button type="button" data-combined-add'+(canTransfer?'':' disabled aria-disabled="true"')+'>Редактировать перед сохранением</button>':'')+
    '<button type="button" data-pw-new>Новый расчёт</button></div></section>';
  }
  if(!result&&heat&&combined)return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+mod.combinedHeatingResultMarkup(heat,null,null,[],w.heatMaterialSnapshot)+'<p class="error" role="alert" data-pw-error hidden></p><div class="actions"><button type="button" data-pw-edit>← Изменить действия</button><button type="button" data-pw-new>Новый расчёт</button></div></section>';
@@ -1038,11 +1046,12 @@ function plumbingWizardMarkup(){
  return '<section class="card" data-plumbing-wizard>'+progress+'<h2>Результат расчёта</h2>'+roomDetails+
   (heat&&combined?mod.combinedHeatingResultMarkup(heat,compact,priced,result.lines,w.heatMaterialSnapshot)+'<h3>Сантехника · детализация</h3>':'')+
   '<section class="plumbing-special-fields combined-result">'+totals+plumbingPriceEditorMarkup(result)+disclaimer+'</section>'+
-  transferWarning+(!heat&&requiresDraft?'<p class="muted" role="status">Расчёт готов. Чтобы сохранить его, выбери лид и создай черновик сметы. Позиции пока не записаны в PostgreSQL.</p>':'')+
+  transferWarning+(!heat&&requiresDraft?'<p class="muted" role="status">Расчёт готов. Выбери лид. Кнопка сохранения создаст черновик автоматически.</p>':'')+
   '<p class="error" role="alert" data-pw-error hidden></p>'+
   '<div class="actions"><button type="button" data-pw-edit>← Изменить действия</button>'+
-   '<button type="button" class="primary" data-pw-add'+(transferBlocked?' disabled aria-disabled="true"':heat?' disabled aria-disabled="true"':requiresDraft?' disabled aria-disabled="true"':'')+
-   '>Добавить все позиции в черновик</button><button type="button" data-pw-new>Новый расчёт</button></div></section>';
+   (!requiresDraft||canCreateDraft?estimateDirectButton('data-pw-direct',!transferBlocked&&!heat,existingLines):'')+
+   '<button type="button" data-pw-add'+(transferBlocked||heat||requiresDraft?' disabled aria-disabled="true"':'')+
+   '>Редактировать перед сохранением</button><button type="button" data-pw-new>Новый расчёт</button></div></section>';
 }
 // Keep selection controls local to the existing form; no render, network or pricing changes.
 function plumbingSyncQuantity(card,delta=0){
@@ -1112,16 +1121,25 @@ function plumbingCaptureConfig(){
   if(plumbingWizard.heatSelection)plumbingWizard.heatSelection.routes=Object.values(plumbingWizard.heatConfig.routes).some(r=>Object.values(r).some(v=>String(v).trim()!==''&&Number(String(v).replace(',','.'))!==0));
  }
 }
+function savedEstimateOverview(lead){
+ const r=estimateUI.result,est=r?.estimate;
+ if(!estimateUI.loaded||estimateUI.loading||estimateUI.error)return '';
+ const totals=r.totals;
+ const group=(kind,title)=>{const rows=(r.lines||[]).filter(x=>x.kind===kind);return '<details class="card"><summary>'+title+' · '+rows.length+' поз.</summary>'+rows.map(x=>'<div class="record"><strong>'+esc(x.description)+'</strong><p class="muted small">'+esc(x.quantity)+' '+esc(x.unit)+' × '+estimateAMD(x.unitPriceAMD)+' = '+estimateAMD(x.lineTotalAMD)+'</p></div>').join('')+'</details>';};
+ return '<section class="card" data-saved-estimate-overview><h2>Смета · '+esc(lead.title)+'</h2>'+
+ (est?'<p class="muted small">Версия '+esc(est.revision)+' · '+esc(est.status==='accepted'?'Согласована':'Черновик')+'</p><div class="summary"><div class="card"><span>Работы</span><strong>'+estimateAMD(totals.laborKnownAMD)+'</strong></div><div class="card"><span>Материалы</span><strong>'+estimateAMD(totals.materialsKnownAMD)+'</strong></div><div class="card"><span>Известный итог</span><strong>'+estimateAMD(totals.knownTotalAMD)+'</strong></div></div><p>Позиций: '+totals.lineCount+' · Без цены: '+totals.unpricedCount+'</p>'+group('WORK','Работы')+group('MATERIAL','Материалы'):'<p>Смета ещё не создана.</p>')+
+ ((!est&&lead.status!=='lost'||est?.status==='draft')?'<button type="button" class="primary" data-estimate-start-calculation>'+(est?'Добавить расчёт':'Рассчитать смету')+'</button>':'')+'</section>';
+}
 function plumbingWorkspace(lead){
  return '<div class="crm-detail-page" data-estimate-workspace="'+esc(lead.id)+'">'+
   '<div class="crm-detail-top"><button type="button" data-estimate-back>'+
   ((typeof tab!=='undefined'&&tab==='estimator')?'← К выбору лида':'← К карточке лида')+'</button>'+
   '<span class="muted small">Отдельный экран Estimator · '+esc(lead.title)+'</span></div>'+
-  '<h1>Рассчитать смету</h1>'+
-  (estimateUI.loaded!==false&&(!estimateUI.result?.estimate||estimateUI.result.estimate.status==='draft')?plumbingWizardMarkup():'')+
-  '<details class="card plumbing-draft-expander"'+(plumbingDraftPanelOpen||!estimateUI.result?.estimate?' open':'')+
-  '><summary><strong>'+(estimateUI.result?.estimate?.status==='accepted'?'Смета согласована':'Внутренняя смета · черновик')+
-  '</strong><span class="muted small">Открыть детали и сохранение</span></summary>'+
+  '<h1>'+(estimateUI.savedView?'Сохранённая смета':'Рассчитать смету')+'</h1>'+
+  (estimateUI.savedView?savedEstimateOverview(lead):estimateUI.loaded!==false&&(!estimateUI.result?.estimate||estimateUI.result.estimate.status==='draft')?plumbingWizardMarkup():'')+
+  '<details class="card plumbing-draft-expander"'+(plumbingDraftPanelOpen||!estimateUI.savedView&&!estimateUI.result?.estimate||estimateUI.loading||estimateUI.error?' open':'')+
+  '><summary><strong>'+(estimateUI.result?.estimate?.status==='accepted'?'Смета согласована':estimateUI.savedView?'Редактировать смету':'Внутренняя смета · черновик')+
+  '</strong><span class="muted small">'+(estimateUI.savedView?'Подробные позиции и настройки':'Открыть детали и сохранение')+'</span></summary>'+
   estimateView(lead)+'</details></div>';
 }
 
@@ -1799,6 +1817,30 @@ function estimateCaptureForm(){
   unit:d['estUnit_'+i]??line.unit,
   unitPriceAMD:d['estPrice_'+i]??line.unitPriceAMD??''
  }));
+}
+async function ensureDirectEstimateDraft(button){
+ if(estimateUI.result?.estimate?.status==='draft'&&estimateUI.editor)return;
+ if(!estimateCanCreateDraft()||busy)throw Error('Выбери доступный лид и дождись загрузки.');
+ const state=estimateUI,w=plumbingWizard,lead=(data.leads||[]).find(l=>l.id===state.leadId);
+ if(!lead)throw Error('Лид не найден.');
+ const title=('Смета · '+lead.title).slice(0,180);
+ state.createRequestKey??=crypto.randomUUID();
+ button.disabled=true;busy=true;
+ try{
+  const out=await api('/api/action',{type:'estimate_create',payload:{leadId:lead.id,title,notes:'',requestKey:state.createRequestKey}});
+  if(!out.saved||out.item?.sourceLeadId!==lead.id||out.item.status!=='draft')throw Error('Создание сметы не подтверждено.');
+  if(estimateUI!==state||plumbingWizard!==w||w.step!==3)throw Error('Расчёт изменился. Открой созданный черновик.');
+  state.result={estimate:out.item,lines:out.lines,totals:out.totals,calculationBatches:out.calculationBatches||[]};
+  state.editor={title:out.item.title,notes:out.item.notes||'',lines:[],calculationBatches:[]};
+ }finally{busy=false;button.disabled=false;}
+}
+async function savePreparedEstimateDirect(){
+ const state=estimateUI,editor=state.editor,estimate=state.result?.estimate,form=$('#estimateDraftEditor');
+ if(!editor||!estimate||!form)throw Error('Черновик не загружен.');
+ await sendAction('estimate_save',{estimateId:estimate.id,revision:estimate.revision,title:editor.title,notes:editor.notes,lines:editor.lines.map(x=>({...x,unitPriceAMD:String(x.unitPriceAMD??'').trim()})),calculationBatches:estimateUsedBatches(editor)},form);
+ if(estimateUI===state&&!state.saveFeedback?.error&&state.result?.estimate?.revision>estimate.revision){
+  state.savedView=true;plumbingDraftPanelOpen=false;render();$('[data-saved-estimate-overview]')?.scrollIntoView({block:'start',behavior:'smooth'});
+ }else if(estimateUI===state)$('[data-estimate-save-feedback]')?.scrollIntoView({block:'center',behavior:'smooth'});
 }
 function estimateSaveFeedback(text,error=false,pending=false){
  const feedback={text,error,pending};
@@ -2588,7 +2630,7 @@ function crmLeadDetails(x){
   '<header class="card crm-detail-header"><h1>'+esc(x.title)+'</h1>'+
    '<span class="tag" data-status="'+esc(x.status)+'">'+esc(label[x.status]||x.status)+'</span>'+
    '<p class="muted small">'+esc(x.contact_name||'Контакт не указан')+
-   (x.phone?' · '+esc(x.phone):'')+'</p></header>'+
+   (x.phone?' · '+esc(x.phone):'')+'</p><button type="button" class="primary wide" data-estimate-view="'+esc(x.id)+'">Открыть смету</button></header>'+
   '<section class="card" aria-label="Основные данные лида"><h2>Основные данные</h2>'+
    '<p class="muted small">Изменения имени, контакта и заметок сохраняются отдельно от этапа сделки и напоминания.</p>'+
    (x.status==='transferred'?'<p class="muted small">Лид передан и закрыт для редактирования.</p>':leadFields)+'</section>'+
@@ -4852,9 +4894,11 @@ $('#content').addEventListener('click',async e=>{
   }catch(err){plumbingPriceError(err);}
   return;
  }
- const combinedAdd=e.target.closest('button[data-combined-add]');
+ const combinedAdd=e.target.closest('button[data-combined-add],button[data-combined-direct]');
  if(combinedAdd){
   try{
+   const direct=combinedAdd.hasAttribute('data-estimate-direct');
+   if(direct)await ensureDirectEstimateDraft(combinedAdd);
    const w=plumbingWizard,mod=plumbingUI.module,editor=estimateUI.editor,estimate=estimateUI.result?.estimate,form=$('#combinedQuoteEditor');
    if(combinedAdd.disabled||(tab!=='estimator'&&!estimateWorkspaceOpen)||estimate?.status!=='draft'||!editor||!form||w.step!==3||!w.heatPreview||!estimatorPriceState.combinedEstimateReady)throw Error('Доступен только активный черновик с установленным сохранением комбинированного расчёта.');
    estimateCaptureForm();
@@ -4875,8 +4919,8 @@ $('#content').addEventListener('click',async e=>{
     if(original!==JSON.stringify({lines:editor.lines,batches:estimateUsedBatches(editor),title:editor.title,notes:editor.notes})||JSON.stringify(prices)!==JSON.stringify(mod.readCombinedQuotePrices(form,rows)))throw Error('Расчёт изменился. Проверь данные перед повторным переносом.');
     editor.calculationBatches??=[];editor.calculationBatches.push(prepared.batch);editor.lines.push(...prepared.lines);
     plumbingWizard=plumbingNewWizard();plumbingDraftPanelOpen=true;render();
-    message('Позиции добавлены в редактор. Проверь суммы и нажми «Сохранить изменения сметы».');
-    $('#estimateDraftEditor')?.scrollIntoView({block:'start',behavior:'smooth'});
+    message(direct?'Сохраняю смету…':'Позиции добавлены в редактор. Проверь суммы и нажми «Сохранить изменения сметы».');
+    if(direct)await savePreparedEstimateDirect();else $('#estimateDraftEditor')?.scrollIntoView({block:'start',behavior:'smooth'});
    }finally{combinedAdd.disabled=false;}
   }catch(err){
    const reason=String(err.message||err);
@@ -4884,8 +4928,11 @@ $('#content').addEventListener('click',async e=>{
   }
   return;
  }
- if(e.target.closest('button[data-pw-add]')){
+ const plumbingAddButton=e.target.closest('button[data-pw-add],button[data-pw-direct]');
+ if(plumbingAddButton){
   try{
+   const direct=plumbingAddButton.hasAttribute('data-estimate-direct');
+   if(direct)await ensureDirectEstimateDraft(plumbingAddButton);
    const estimate=estimateUI.result?.estimate,editor=estimateUI.editor;
    if((tab!=='estimator'&&!estimateWorkspaceOpen)||!estimate||estimate.status!=='draft'||!editor)
     throw Error('Доступен только активный черновик.');
@@ -4912,17 +4959,18 @@ $('#content').addEventListener('click',async e=>{
    plumbingWizard=plumbingNewWizard();
    plumbingDraftPanelOpen=true;
    render();
-   message('Позиции добавлены в редактор. Проверь суммы и нажми «Сохранить изменения сметы».');
-   $('#estimateDraftEditor')?.scrollIntoView({block:'start',behavior:'smooth'});
+   message(direct?'Сохраняю смету…':'Позиции добавлены в редактор. Проверь суммы и нажми «Сохранить изменения сметы».');
+   if(direct)await savePreparedEstimateDirect();else $('#estimateDraftEditor')?.scrollIntoView({block:'start',behavior:'smooth'});
   }catch(err){plumbingShowStepError(err);}
   return;
  }
- const quoteOpen=e.target.closest('button[data-estimate-open]');
+ if(e.target.closest('button[data-estimate-start-calculation]')){estimateUI.savedView=false;plumbingDraftPanelOpen=false;render();plumbingScrollToActiveStep();return;}
+ const quoteOpen=e.target.closest('button[data-estimate-open],button[data-estimate-view]');
  if(quoteOpen){
   void loadEstimatorPricebook();
-  const leadId=quoteOpen.dataset.estimateOpen;
+  const leadId=quoteOpen.dataset.estimateOpen||quoteOpen.dataset.estimateView;
   if(!data?.leads?.some(x=>x.id===leadId)){message('Лид не найден.',true);return;}
-  estimateUI={leadId,loaded:false,loading:false,error:'',result:null,editor:null};
+  estimateUI={leadId,loaded:false,loading:false,error:'',result:null,editor:null,savedView:quoteOpen.hasAttribute('data-estimate-view')};
   plumbingUI.preview=null;plumbingUI.inputs=null;
   plumbingWizard=plumbingNewWizard();plumbingDraftPanelOpen=false;estimateWorkspaceOpen=true;
   render();window.scrollTo(0,0);await loadLeadEstimate();return;

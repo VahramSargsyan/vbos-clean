@@ -102,7 +102,7 @@ test('actual result markup permits ordinary draft transfer but blocks combined, 
  const render=runInNewContext(src.slice(q,qe)+src.slice(a,b)+';plumbingWizardMarkup',ctx);
  assert.match(render(),/data-pw-add>/);
  state.heatPreview=heat;
- assert.match(render(),/data-pw-add disabled aria-disabled="true"/);
+ assert.doesNotMatch(render(),/data-combined-direct|data-combined-add/);
  assert.match(render(),/Перенос и сохранение комбинированного расчёта ещё недоступны/);
  state.heatPreview=null;est.editor.lines=Array.from({length:499},()=>({}));
  assert.match(render(),/data-pw-add>/);
