@@ -49,15 +49,21 @@ function normalizeLegacyTemplate(raw){
 // refuses the intentionally empty legacy selection rather than silently
 // applying or overwriting only a subset of a multi-room template.
 export function normalizeTemplate(raw){
- if(raw?.roomPlan===undefined)return normalizeLegacyTemplate(raw);
+ // With insulation, v2 is an explicit compatibility fence. Older v1 readers
+ // refuse apply/rename rather than silently dropping the new operation.
+ if(raw?.roomPlan===undefined){
+  const c=normalizeLegacyTemplate(raw);
+  if(!c.magistrals?.some(m=>m.insulationMode))return c;
+  return {version:1,cards:{},config:{},tariff:c.tariff,includeMaterials:c.includeMaterials,useFixedPrices:c.useFixedPrices,roomPlan:{version:2,rooms:[{id:'unassigned',name:'Не распределено',configuration:c}]}};
+ }
  const plan=raw.roomPlan;
- assert(object(plan)&&plan.version===1&&['ECONOM','STANDARD_PLUS','VIP'].includes(raw.tariff));
+ assert(object(plan)&&[1,2].includes(plan.version)&&['ECONOM','STANDARD_PLUS','VIP'].includes(raw.tariff));
  const rooms=validateRooms(plan.rooms.map(r=>({id:r.id,name:r.name,input:r.input??r.configuration})));
  const configured=rooms.filter(r=>roomHasWork(r.input)).map(r=>({id:r.id,name:r.name,configuration:normalizeLegacyTemplate({...r.input,tariff:raw.tariff,includeMaterials:raw.includeMaterials,useFixedPrices:raw.useFixedPrices})}));
  assert(configured.length>0,'Шаблон помещений пуст.');
  const totalMains=configured.flatMap(r=>r.configuration.magistrals??[]);
  assert(totalMains.length<=100,'Магистрали: максимум 100 позиций на объект.');
- return {version:1,cards:{},config:{},tariff:raw.tariff,includeMaterials:bool(raw.includeMaterials),useFixedPrices:bool(raw.useFixedPrices),roomPlan:{version:1,rooms:configured}};
+ return {version:1,cards:{},config:{},tariff:raw.tariff,includeMaterials:bool(raw.includeMaterials),useFixedPrices:bool(raw.useFixedPrices),roomPlan:{version:totalMains.some(m=>m.insulationMode)?2:1,rooms:configured}};
 }
 export function templateMagistrals(configuration){
  return configuration?.roomPlan?configuration.roomPlan.rooms.flatMap(r=>r.configuration.magistrals??[]):configuration?.magistrals??[];

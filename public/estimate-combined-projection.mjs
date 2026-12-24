@@ -75,7 +75,7 @@ export function buildCombinedSnapshot({heat,plumbing=null,tariff,heatingSelectio
   }
   const line=plumbing.lines[Number(r.key.slice(2))];
   if(!line||line.kind!=='WORK')fail('PLUMBING_ORIGIN');
-  return {...base,cardKey:line.cardKey??null,sourceAction:line.sourceAction,serviceId:null,serviceSnapshot:null,linkStatus:'EXISTING_WRITER_RESOLUTION_REQUIRED',...(line.sourceAction==='MAGISTRAL_INSTALL'?{magistralIndex:line.magistralIndex}:{})};
+  return {...base,cardKey:line.cardKey??null,sourceAction:line.sourceAction,serviceId:null,serviceSnapshot:null,linkStatus:'EXISTING_WRITER_RESOLUTION_REQUIRED',...(['MAGISTRAL_INSTALL','MAGISTRAL_INSULATION'].includes(line.sourceAction)?{magistralIndex:line.magistralIndex}:{})};
  });
  for(const r of quote.materials)rows.push({kind:'MATERIAL',description:r.name,unit:r.unit,quantity:r.quantity,unitPriceAMD:r.unitPriceAMD,totalAMD:r.totalAMD,quoteKey:r.key,domain:'material',sourceAction:'COMBINED_MATERIAL',materialId:r.materialId,plumbingQuantity:r.plumbingQuantity,heatingQuantity:r.heatingQuantity,manual:r.manual,ownerOverride:r.ownerOverride,priceConflict:r.priceConflict===true});
  for(const r of rows)validateLine(r);

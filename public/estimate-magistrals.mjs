@@ -31,6 +31,19 @@ const count=v=>{
  if(!/^\d{1,5}$/.test(s)||Number(s)>10000)throw Error('Повороты и обходы: целое число от 0 до 10000.');
  return String(Number(s));
 };
+export const MAGISTRAL_WORK_ACTIONS=Object.freeze(['MAGISTRAL_INSTALL','MAGISTRAL_INSULATION']);
+const insulationModes=['during','after'];
+export function insulationRate(r,tariff='ECONOM'){
+ if(!r.insulationMode)return null;
+ if(r.insulationPrice!==undefined&&r.insulationPrice!=='')return r.insulationPrice;
+ if(r.system==='SEWER')return '1000';
+ const rates=r.insulationMode==='during'?[500,625,750]:[1000,1250,1500];
+ return String(rates[['ECONOM','STANDARD_PLUS','VIP'].indexOf(tariff)]??rates[0]);
+}
+// Explicit owner selection of a canonical metre insulation product; no guessed dimensions.
+export function insulationOptions(items){
+ return (items??[]).filter(x=>x.status==='active'&&x.base_unit==='м'&&id.test(x.material_id??'')&&(/^(?:Теплоизоляция|Изоляция|Шумоизоляция)(?:\s|$)/iu.test(x.name??'')||['INSULATION','THERMAL_INSULATION','SOUND_INSULATION'].includes(code(x.product_type))));
+}
 export function normalizeMagistrals(raw,{template=false}={}){
  if(raw===undefined)return [];
  if(!Array.isArray(raw)||raw.length>100)throw Error('Магистрали: максимум 100 позиций.');
@@ -42,8 +55,19 @@ export function normalizeMagistrals(raw,{template=false}={}){
   if(!template&&(!/^(0|[1-9]\d{0,9})$/.test(installPrice)||Number(installPrice)>1000000000))throw Error('Цена монтажа: целое число AMD от 0 до 1 000 000 000.');
   const extended=r.system==='HEATING'||['mount','corners90','corners45','beams'].some(k=>Object.hasOwn(r,k));
   if(extended&&!['external','hidden'].includes(r.mount))throw Error('Выбери открытый или скрытый монтаж.');
+  const insulation={};
+  if(r.insulationMode!==undefined&&r.insulationMode!==''){
+   if(!insulationModes.includes(r.insulationMode))throw Error('Выбери способ изоляции.');
+   const meters=String(r.insulationLength??length).trim().replace(',','.');
+   if(!/^\d{1,5}(?:\.\d{1,3})?$/.test(meters)||Number(meters)<=0||Number(meters)>Number(length))throw Error('Длина изоляции должна быть больше нуля и не превышать длину магистрали.');
+   const rate=String(r.insulationPrice??'').trim();
+   if(!template&&rate!==''&&(!/^(0|[1-9]\d{0,9})$/.test(rate)||Number(rate)>1000000000||r.system==='SEWER'&&Number(rate)<1000))throw Error('Цена изоляции: целое число AMD/м; канализация от 1000.');
+   const insulationMaterialId=String(r.insulationMaterialId??'');
+   if(insulationMaterialId&&!id.test(insulationMaterialId))throw Error('Выбери материал изоляции.');
+   Object.assign(insulation,{insulationMode:r.insulationMode,insulationLength:String(Number(meters)),...(insulationMaterialId?{insulationMaterialId}:{}),...(template?{}:{insulationPrice:rate})});
+  }
   // V1 pipe-only rows retain exactly their former shape and semantics.
-  return {system:r.system,materialId:r.materialId,length:String(Number(length)),...(extended?{mount:r.mount,corners90:count(r.corners90),corners45:count(r.corners45),beams:count(r.beams)}:{}),...(template?{}:{installPrice})};
+  return {system:r.system,materialId:r.materialId,length:String(Number(length)),...(extended?{mount:r.mount,corners90:count(r.corners90),corners45:count(r.corners45),beams:count(r.beams)}:{}),...(template?{}:{installPrice}),...insulation};
  });
 }
 export const magistralOptions=(items,system)=>(items??[]).filter(x=>magistralSystems(x).includes(system)&&
@@ -81,6 +105,11 @@ export function magistralAccessories(rows,items,{provenance=false}={}){
  const out=[],ppr=[],pprOrigins=[];
  for(const [sourceIndex,r] of rows.entries()){
   const pipe=pipeFor(r,items);if(!pipe)unavailable(r.materialId);
+  if(r.insulationMaterialId){
+   const item=insulationOptions(items).find(x=>x.material_id===r.insulationMaterialId);
+   if(!item)unavailable('изоляция '+r.insulationMaterialId);
+   out.push({item,quantity:Number(r.insulationLength),...(provenance?{sourceIndex}:{})});
+  }
   if(!r.mount)continue; // historical V1 row, no new norm applied
   const d=magistralDiameter(pipe.name);
   if(r.system==='SEWER'){
@@ -127,12 +156,13 @@ export function adaptLegacyHeatingRoutes(configuration,items){
  return {configuration:{...configuration,magistrals:[...(configuration.magistrals??[]),...converted],heatSelection:{...configuration.heatSelection,routes:false},heatConfig:{...configuration.heatConfig,routes:cleanRoutes}},missing};
 }
 export const magistralWorkDescription=(system,name)=>'Монтаж магистрали · '+MAGISTRAL_SYSTEMS[system]+' · '+name;
+export const insulationWorkDescription=(r,name)=>'Изоляция магистрали · '+MAGISTRAL_SYSTEMS[r.system]+' · '+name+(r.system==='SEWER'?'':r.insulationMode==='during'?' · при монтаже':' · после монтажа');
 function materialLine(item,quantity,snapshot){
  const p=snapshot.prices?.[item.material_id],raw=p?.unit===item.base_unit?String(p.priceAMD??''):'';
  const price=/^(0|[1-9]\d{0,9})$/.test(raw)&&Number(raw)<=1000000000?raw:null;
  return {kind:'MATERIAL',description:item.name,quantity:Number(quantity).toFixed(3),unit:item.base_unit,cardKey:'SPECIAL:MAGISTRAL',materialId:item.material_id,sourceAction:'MAGISTRAL_MATERIAL',unitPriceAMD:price,suggestedUnitPriceAMD:price,priceMode:price===null?'MATERIAL_PRICE_NOT_VERIFIED':'MATERIAL_REFERENCE_PRICE'};
 }
-export function magistralGroups(rows,snapshot,includeMaterials,{provenance=false}={}){
+export function magistralGroups(rows,snapshot,includeMaterials,{provenance=false,tariff='ECONOM'}={}){
  const normalized=normalizeMagistrals(rows);
  if(!normalized.length)return [];
  if(snapshot?.authority!=='CLEAN'||!Array.isArray(snapshot.items))throw Error('Каталог труб не подтверждён.');
@@ -141,6 +171,10 @@ export function magistralGroups(rows,snapshot,includeMaterials,{provenance=false
   if(!item)unavailable(r.materialId);
   const quantity=Number(r.length).toFixed(3),cardKey='SPECIAL:MAGISTRAL',name=magistralWorkDescription(r.system,item.name);
   const lines=[{kind:'WORK',description:name,quantity,unit:'м',cardKey,sourceAction:'MAGISTRAL_INSTALL',magistralIndex:index,unitPriceAMD:r.installPrice,suggestedUnitPriceAMD:r.installPrice,priceMode:'OWNER_ENTERED'}];
+  if(r.insulationMode){
+   const rate=insulationRate(r,tariff);
+   lines.push({kind:'WORK',description:insulationWorkDescription(r,item.name),quantity:Number(r.insulationLength).toFixed(3),unit:'м',cardKey,sourceAction:'MAGISTRAL_INSULATION',magistralIndex:index,unitPriceAMD:rate,suggestedUnitPriceAMD:rate,priceMode:'OWNER_ENTERED'});
+  }
   if(includeMaterials)lines.push(materialLine(item,quantity,snapshot));
   return {cardKey,displayName:name,quantity:1,...(provenance?{magistralIndex:index}:{}),materialsStatus:includeMaterials?'READY':'NOT_REQUESTED',lines};
  });
@@ -155,11 +189,12 @@ export function magistralsMarkup(w,{roomAssignment=null}={}){
  const bySystem=Object.fromEntries(Object.keys(MAGISTRAL_SYSTEMS).map(system=>[system,magistralDisplayOptions(snapshot?.items,system,{unified:true,materialId:r.materialId})]));
  const options=bySystem[r.system]??[];
  const opts=options.map(x=>'<option value="'+esc(x.material_id)+'"'+(r.materialId===x.material_id?' selected':'')+'>'+esc(x.label)+'</option>').join('');
+ const insOptions=insulationOptions(snapshot?.items).map(x=>'<option value="'+esc(x.material_id)+'"'+(r.insulationMaterialId===x.material_id?' selected':'')+'>'+esc(x.name)+'</option>').join('');
  const field=(attr,label,value,mode='numeric')=>'<label>'+label+'<input data-mag-'+attr+' type="text" inputmode="'+mode+'" value="'+esc(value)+'"></label>';
  return '<details class="plumbing-special-fields" data-magistrals'+(snapshot||rows.length?' open':'')+'><summary><strong>Магистрали</strong>'+(rows.length?' · '+rows.length+' поз.':'')+'</summary>'+
  (snapshot?'<div class="plumbing-pick-grid"><label>Система<select data-mag-system>'+Object.entries(MAGISTRAL_SYSTEMS).map(([k,label])=>'<option value="'+k+'"'+(r.system===k?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Диаметр / труба<select data-mag-material><option value="">Выбрать</option>'+opts+'</select></label><label>Тип монтажа<select data-mag-mount><option value="external"'+(r.mount!=='hidden'?' selected':'')+'>Открытый</option><option value="hidden"'+(r.mount==='hidden'?' selected':'')+'>Скрытый</option></select></label>'+
- field('length','Фактическая длина, м',r.length,'decimal')+field('90','Повороты 90°',r.corners90??'0')+field('45','Повороты 45°',r.corners45??'0')+field('beams','Обходы балок',r.beams??'0')+field('price','Монтаж, AMD/м',r.installPrice??'0')+'</div><p class="muted small">Указывай только дополнительную длину труб без рецептов приборов и коллекторов. Повороты обхода повторно не вводи. Крепления канализации автоматически не рассчитываются.</p><div class="actions"><button type="button" data-mag-add>'+ (edit===null?'Добавить':'Сохранить позицию')+'</button>'+(edit!==null?'<button type="button" data-mag-cancel>Отмена</button>':'')+'<button type="button" data-mag-load>Обновить каталог</button></div><p class="muted small" data-mag-empty'+(options.length?' hidden':'')+'>Нет доступных труб этой системы в каталоге.</p>':'<button type="button" data-mag-load>Загрузить трубы из каталога</button>')+
- rows.map((x,i)=>'<article class="plumbing-pick"><strong>'+esc(MAGISTRAL_SYSTEMS[x.system])+' · '+esc(bySystem[x.system]?.find(y=>y.material_id===x.materialId)?.label??snapshot?.items?.find(y=>y.material_id===x.materialId)?.name??x.materialId)+'</strong><p>'+esc(x.length)+' м · '+esc(x.installPrice??'0')+' AMD/м'+(x.mount?' · '+(x.mount==='hidden'?'скрытый':'открытый')+' · 90°: '+esc(x.corners90)+' · 45°: '+esc(x.corners45)+' · балки: '+esc(x.beams):' · прежняя комплектация')+'</p>'+(roomAssignment?roomAssignment(i):'')+'<div class="actions"><button type="button" data-mag-edit="'+i+'">Редактировать</button><button type="button" data-mag-remove="'+i+'">Удалить</button></div></article>').join('')+'<p class="error" data-mag-error role="alert" hidden></p></details>';
+ field('length','Фактическая длина, м',r.length,'decimal')+field('90','Повороты 90°',r.corners90??'0')+field('45','Повороты 45°',r.corners45??'0')+field('beams','Обходы балок',r.beams??'0')+field('price','Монтаж, AMD/м',r.installPrice??'0')+'</div><label class="plumbing-choice"><input type="checkbox" data-mag-insulate'+(r.insulationMode?' checked':'')+'> Изоляция</label><div data-mag-insulation-fields'+(r.insulationMode?'':' hidden')+'><div class="plumbing-pick-grid"><label>Способ изоляции<select data-mag-ins-mode><option value="during"'+(r.insulationMode==='during'?' selected':'')+'>При монтаже</option><option value="after"'+(r.insulationMode!=='during'?' selected':'')+'>После монтажа</option></select></label>'+field('ins-length','Длина изоляции, м (пусто — вся магистраль)',r.insulationLength??'','decimal')+field('ins-price','Изоляция, AMD/м (пусто — по тарифу)',r.insulationPrice??'')+'<label>Материал изоляции<select data-mag-ins-material><option value="">Добавить отдельно / материал не выбран</option>'+insOptions+'</select></label></div><p class="muted small">Вода и отопление: при монтаже 500/625/750, после 1000/1250/1500 AMD/м по тарифу. Канализация — от 1000 AMD/м. Материал учитывается отдельно, проверь размер.</p></div><p class="muted small">Указывай только дополнительную длину труб без рецептов приборов и коллекторов. Повороты обхода повторно не вводи. Крепления канализации автоматически не рассчитываются.</p><div class="actions"><button type="button" data-mag-add>'+ (edit===null?'Добавить':'Сохранить позицию')+'</button>'+(edit!==null?'<button type="button" data-mag-cancel>Отмена</button>':'')+'<button type="button" data-mag-load>Обновить каталог</button></div><p class="muted small" data-mag-empty'+(options.length?' hidden':'')+'>Нет доступных труб этой системы в каталоге.</p>':'<button type="button" data-mag-load>Загрузить трубы из каталога</button>')+
+ rows.map((x,i)=>'<article class="plumbing-pick"><strong>'+esc(MAGISTRAL_SYSTEMS[x.system])+' · '+esc(bySystem[x.system]?.find(y=>y.material_id===x.materialId)?.label??snapshot?.items?.find(y=>y.material_id===x.materialId)?.name??x.materialId)+'</strong><p>'+esc(x.length)+' м · '+esc(x.installPrice??'0')+' AMD/м'+(x.mount?' · '+(x.mount==='hidden'?'скрытый':'открытый')+' · 90°: '+esc(x.corners90)+' · 45°: '+esc(x.corners45)+' · балки: '+esc(x.beams):' · прежняя комплектация')+(x.insulationMode?' · изоляция '+esc(x.insulationLength)+' м × '+esc(insulationRate(x,w.tariff))+' AMD/м'+(!x.insulationMaterialId?' (материал отдельно)':''):'')+'</p>'+(roomAssignment?roomAssignment(i):'')+'<div class="actions"><button type="button" data-mag-edit="'+i+'">Редактировать</button><button type="button" data-mag-remove="'+i+'">Удалить</button></div></article>').join('')+'<p class="error" data-mag-error role="alert" hidden></p></details>';
 }
 export function refreshMagistralOptions(root,snapshot){
  const system=root.querySelector('[data-mag-system]').value,select=root.querySelector('[data-mag-material]'),items=magistralDisplayOptions(snapshot?.items,system,{unified:true});

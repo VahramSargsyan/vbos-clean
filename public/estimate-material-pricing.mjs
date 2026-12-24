@@ -28,7 +28,7 @@ export function calculatePlumbingEstimateBatch(input={}){
   const unitPriceAMD=quoteMoney(p.priceAMD);
   return {...line,materialId,unitPriceAMD,suggestedUnitPriceAMD:unitPriceAMD,priceMode:'MATERIAL_REFERENCE_PRICE',note:'Справочная цена материала для этого расчёта.'};
  })}));
- groups.push(...magistralGroups(mains,input.materialSnapshot,input.includeMaterials!==false));
+ groups.push(...magistralGroups(mains,input.materialSnapshot,input.includeMaterials!==false,{tariff:input.tariff}));
  return {...result,groups,lines:groups.flatMap(g=>g.lines),materialReferencePricing:true,warnings:result.warnings.map(x=>x==='Объёмы трасс между приборами и текущие цены материалов не определяются автоматически.'?'Объёмы трасс между приборами не рассчитаны; отсутствующие или дробные справочные цены нужно проверить вручную.':x)};
 }
 export function summarizePlumbingEstimateBatch(result){

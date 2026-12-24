@@ -94,7 +94,7 @@ export function calculateRoomPlan(rawRooms,options){
   plumbingExists=true;
   // Existing global pooling and rounding run exactly once. Only provenance is
   // added. Pooled fixings are shown once under the shared area.
-  for(const g of magistralGroups(flatMains,materialSnapshot,includeMaterials,{provenance:true})){
+  for(const g of magistralGroups(flatMains,materialSnapshot,includeMaterials,{provenance:true,tariff})){
    if(g.magistralIndex!==undefined){addGroup(g,mainOrigins[g.magistralIndex],MAGISTRAL_SYSTEMS[flatMains[g.magistralIndex].system]);continue;}
    for(const line of g.lines){
     const ix=line.magistralIndex,roomId=ix===null?SHARED_ROOM:mainOrigins[ix];

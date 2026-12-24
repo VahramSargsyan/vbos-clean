@@ -47,7 +47,7 @@ export async function estimateTemplateAction({pool,body,AppError}){
     // A pure rename may keep unavailable historical configurations, but a new or
     // changed position must be active and canonical at write time.
     const unchanged=new Map(),changed=[];
-    const key=m=>JSON.stringify([m.system,m.materialId,m.length,m.mount??null,m.corners90??null,m.corners45??null,m.beams??null]);
+    const key=m=>JSON.stringify([m.system,m.materialId,m.length,m.mount??null,m.corners90??null,m.corners45??null,m.beams??null,m.insulationMode??null,m.insulationLength??null,m.insulationMaterialId??null]);
     for(const m of templateMagistrals(old.configuration))unchanged.set(key(m),(unchanged.get(key(m))??0)+1);
     for(const m of templateMagistrals(configuration)){
      const k=key(m),count=unchanged.get(k)??0;

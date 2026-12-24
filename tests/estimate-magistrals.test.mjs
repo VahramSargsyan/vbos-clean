@@ -182,3 +182,40 @@ test('compact V1.1 projects actual shared magistral usage and all sewer diameter
   assert.deepEqual(rows,before);
  }
 });
+
+test('optional insulation on four systems is separate labour with explicit, independent material',()=>{
+ const heatPipe=canonical('0800','Труба отопления Ø20','м',{system_code:'HEATING',product_type:'PIPE'});
+ const ins=canonical('0801','Теплоизоляция 22/4 синяя','м');
+ const snap={authority:'CLEAN',items:[...v2items,sewer,heatPipe,ins],prices:{[ins.material_id]:{unit:'м',priceAMD:'200'}}};
+ const mains=[
+  {...v2('COLD_WATER',p20,'5','400'),insulationMode:'during',insulationLength:'4',insulationMaterialId:ins.material_id},
+  {...v2('HOT_WATER',p20,'5','400'),insulationMode:'after',insulationLength:'3',insulationMaterialId:ins.material_id},
+  {...v2('HEATING',heatPipe,'4','600'),insulationMode:'during',insulationLength:'4'},
+  {...v2('SEWER',sewer,'12','3000'),insulationMode:'after',insulationLength:'12',insulationPrice:'1000'}
+ ];
+ const want={ECONOM:[500,1000,500,1000],STANDARD_PLUS:[625,1250,625,1000],VIP:[750,1500,750,1000]};
+ for(const tariff of Object.keys(want)){
+  const input={tariff,includeMaterials:true,cards:[],magistrals:mains,materialSnapshot:snap,materialQuotePrices:snap.prices};
+  const p=calculatePlumbingEstimateBatch(input),heat=emptyHeatingProjection(tariff,null);
+  const isolated=p.lines.filter(l=>l.sourceAction==='MAGISTRAL_INSULATION');
+  assert.deepEqual(isolated.map(r=>Number(r.unitPriceAMD)),want[tariff]);
+  assert.deepEqual(isolated.map(r=>r.quantity),['4.000','3.000','4.000','12.000']);
+  assert.equal(p.lines.filter(l=>l.sourceAction==='MAGISTRAL_INSTALL').length,4);
+  assert.equal(p.lines.filter(l=>l.materialId===ins.material_id).reduce((n,r)=>n+Number(r.quantity),0),7);
+  const args={heat,plumbing:p,plumbingInput:input,tariff,heatingSelection:{},heatingConfig:{},includeMaterials:true,materialSnapshot:snap};
+  const {snapshot:s}=buildCombinedSnapshot(args);validateCombinedSnapshot(s,combinedSnapshotDigest(s));
+  assert.equal(s.rows.find(r=>r.sourceAction==='MAGISTRAL_INSULATION'&&r.magistralIndex===3).totalAMD,'12000.000');
+  assert.ok(s.rows.find(r=>r.materialId===ins.material_id&&r.plumbingQuantity==='7.000'));
+  // Changing a source index or quantity is rejected (keep the monetary row valid).
+  const bad=structuredClone(s);const target=bad.rows.find(r=>r.sourceAction==='MAGISTRAL_INSULATION'&&r.magistralIndex===3);target.magistralIndex=0;
+  assert.throws(()=>validateCombinedSnapshot(bad,combinedSnapshotDigest(bad)),/MAGISTRAL_ORIGIN/);
+ }
+ assert.throws(()=>normalizeMagistrals([{...mains[3],insulationPrice:'900'}]),/Цена изоляции/);
+ assert.throws(()=>normalizeMagistrals([{...mains[3],insulationLength:'13'}]),/Длина изоляции/);
+ assert.equal(unavailableMagistrals([{...mains[0],insulationMaterialId:p20.material_id}],snap.items).length,1);
+ const config=normalizeTemplate({tariff:'STANDARD_PLUS',cards:{},config:{},includeMaterials:true,magistrals:mains});
+ assert.equal(config.roomPlan.version,2);
+ const restored=instantiateTemplate(config).roomPlan.rooms[0].input.magistrals;
+ assert.equal(restored[0].insulationMode,'during');assert.equal(restored[0].insulationMaterialId,ins.material_id);assert.equal(restored[3].insulationPrice,'');
+ assert.equal(restored[3].insulationLength,'12');assert.equal(normalizeTemplate(config).roomPlan.version,2);
+});

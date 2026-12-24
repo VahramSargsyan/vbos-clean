@@ -87,6 +87,53 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
   // Stale legacy template input cannot overwrite a new grouped configuration.
   const stale=await request('/api/estimator/templates',{type:'update',id:item.id,revision:item.revision,requestKey:randomUUID(),name:item.name,configuration:old.configuration});assert.equal(stale.status,409);
   const still=(await request('/api/estimator/templates')).body.items.find(x=>x.id===item.id);assert.deepEqual(still,item);
+  // Real browser -> existing writer, four systems and selected canonical material.
+  await db.query("INSERT INTO public.mvp_material_identities(material_id,name,base_unit,status,origin,system_code,product_type) VALUES ('MAT-2099-9701','Труба канализационная Ø110','м','active','SYNTHETIC_CI','SEWER','PIPE'),('MAT-2099-9702','Теплоизоляция 22/4 синяя','м','active','SYNTHETIC_CI',NULL,'INSULATION')");
+  const insLead=(await q("INSERT INTO public.mvp_leads(request_key,title) VALUES($1,'Insulation synthetic') RETURNING id",[randomUUID()]))[0].id;
+  const fourth=await open(375),p4=fourth.p;
+  await p4.click('[data-pw-domain="heating"]');
+  assert.equal(await p4.evaluate(()=>Boolean(document.querySelector('[data-pw-domain-panel="heating"]').compareDocumentPosition(document.querySelector('[data-magistrals]'))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
+  await p4.click('[data-pw-domain="plumbing"]');await p4.selectOption('[name="pwTariff"]','STANDARD_PLUS');
+  const section=p4.locator('[data-magistrals]');if(!await section.evaluate(x=>x.open))await section.locator('summary').click();
+  await p4.locator('[data-mag-load]').click();await p4.locator('[data-mag-material]').waitFor();
+  for(const [system,materialId,length,price,mode,insLength,insMaterial] of [
+   ['SEWER','MAT-2099-9701','12','3000','after','',''],
+   ['COLD_WATER','MAT-2026-0005','2','500','during','1','MAT-2099-9702'],
+   ['HOT_WATER','MAT-2026-0005','2','500','after','',''],
+   ['HEATING','MAT-2026-0005','2','500','during','','']
+  ]){
+   await p4.selectOption('[data-mag-system]',system);await p4.selectOption('[data-mag-material]',materialId);
+   await p4.fill('[data-mag-length]',length);await p4.fill('[data-mag-price]',price);await p4.check('[data-mag-insulate]');
+   await p4.selectOption('[data-mag-ins-mode]',mode);await p4.fill('[data-mag-ins-length]',insLength);
+   if(insMaterial)await p4.selectOption('[data-mag-ins-material]',insMaterial);
+   await p4.click('[data-mag-add]');assert.equal(await p4.locator('[data-mag-error]').isVisible(),false,await p4.locator('[data-mag-error]').innerText());
+  }
+  await p4.click('[data-pw-next]');await p4.locator('#pwConfig').waitFor();await layout(p4);
+  await p4.selectOption('[data-room-assign="mains:0"]','shared');
+  await p4.selectOption('[data-room-assign="mains:1"]','room-kitchen');
+  await p4.selectOption('[data-room-assign="mains:2"]','room-bath');
+  await p4.selectOption('[data-room-assign="mains:3"]','room-bath');
+  const insTr=p4.waitForResponse(r=>r.url().endsWith('/api/estimator/templates')&&r.request().method()==='POST');p4.once('dialog',d=>d.accept('Insulation template'));await p4.click('[data-template-action="create"]');
+  const insTResponse=await insTr;assert.equal(insTResponse.status(),200,(await insTResponse.json()).error);const insTemplate=(await insTResponse.json()).item;assert.equal(insTemplate.configuration.roomPlan.version,2);
+  await p4.click('[data-pw-calculate]');await p4.locator('#combinedQuoteEditor').waitFor();
+  const insDetails=await p4.evaluate(()=>plumbingUI.roomModule.roomQuoteDetails(plumbingWizard.roomResult));
+  const sewerWork=insDetails.find(a=>a.id==='shared').entries.find(r=>r.name.includes('Изоляция магистрали'));assert.equal(sewerWork.quantity,'12.000');assert.equal(sewerWork.price,'1000');
+  assert.match(await p4.locator('[data-plumbing-wizard]').innerText(),/Материал изоляции не выбран/);
+  await layout(p4);
+  await p4.selectOption('#estimatorLeadId',String(insLead));await p4.click('[data-estimator-bind]');await p4.click('[data-act="estimate_create"] button');
+  await p4.click('[data-combined-add]');await p4.locator('#combinedQuoteEditor').waitFor({state:'detached'});
+  const isr=p4.waitForResponse(r=>r.url().endsWith('/api/estimates/save'));await p4.click('#estimateDraftEditor button[type=submit]');const insSave=await isr;assert.equal(insSave.status(),200,(await insSave.json()).error);
+  const resultIns=(await request('/api/estimates?leadId='+insLead)).body;
+  const insStored=resultIns.calculationBatches[0].inputSnapshot;
+  const insRows=insStored.rows.filter(r=>r.sourceAction==='MAGISTRAL_INSULATION');
+  assert.equal(insRows.length,4);assert.equal(insRows.find(r=>r.description.includes('Канализация')).totalAMD,'12000.000');
+  assert.equal(insStored.rows.find(r=>r.materialId==='MAT-2099-9702').quantity,'1.000');
+  await p4.click('[data-template-action="list"]');p4.once('dialog',d=>d.accept());await p4.click('[data-template-action="apply"][data-template-id="'+insTemplate.id+'"]');
+  await p4.locator('[data-room-assign="mains:0"]').waitFor();
+  assert.equal(await p4.evaluate(()=>plumbingWizard.magistrals.filter(m=>m.insulationMode).length),4);
+  await p4.locator('[data-mag-edit="0"]').click();assert.equal(await p4.locator('[data-mag-insulate]').isChecked(),true);
+  await fourth.c.close();
+  console.log('MAGISTRAL_INSULATION_FOUR_SYSTEMS_BROWSER_POSTGRES_SAVE_TEMPLATE_REOPEN_PASS');
   assert.deepEqual(errors,[]);
   console.log('ROOM_GROUPING_COMBINED_MAINS_POOLED_PG_SAVE_AND_STALE_TEMPLATE_DENY_PASS');
  }finally{await browser.close();}
