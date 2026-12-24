@@ -28,36 +28,49 @@ try{
  const before=await oldRows(pool);
  const p=await ctx.newPage(),requests=[],errors=[];p.on('request',r=>requests.push(r.url()));p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(10000);
  const page=await p.goto(origin+'/checklist-c1-preview?utm_source=chatgpt.com');assert.equal(page.status(),200);assert.match(page.headers()['content-security-policy'],/connect-src 'none'; form-action 'none'/);
- await p.getByText('Работы: 0 / 6',{exact:false}).waitFor();
- const panel=p.locator('[data-execution-panel]');assert.equal(await panel.locator('[data-execution-agreement]').count(),3);
+ await p.getByText('Работы: 0 / 18',{exact:false}).waitFor();
+ const panel=p.locator('[data-execution-panel]');
+ assert.equal(await panel.locator('[data-execution-task]').count(),11);
+ assert.equal(await panel.locator('[data-front-fields],[data-execution-agreement]').count(),0);
+ assert.equal(await panel.getByText('Контроль канализации',{exact:true}).count(),0);
  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
- const first=panel.locator('[data-execution-open="area:area-0"]');
- await first.locator('[data-execution-open="agreements:area-0"] > summary').click();
- await first.locator('[data-execution-open="agreement:area-0-agreement-1"] summary').click();
- const form=first.locator('[data-execution-agreement="area-0-agreement-1"]');
- await form.locator('[name=sop]').uncheck();
- await form.locator('[name=side]').selectOption('left');
- await form.locator('[name=offsetCm]').fill('25');
- await form.locator('[name=waterHeightCm]').fill('65');
- await form.locator('[name=sewerHeightCm]').fill('50');
+ // Exact visual acceptance: 11 rough work rows, one visible room.
+ await p.screenshot({path:'/tmp/c1-compact-works.png',fullPage:true});
+ await panel.getByRole('button',{name:'Ванная',exact:true}).click();
+ await panel.getByRole('button',{name:'Согласование',exact:true}).click();
+ assert.equal(await panel.getByText('Согласование · 0/2',{exact:true}).count(),1);
+ await panel.getByRole('button',{name:'Согласовать',exact:true}).first().click();
+ let form=panel.locator('[data-execution-agreement]');
+ await form.locator('[name=sop]').uncheck();await form.locator('[name=side]').selectOption('left');
+ await form.locator('[name=offsetCm]').fill('25');await form.locator('[name=waterHeightCm]').fill('65');await form.locator('[name=sewerHeightCm]').fill('50');
+ await p.screenshot({path:'/tmp/c1-compact-agreement.png',fullPage:true});
  await form.getByRole('button',{name:'Согласовать'}).click();
- await first.getByText('Согласование · 1/1',{exact:true}).waitFor();assert.equal(await form.locator('[name=offsetCm]').inputValue(),'25');
- await first.locator('[data-execution-open="materials:area-0"] summary').click();await first.getByText('Труба Ø20 · 4.000 м',{exact:true}).waitFor();
- await panel.locator('[data-execution-open="front:area-0/rough"] summary').click();
- const front=panel.locator('[data-execution-open="front:area-0/rough"]');
- for(const condition of ['scope','agreement','access','place','materials','tools','conflicts','utilities','responsible','evidence','schedule','departure','onsite']){
- const f=front.locator('[data-front-fields="area-0/rough|'+condition+'"]');
- if(condition==='scope'){await f.locator('[name=section]').fill('Кухня');await f.locator('[name=duration]').fill('2 часа');await f.locator('[name=enough]').check();}
+ await panel.getByText('Согласование · 1/2',{exact:true}).waitFor();
+ await panel.getByRole('button',{name:'Согласовать',exact:true}).click();
+ await panel.locator('[data-execution-agreement]').getByRole('button',{name:'Согласовать'}).click();
+ await panel.getByText('Согласование · 2/2',{exact:true}).waitFor();
+ await panel.getByRole('button',{name:'Подготовка',exact:true}).click();
+ await p.screenshot({path:'/tmp/c1-compact-prep.png',fullPage:true});
+ assert.equal(await panel.locator('[data-front-fields]').count(),12);
+ for(const condition of ['scope','access','place','materials','tools','conflicts','utilities','responsible','evidence','schedule','departure','onsite']){
+ const f=panel.locator('[data-front-fields="area-1/rough|'+condition+'"]');
+ if(['scope','evidence','schedule'].includes(condition))await f.locator('summary').click();
+ if(condition==='scope'){await f.locator('[name=section]').fill('Ванная');await f.locator('[name=duration]').fill('2 часа');await f.locator('[name=enough]').check();}
  if(condition==='evidence'){await f.locator('[name=evidence]').fill('test-photo');await f.locator('[name=written]').check();await f.locator('[name=current]').check();}
  if(condition==='schedule')await f.locator('[name=startDate]').fill(new Date().toISOString().slice(0,10));
- const c=f.locator('[data-execution-action=front]');await c.check();await c.waitFor({state:'visible'});assert.equal(await c.isChecked(),true);
- }
- await front.getByText('Готовность · черновые · Готов',{exact:true}).waitFor();
- const task=first.locator('[data-execution-task][data-execution-status=READY]').filter({hasText:'Мойка · Монтаж воды'}).first();
- await task.locator('[data-execution-action=complete]').click();
- await p.getByText('Работы: 1 / 6',{exact:false}).waitFor();
+ const c=f.locator('[data-execution-action=front]');await c.check();assert.equal(await c.isChecked(),true);}
+ await panel.getByText('Готовность фронта · готово',{exact:true}).waitFor();
+ await panel.getByRole('button',{name:'Работы',exact:true}).click();
+ assert.equal(await panel.locator('[data-execution-task]').count(),2);
+ await panel.locator('[data-keep="materials:area-1"] summary').click();await panel.getByText('Труба Ø20',{exact:true}).waitFor();
+ const task=panel.locator('[data-execution-task][data-execution-status=READY]').filter({hasText:'Раковина'}).first();
+ await task.getByRole('button',{name:'Начать',exact:true}).click();
+ await panel.getByRole('button',{name:'Отметить выполнено',exact:true}).click();
+ await p.getByText('Работы: 1 / 18',{exact:false}).waitFor();
+ await panel.getByRole('button',{name:'Сдача',exact:true}).click();
+ await p.screenshot({path:'/tmp/c1-compact-handover.png',fullPage:true});
  await p.setViewportSize({width:390,height:844});assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
- await p.reload();await p.getByText('Работы: 0 / 6',{exact:false}).waitFor();
+ await p.reload();await p.getByText('Работы: 0 / 18',{exact:false}).waitFor();
  assert.deepEqual(errors,[]);assert.ok(requests.every(u=>!new URL(u).pathname.startsWith('/api/')),JSON.stringify(requests));
  assert.deepEqual(await oldRows(pool),before);
  assert.equal((await pool.query("SELECT count(*)::int n FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'mvp_checklist_c1_%'")).rows[0].n,0);

@@ -142,10 +142,10 @@ try{
  await withBrowser({origin,password:pw,flow:async b=>{
   await b.login();
   await b.cdp('Page.navigate',{url:origin+'/checklist-c1-preview'});
-  await b.until('!!document.querySelector("[data-execution-panel] [data-execution-agreement]")');
-  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-agreement]").length'),3);
-  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-open^=area]").length'),2);
-  await b.cdp('Page.reload');await b.until('document.querySelector("[data-execution-panel]")?.innerText.includes("Работы: 0 / 6")');
+  await b.until('!!document.querySelector("[data-execution-panel] [data-execution-task]")');
+  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-task]").length'),11);
+  assert.equal(await b.evaluate('document.querySelectorAll("[data-execution-action=room]").length'),2);
+  await b.cdp('Page.reload');await b.until('document.querySelector("[data-execution-panel]")?.innerText.includes("Работы: 0 / 18")');
  }});
  assert.deepEqual(await oldRows(db),protectedBefore);assert.equal(await all(db),checklistBefore);
  console.log('C1_RELEASE_MEMORY_PREVIEW_PASS AUTH=PASS NETWORK_CSP=PASS DB_UNCHANGED=PASS CHROMIUM=375 RESET=PASS');

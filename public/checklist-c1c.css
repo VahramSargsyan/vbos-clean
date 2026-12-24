@@ -38,3 +38,33 @@
 .c1-simple .c1-fields select{width:100%}
 .c1-simple .c1-check{justify-content:flex-start}
 .c1-simple .c1-fields input[type=checkbox]{display:inline-block;min-height:20px;margin:0 5px 0 0;padding:0}
+/* Compact estimate-backed C1 owner acceptance. Scoped to this view only. */
+.c1-compact{font-family:inherit;max-width:520px;margin:0 auto;color:inherit;font-size:14px;line-height:1.36;min-width:0}
+.c1-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0 10px}
+.c1-heading h2{font-size:21px;margin:0}.c1-heading h2 small{font-size:10px;color:#8a6f38;vertical-align:middle}.c1-heading>span{font-size:12px;color:#64748b;white-space:nowrap}
+.c1-compact button{font:inherit;cursor:pointer;min-height:42px;padding:8px 10px;border-radius:9px;line-height:1.2}
+.c1-tabs{display:grid;grid-template-columns:1fr 1.12fr .83fr .72fr;gap:4px;margin-bottom:9px}
+.c1-tabs button{font-size:11px;padding:7px 2px;white-space:nowrap;min-width:0;min-height:38px}
+.c1-room-tabs,.c1-phase{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.c1-room-tabs button{flex:1;min-height:42px;font-weight:700}.c1-phase button{flex:1;font-size:12px;min-height:36px}
+.c1-compact button.c1-active{background:#9b782c;color:#fff;border-color:#9b782c;font-weight:700}
+.c1-box{border:1px solid #dce1e8;border-radius:12px;background:#fff;margin:9px 0;padding:10px 12px}
+.c1-box h3{font-size:16px;line-height:1.2;margin:0 0 5px;font-weight:750;color:#243346}
+.c1-line{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #edf0f3;min-height:43px;padding:3px 0}
+.c1-line:first-of-type{border-top:0}
+.c1-row-label{font-size:14px;display:flex;align-items:center;gap:7px;min-width:0;flex:1;line-height:1.2;margin:0;min-height:38px;color:inherit}
+.c1-row-label span{min-width:0;overflow-wrap:anywhere}
+.c1-row-label input[type=checkbox]{width:19px!important;height:19px!important;min-width:19px;min-height:19px;flex:none;accent-color:#9b782c;margin:0}
+.c1-row-label small{display:block;font-size:11px;color:#64748b;margin-top:3px}
+.c1-start{white-space:nowrap;flex:none;min-width:76px;color:#755319;font-weight:700;padding:6px 9px!important;min-height:34px!important;background:#f6f1e7;border-color:#d6c6a6}
+.c1-context{display:flex;justify-content:end;margin:0}
+.c1-compact button.c1-link{background:transparent;border:none;color:#64748b;font-size:12px;min-height:28px;padding:2px 4px}
+.c1-box summary{font-size:15px;padding:3px 0;margin:0!important;cursor:pointer}
+.c1-box summary small{float:right;font-size:11px;color:#64748b}
+.c1-material{display:flex;justify-content:space-between;gap:7px;border-top:1px solid #edf0f3;padding:7px 0;font-size:13px}
+.c1-material b{white-space:nowrap}
+.c1-note{font-size:12px;color:#64748b;margin:6px 0}.c1-error{font-size:13px;color:#9b2929}.c1-success{color:#267143;font-weight:700}
+.c1-wide{width:100%;margin-top:8px}.c1-back{margin:4px 0;min-height:38px!important}
+.c1-form label:not(.c1-row-label),.c1-more label:not(.c1-row-label){display:block;font-size:13px;margin:7px 0}.c1-form input:not([type=checkbox]),.c1-form select,.c1-more input:not([type=checkbox]),.c1-more select{font-size:14px;width:100%;padding:8px;min-height:42px;margin:3px 0}
+.c1-more{padding:0 0 7px 26px}.c1-more summary{font-size:12px;color:#79561e}.c1-status{font-size:20px;color:#9b782c;width:19px;text-align:center}
+.c1-compact [hidden]{display:none!important}

@@ -10,29 +10,34 @@ const fail=code=>{throw Object.assign(Error(code),{status:409});};
 const uuid=x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x);
 export function previewInput(){
  const rooms=[],details=[],rows=[],lines=[];
- const addRoom=(roomId,name,card,fixture,count,water)=>{
-  const entries=[];
-  rooms.push({id:roomId,name,input:{cards:{[card]:{quantity:String(count)}}}});
+ const addRoom=(roomId,name,fixtures,heating=[])=>{
+  const entries=[],cards={};
+  rooms.push({id:roomId,name,input:{cards}});
   details.push({id:roomId,name,entries});
-  for(const [sourceAction,system,title,quantity,unit] of [
-   ['WATER','Вода','Монтаж воды',count*water,'точка'],
-   ['SEWER','Канализация','Монтаж канализации',count,'точка'],
-   ['FIXTURE_INSTALL','Установка приборов','Установка',count,'шт']]){
-   const quoteKey='P:'+rows.length;
-   const description=fixture+' · '+title,q=quantity+'.000';
+  const work=(card,description,sourceAction,system,quantity,unit)=>{
+   const quoteKey='P:'+rows.length,q=quantity+'.000';
    rows.push({quoteKey,kind:'WORK',description,quantity:q,unit,cardKey:card,sourceAction});
    entries.push({quoteKey,kind:'WORK',name:description,quantity:q,unit,source:card,sourceAction,system,materialId:null});
+  };
+  for(const [card,fixture,count,water,sewer] of fixtures){
+   cards[card]={quantity:String(count)};
+   for(const [sourceAction,system,title,quantity,unit] of [
+    ['WATER','Вода','Монтаж воды',count*water,'точка'],
+    ['SEWER','Канализация','Монтаж канализации',count*sewer,'точка'],
+    ['FIXTURE_INSTALL','Установка приборов','Установка',count,'шт']])if(quantity)work(card,fixture+' · '+title,sourceAction,system,quantity,unit);
   }
+  for(const [label,key,quantity,unit] of heating)work('SPECIAL:'+key,label,'HEATING_'+key,'Отопление',quantity,unit);
+  const total=fixtures.reduce((n,f)=>n+f[2],0),suffix=roomId==='kitchen'?'1':'2';
   for(const [system,description,quantity,unit,materialId] of [
-   ['Вода','Труба Ø20',count*4,'м','MAT-2099-999'+(card==='KIT'?'1':'2')],
-   ['Канализация','Угольник Ø50 45°',count*2,'шт','MAT-2099-999'+(card==='KIT'?'3':'4')]]){
+   ['Вода','Труба Ø20',total*4,'м','MAT-2099-999'+suffix],
+   ['Канализация','Угольник Ø50 45°',total*2,'шт','MAT-2099-999'+(roomId==='kitchen'?'3':'4')]]){
    const quoteKey='M:ID:'+materialId,q=quantity+'.000',cardKey='SPECIAL:COMBINED_MATERIAL',sourceAction='COMBINED_MATERIAL';
    rows.push({quoteKey,kind:'MATERIAL',description,quantity:q,unit,materialId,cardKey,sourceAction});
    entries.push({quoteKey,kind:'MATERIAL',name:description,quantity:q,unit,source:cardKey,sourceAction,system,materialId});
   }
  };
- addRoom('kitchen','Кухня','KIT','Мойка',1,2);
- addRoom('bath','Ванная','WASH','Раковина',2,2);
+ addRoom('kitchen','Кухня',[['KIT','Мойка',1,2,1],['BAXI','BAXI',1,2,0],['DISH','Посудомойка',1,1,1],['WASHER','Стиральная машина',1,1,1]],[['Трассировка','ROUTE',5,'м'],['BAXI','BOILER',1,'шт'],['Радиатор','RADIATOR',1,'шт'],['Изоляция','INSULATION',5,'м']]);
+ addRoom('bath','Ванная',[['WASH','Раковина',2,2,1]]);
  for(const [i,r] of rows.entries())lines.push({lineKey:id(9510+i),position:i+1,kind:r.kind,description:r.description,unit:r.unit,quantity:r.quantity,unitPriceAMD:'1000',priceSource:'OWNER_ENTERED',calculation:{batchId:B,quoteKey:r.quoteKey,cardKey:r.cardKey,sourceAction:r.sourceAction,original:{description:r.description,unit:r.unit,quantity:r.quantity,unitPriceAMD:'1000',priceMode:'OWNER_ENTERED'}},serviceId:null,actionCode:null,serviceSnapshot:null});
  return {estimate:{id:id(9501),sourceLeadId:id(9503),status:'accepted',revision:2,acceptedRevision:2,workOrderId:previewOrderId},lines,calculationBatches:[{id:B,mode:'COMBINED_V1',inputSnapshot:{rows,roomGrouping:{version:1,rooms,details}}}]};
 }
