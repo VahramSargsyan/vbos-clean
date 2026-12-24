@@ -2944,7 +2944,7 @@ function orderDetails(x){
    ? '<p class="entity-detail-meta">Исходный статус Google: '+esc(({planned:'Запланирован',active:'Активный',completed:'Завершён',archived:'Архивный'})[originalGoogleStatus]||originalGoogleStatus||'Не указан')+'</p>'+
      '<p class="muted">Импортировано из Google VBOS. Исходный статус и карточка заказа изменяются только в старом VBOS. Здесь можно назначать исполнителей и записывать новую работу.</p>'
    : '<h2>Статус заказа</h2>'+(x.status==='done'?'<p class="muted">Заказ закрыт. Изменение статуса заблокировано.</p>':statusButtons(x,'order_status',['open','active','cancelled']))+
-     '<p class="muted small">Прямой переход в «Завершён» заблокирован до подключения защищённой процедуры закрытия.</p>'+
+     '<p class="muted small">Для завершения используй защищённую процедуру «Закрытие заказа» ниже.</p>'+
      (x.status==='done'?'':'<h2>Редактирование заказа</h2>'+orderEdit(x)))+
   workerOrderPanel(x)+
   (operational?'<div class="actions"><button type="button" class="primary compact" data-act="work_start_order" data-order-id="'+esc(x.id)+'">Начать работу по заказу</button></div>'+
@@ -2956,7 +2956,7 @@ function orderDetails(x){
   +(closePreviewState.id===x.id?(closePreviewState.loading?'<p role="status">Проверяем задачи и расписание…</p>':
     closePreviewState.error?'<p role="alert">'+esc(closePreviewState.error)+'</p>':
     closePreviewState.result&&closePreviewModule?closePreviewModule.renderClosePreview(closePreviewState.result):''):'')
-  +(!googleOwned&&['open','active'].includes(x.status)&&closePreviewState.id===x.id&&closePreviewState.result&&nativeCloseView
+  +(!googleOwned&&['open','active'].includes(x.status)&&closePreviewState.id===x.id&&nativeCloseView?.canPrepareNativeClose(x,closePreviewState.result)
     ?nativeCloseView.renderNativeCloseForm(x,data.today):'')
   +(!googleOwned&&x.status==='done'
     ?'<button type="button" data-native-close-receipt="'+esc(x.id)+'">Показать подтверждение закрытия</button>'
@@ -3706,8 +3706,9 @@ async function sendAction(type,payload,form){
   if(type==='schedule_save'&&form?.hasAttribute('data-hourly-manual-form'))resetHourlyManual();
   if(['estimate_create','estimate_save','estimate_accept_handoff'].includes(type)){estimateUI.loaded=false;estimateUI.editor=null;}
   if(type==='worker_task_finish')workerBenchmarkCache={};
-  if(['order_create','crm_won_order_create'].includes(type))objectOrdersCard={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
- if(['order_create','crm_won_order_create','order_update','order_status','object_create','object_update'].includes(type))clientPortfolio=null;
+  if(['order_create','crm_won_order_create','close_work_order'].includes(type))objectOrdersCard={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
+ if(['order_create','crm_won_order_create','order_update','order_status','close_work_order','object_create','object_update'].includes(type))clientPortfolio=null;
+  if(type==='close_work_order'){closePreviewSeq++;closePreviewState={id:null,loading:false,result:null,error:''};schedule.loaded=false;}
   if(['log_create','log_update','work_log_full_create','work_log_full_update'].includes(type))orderLogs={id:null,items:[],loaded:false,loading:false,error:'',hasMore:false,nextCursor:null,context:null};
   if(type==='object_interaction_add')objectContactState={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
  if(type==='order_interaction_add')orderContactState={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
@@ -3730,7 +3731,7 @@ async function sendAction(type,payload,form){
    if(type==='crm_signal_save'){crmSignalView={leadId:null,loading:false,signal:null,history:null,error:''};if(tab==='crm')await loadCrmLeadSignals(payload.leadId);}
    if(['crm_reminder_save','lead_status','lead_convert'].includes(type))schedule.loaded=false;
   // A saved schedule/order/reminder change invalidates advisory Capacity windows.
-  if(['schedule_save','schedule_archive','order_create','order_update','order_status','crm_reminder_save','lead_status','lead_convert'].includes(type)){
+  if(['schedule_save','schedule_archive','order_create','order_update','order_status','close_work_order','crm_reminder_save','lead_status','lead_convert'].includes(type)){
    invalidateCapacity();
   }
    if(tab==='crm'&&['crm_interaction_add','lead_create','lead_update','lead_status','lead_convert','lead_visit_record','crm_reminder_save','crm_signal_save'].includes(type))await loadCrmFollowups();
@@ -3969,7 +3970,6 @@ if(f.id==='presenceFilters'){
    lines:editor.lines.map(x=>({...x,unitPriceAMD:String(x.unitPriceAMD??'').trim()})),calculationBatches:estimateUsedBatches(editor)
   },f);return;
  }
-  if(type==='close_work_order'&&!confirm('Закрыть этот новый заказ Clean? Операция сохранит оценку и ручную финансовую проверку. Статус полной оплаты останется неподтверждённым.'))return;
   if(['benchmark_approve','benchmark_revoke'].includes(type)&&!confirm(type==='benchmark_approve'?'Подтвердить сохранение выбранного норматива?':'Отменить действующий норматив?'))return;
  const isFullLog=f.hasAttribute('data-full-worklog-form');
  if(isFullLog){
@@ -3986,6 +3986,13 @@ if(f.id==='presenceFilters'){
  }
  if(type==='lead_transfer')payload.confirm='TRANSFER_LEAD';
  if(type==='close_work_order'){
+   const order=ids('orders',payload.orderId);
+   if(!nativeCloseView?.canPrepareNativeClose(order,closePreviewState.result)||String(order.revision)!==payload.revision){
+    message('Данные заказа изменились. Повтори проверку закрытия.',true);return;
+   }
+   const reference=nativeCloseView.nativeCloseFinanceReference(payload.financeSource,payload.financeDetail);
+   if(!reference){message('Выбери источник проверки; для другого источника укажи не менее 8 символов. Общая длина — до 500.',true);return;}
+   payload.financeReference=reference;delete payload.financeSource;delete payload.financeDetail;
    const fields=['satisfaction','acceptance','paymentBehavior','communicationQuality','scopeChanges','workAgain'];
    const a={};for(const field of fields){a[field]=payload['a_'+field];delete payload['a_'+field];}
    a.comment=payload.assessmentComment||'';delete payload.assessmentComment;
@@ -3993,6 +4000,7 @@ if(f.id==='presenceFilters'){
    if(payload.financeChecked!=='yes'||payload.unfinishedObligationsStatus!=='NONE'){
     message('Подтверди финансовую проверку и отсутствие незавершённых обязательств.',true);return;
    }
+   if(!confirm('Закрыть этот заказ Clean? Сохранятся оценка и ручная проверка. Полная оплата останется неподтверждённой.'))return;
  }
   if(type==='owner_activity_start'){
   const relation=String(payload.relation||'');delete payload.relation;
@@ -4896,7 +4904,7 @@ $('#content').addEventListener('click',async e=>{
    nativeCloseView=await (nativeCloseViewPromise??=import('/native-close-view.mjs'));
    const out=await api('/api/orders/close-preview?id='+encodeURIComponent(id));
    if(!out||out.readonly!==true||out.previewOnly!==true||out.canClose!==false||
-      out.order?.id!==id||out.source!=='CLEAN_ORDER_WITH_LEGACY_AUTHORITY_GATE')
+      out.order?.id!==id||typeof out.canPrepareClose!=='boolean'||out.source!=='CLEAN_ORDER_WITH_LEGACY_AUTHORITY_GATE')
     throw Error('Результат проверки не прошёл проверку безопасности.');
    if(seq!==closePreviewSeq||orderDetailId!==id||!data)return;
    closePreviewState={id,loading:false,result:out,error:''};
