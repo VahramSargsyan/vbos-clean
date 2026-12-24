@@ -35,6 +35,39 @@ export async function checklistHttp({pool,req,pathname,ownerLogin,readBody,AppEr
  const target=assertC1BUrl(pool.options.connectionString);
  await assertC1BTarget(pool,target);
  const actor='TEST-'+account,store=createC1BStore({pool,actor,format:2});
+ if(pathname.startsWith('/api/checklist-c1/estimate-orders/')){
+  const m=/^\/api\/checklist-c1\/estimate-orders\/([0-9a-f-]{36})(?:\/(generate|command))?$/.exec(pathname);
+  if(!m)fail(404,'CHECKLIST_NOT_FOUND');
+  const [,orderId,action]=m;
+  const source=(await pool.query(`SELECT e.id,e.accepted_revision,e.revision,e.status
+   FROM public.mvp_estimates e JOIN public.mvp_orders o ON o.id=e.work_order_id
+   JOIN public.mvp_estimate_versions v ON v.estimate_id=e.id AND v.revision=e.accepted_revision
+   WHERE o.id=$1 AND o.status IN ('open','active') AND e.status='accepted'`,[orderId])).rows;
+  if(source.length!==1||source[0].accepted_revision!==source[0].revision)fail(409,'C1B_CANONICAL_ACCEPTED_REVISION_REQUIRED');
+  const i={orderId,estimateId:source[0].id,acceptedRevision:source[0].accepted_revision};
+  const h=async()=>(await pool.query('SELECT id FROM public.mvp_checklist_c1_runs WHERE order_id=$1 AND estimate_id=$2 AND accepted_revision=$3',[i.orderId,i.estimateId,i.acceptedRevision])).rows[0];
+  const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===ks.length&&ks.every(k=>Object.hasOwn(o,k));
+  const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s);
+  const search=new URL(req.url,'http://127.0.0.1').search;if(search)fail(400,'CHECKLIST_QUERY_INVALID');
+  const checked=async id=>{const r=await store.read(id);if(r.run.template.id!=='C1-ESTIMATE-PLAN-TEST')fail(409,'CHECKLIST_RUN_ORDER_CONFLICT');return r;};
+  try{
+   if(req.method==='GET'&&!action){const row=await h();return {result:row?await checked(row.id):null};}
+   if(req.method!=='POST')fail(404,'CHECKLIST_NOT_FOUND');
+   const body=await readBody(req);
+   if(action==='generate'&&exact(body,['key'])&&uuid(body.key))return {result:await store.generateEstimatePlan({key:body.key,identity:i})};
+   if(action==='command'&&exact(body,['key','runId','event'])&&uuid(body.key)&&uuid(body.runId)){
+    const row=await h();if(!row||row.id!==body.runId)fail(409,'CHECKLIST_RUN_ORDER_CONFLICT');
+    await checked(row.id);
+    return {result:await store.command(body)};
+   }
+   fail(400,'CHECKLIST_REQUEST_FIELDS_INVALID');
+  }catch(e){
+   if(e instanceof AppError)throw e;
+   const code=e.code||e.message;
+   if(/^(?:INVALID_|UNKNOWN_|C1E_|C1B_|C1D_|TASK_|POINT_|STALE_|NO_MAPPED_|ACCEPTED_)/.test(code))fail(409,code);
+   throw e;
+  }
+ }
  const m=/^\/api\/checklist-c1\/orders\/([0-9a-f-]{36})(?:\/(generate|command))?$/.exec(pathname);
  if(!m)fail(404,'CHECKLIST_NOT_FOUND');
  const [,orderId,action]=m,x=[...pilots,canonicalPilot].find(p=>p.order.id===orderId);

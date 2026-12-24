@@ -193,6 +193,7 @@ const checklistPreviewFiles={
  '/checklist-c1-preview':['text/html; charset=utf-8',readFileSync(new URL('./public/checklist-c1-preview.html',import.meta.url))],
  '/checklist-c1-preview.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-c1-preview.mjs',import.meta.url))]
 };
+if(checklistTest)files['/checklist-estimate-execution-view.mjs']=['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-estimate-execution-view.mjs',import.meta.url))];
 if(checklistTest)await checklistTest.verifyActivation(pool,checklistTarget,process.env.C1C_PG_SYSTEM_ID);
 for(const [route,path] of [['/checklist-c1c-view.mjs','./public/checklist-c1c-view.mjs'],['/checklist-c1-model.mjs','./checklist-c1-model.mjs'],['/checklist-c1c.css','./public/checklist-c1c.css']]){
  const asset=[route.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8',readFileSync(new URL(path,import.meta.url))];
@@ -788,7 +789,11 @@ async function handler(req,res){
    }
    if(pathname==='/api/state'&&req.method==='GET'){
     const result=await state();
-    if(checklistTest&&(await ownerLogin())==='c1c-test-owner')result.checklistPilotOrderIds=checklistTest.pilotIds;
+    if(checklistTest&&(await ownerLogin())==='c1c-test-owner'){
+     result.checklistPilotOrderIds=checklistTest.pilotIds;
+     const plans=(await pool.query("SELECT work_order_id FROM public.mvp_estimates WHERE status='accepted' AND work_order_id IS NOT NULL AND jsonb_array_length(calculation_batches)>0")).rows;
+     result.checklistEstimateOrderIds=plans.map(x=>x.work_order_id).filter(id=>!checklistTest.pilotIds.includes(id));
+    }
     return json(res,200,result);
    }
    if(pathname==='/api/clients/portfolio'&&req.method==='GET')return json(res,200,await clientPortfolioRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));

@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto';
 import {projectPilot,evolvePilot,PILOT_TEMPLATE,C1E_TEMPLATE,C1E_CONDITIONS,conditionsFor,FRONT_CONDITIONS} from './checklist-c1-model.mjs';
 import {readC1ESource} from './checklist-c1e-source.mjs';
+import {projectEstimateExecution,evolveEstimateExecution,ESTIMATE_EXECUTION_TEMPLATE} from './checklist-c1-estimate-execution.mjs';
 export const C1B_DATABASES=Object.freeze(['vbos_checklist_c1b_ci','vbos_checklist_c1b_baseline_restore','vbos_checklist_c1b_populated_restore']);
 const marker='CHECKLIST_C1B_SYNTHETIC_ONLY';
 const error=code=>Object.assign(new Error(code),{code});
@@ -105,6 +106,11 @@ function normalizedCommand(event){
    (event.evidenceRef===undefined||(text(event.evidenceRef,180)&&event.evidenceRef.startsWith('synthetic:'))),'INVALID_TASK_COMMAND');
   return {...base,taskId:event.taskId,...(event.evidenceRef!==undefined?{evidenceRef:event.evidenceRef}:{})};
  }
+ if(event.type==='revisePoint'&&Object.hasOwn(event,'agreement')){
+  require(keys(event,[...common,'pointId','agreement'])&&text(event.pointId,80)&&isObject(event.agreement)&&
+   Object.keys(event.agreement).length<=5&&Buffer.byteLength(canonical(event.agreement))<=1024,'INVALID_POINT_COMMAND');
+  return {...base,pointId:event.pointId,agreement:JSON.parse(canonical(event.agreement))};
+ }
  if(event.type==='revisePoint'){
   require(keys(event,[...common,'pointId','parameter'])&&['WASH-01','WASH-02'].includes(event.pointId),'INVALID_POINT_COMMAND');
   return {...base,pointId:event.pointId,parameter:normalizedParameter(event.parameter)};
@@ -165,6 +171,26 @@ async function readAccepted(db,{orderId,estimateId,acceptedRevision},spec,actor)
   version:{estimateId,revision:acceptedRevision,snapshot:{sourceLeadId:r.source_lead_id,lines}},
   points:spec.points.map(p=>({...p,revision:1,parameter:confirmedParameter(p.parameter,actor,at)})),mapping:spec.mapping}};
 }
+async function readAcceptedEstimatePlan(db,{orderId,estimateId,acceptedRevision}){
+ const r=(await db.query(`SELECT e.id,e.source_lead_id,e.status,e.revision,e.accepted_at,e.accepted_revision,e.work_order_id,
+  to_jsonb(e)->'calculation_batches' calculation_batches,o.lead_id,o.status order_status,v.snapshot
+  FROM public.mvp_estimates e JOIN public.mvp_orders o ON o.id=e.work_order_id
+  JOIN public.mvp_estimate_versions v ON v.estimate_id=e.id AND v.revision=e.accepted_revision
+  WHERE e.id=$1 AND o.id=$2 AND v.revision=$3 FOR SHARE OF e,o,v`,[estimateId,orderId,acceptedRevision])).rows[0];
+ require(r&&r.status==='accepted'&&r.accepted_at&&r.revision===acceptedRevision&&r.accepted_revision===acceptedRevision&&r.work_order_id===orderId&&
+  r.lead_id===r.source_lead_id&&['open','active'].includes(r.order_status)&&r.snapshot?.sourceLeadId===r.source_lead_id&&
+  Array.isArray(r.snapshot.lines)&&r.snapshot.lines.length>0&&r.snapshot.lines.length<=500&&
+  equal(r.snapshot.calculationBatches??[],r.calculation_batches??[]),'C1B_CANONICAL_ACCEPTED_REVISION_REQUIRED');
+ const current=(await db.query(`SELECT line_key,position,kind,description,quantity,unit,unit_price_amd,price_source,calculation_context,service_id,action_code,service_snapshot,estimate_revision
+ FROM public.mvp_estimate_lines WHERE estimate_id=$1 AND archived_at IS NULL ORDER BY position FOR SHARE`,[estimateId])).rows;
+ require(current.length===r.snapshot.lines.length&&current.every(l=>l.estimate_revision===acceptedRevision)&&
+  new Set(r.snapshot.lines.map(l=>l.lineKey)).size===r.snapshot.lines.length,'C1B_CANONICAL_LINES_MISMATCH');
+ const byKey=new Map(current.map(l=>[l.line_key,{...comparableLine({lineKey:l.line_key,position:l.position,kind:l.kind,description:l.description,quantity:l.quantity,unit:l.unit,calculation:l.calculation_context,
+ serviceId:l.service_id,actionCode:l.action_code,serviceSnapshot:l.service_snapshot}),unitPriceAMD:l.unit_price_amd===null?null:String(l.unit_price_amd),priceSource:l.price_source}]));
+ for(const l of r.snapshot.lines)require(byKey.has(l.lineKey)&&equal({...comparableLine(l),unitPriceAMD:l.unitPriceAMD===null?null:String(l.unitPriceAMD),priceSource:l.priceSource},byKey.get(l.lineKey)),'C1B_CANONICAL_LINES_MISMATCH');
+ return {rawDigest:c1Digest(r.snapshot),source:{estimate:{id:estimateId,sourceLeadId:r.source_lead_id,status:r.status,revision:acceptedRevision,acceptedRevision,workOrderId:orderId},
+  lines:r.snapshot.lines,calculationBatches:r.snapshot.calculationBatches??[]}};
+}
 function normalizedIdentity(i){
  require(keys(i,['orderId','estimateId','acceptedRevision'])&&uuid(i.orderId)&&uuid(i.estimateId)&&
   Number.isInteger(i.acceptedRevision)&&i.acceptedRevision>0,'C1B_IDENTITY_REQUIRED');
@@ -181,13 +207,15 @@ function validateState(header,row){
    text(h.reason,300)&&Number.isFinite(Date.parse(h.at))):!Object.hasOwn(s,'history')&&row.format_version===2)&&Array.isArray(s.tasks)&&isObject(s.points)&&isObject(s.fronts),
   'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
  try{
-  const base=projectPilot(s.source,s.template);
+  const plan=s.template.id===ESTIMATE_EXECUTION_TEMPLATE.id;
+  const base=plan?projectEstimateExecution(s.source):projectPilot(s.source,s.template);
+  if(plan)require(equal(s.template,base.template)&&equal(s.areas,base.areas)&&equal(Object.keys(s.approvals).sort(),Object.keys(base.approvals).sort())&&Object.values(s.approvals).every(a=>equal({...a,decision:null},base.approvals[a.id])),'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
   require(equal(s.tasks.map(taskShape),base.tasks.map(taskShape))&&equal(s.stages,base.stages)&&
    equal(s.omitted,base.omitted)&&equal(s.metrics,base.metrics)&&
    equal(Object.keys(s.points).sort(),Object.keys(base.points).sort())&&
    equal(Object.keys(s.fronts).sort(),Object.keys(base.fronts).sort())&&
    s.tasks.every(t=>['PENDING','DONE','RECHECK_REQUIRED','CANCELLED'].includes(t.status))&&
-   Object.values(s.fronts).every(f=>keys(f.conditions,Object.keys(conditionsFor(s.template)))&&
+   Object.values(s.fronts).every(f=>keys(f.conditions,Object.keys(plan?C1E_CONDITIONS:conditionsFor(s.template)))&&
     Object.values(f.conditions).every(c=>['READY','UNKNOWN','NOT_READY'].includes(c.state))),
    'C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');
  }catch{throw error('C1B_CORRUPT_OR_UNSUPPORTED_SNAPSHOT');}
@@ -295,6 +323,27 @@ export function createC1BStore({pool,actor,fault=async()=>{},format=FORMAT}){
     await fault('after-receipt',db);return readRevision(db,h,0);
    });
   },
+  async generateEstimatePlan({key,identity}){
+   require(uuid(key)&&format===2,'C1E_FORMAT_REQUIRED');
+   const i=normalizedIdentity(identity),digest=c1Digest({action:'generateEstimatePlan',identity:i,template:ESTIMATE_EXECUTION_TEMPLATE,actor});
+   return transact(async db=>{
+    const replay=await receipt(db,key,digest);if(replay)return replay;
+    const {rawDigest,source}=await readAcceptedEstimatePlan(db,i);
+    const initial=projectEstimateExecution(source);
+    const inserted=(await db.query(`INSERT INTO public.mvp_checklist_c1_runs(order_id,estimate_id,accepted_revision,format_version,
+     accepted_snapshot_sha256,projection_sha256,template_sha256,generation_sha256) VALUES($1,$2,$3,2,$4,$5,$6,$7)
+     ON CONFLICT(order_id,estimate_id,accepted_revision) DO NOTHING RETURNING *`,
+     [i.orderId,i.estimateId,i.acceptedRevision,rawDigest,c1Digest(initial.source),c1Digest(initial.template),digest])).rows[0];
+    const h=inserted??(await db.query(`SELECT * FROM public.mvp_checklist_c1_runs WHERE order_id=$1 AND estimate_id=$2 AND accepted_revision=$3 FOR UPDATE`,
+     [i.orderId,i.estimateId,i.acceptedRevision])).rows[0];
+    require(h,'C1B_RUN_NOT_FOUND');
+    const prior=await receipt(db,key,digest);if(prior)return prior;
+    require(h.generation_sha256===digest&&h.accepted_snapshot_sha256===rawDigest&&h.template_sha256===c1Digest(initial.template),'C1B_GENERATION_CONTEXT_CONFLICT');
+    if(inserted){await fault('after-header',db);await append(db,{key,header:h,revision:0,parent:null,digest,run:initial});}
+    else await append(db,{key,header:h,revision:null,parent:0,digest,run:null});
+    await fault('after-receipt',db);return readRevision(db,h,0);
+   });
+  },
   async command({key,runId,event}){
    require(uuid(key)&&uuid(runId),'C1B_REQUEST_AND_RUN_REQUIRED');
    runId=runId.toLowerCase();
@@ -309,9 +358,10 @@ export function createC1BStore({pool,actor,fault=async()=>{},format=FORMAT}){
      require(current.revision<MAX_REVISION,'C1B_PILOT_BOUND');
     }else require(current.revision<C1D_MAX_REVISION,'C1D_RESOURCE_BOUND');
     const at=await now(db),modelEvent={...cmd,actor,at,
-     ...(cmd.type==='revisePoint'?{parameter:confirmedParameter(cmd.parameter,actor,at)}:{})};
+     ...(cmd.type==='revisePoint'&&cmd.parameter!==undefined?{parameter:confirmedParameter(cmd.parameter,actor,at)}:{})};
     // Unchanged C1-A model produces exactly one event if given empty history.
-    const next=evolvePilot(h.format_version===2?{...current.run,history:[]}:current.run,modelEvent);
+    const currentRun=h.format_version===2?{...current.run,history:[]}:current.run;
+    const next=currentRun.template.id===ESTIMATE_EXECUTION_TEMPLATE.id?evolveEstimateExecution(currentRun,modelEvent):evolvePilot(currentRun,modelEvent);
     await append(db,{key,header:h,revision:next.revision,parent:current.revision,digest,run:next});
     await fault('after-receipt',db);
     return readRevision(db,h,next.revision);

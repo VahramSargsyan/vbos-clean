@@ -3138,6 +3138,7 @@ function orderDetails(x){
   '<p class="entity-detail-meta">Статус: '+esc(label[x.status]||x.status||'Не указан')+'</p>'+
   (!googleOwned&&x.lead_id?'<button type="button" class="primary wide-button" data-order-estimate-plan="'+esc(x.id)+'">План работ и материалов</button>'+(typeof orderEstimatePlan!=='undefined'&&orderEstimatePlan.id===x.id?estimatePlanPanel(orderEstimatePlan):''):'')+
   (data?.checklistPilotOrderIds?.includes(x.id)?'<div data-c1-order="'+esc(x.id)+'"></div>':'')+
+  (data?.checklistEstimateOrderIds?.includes(x.id)?'<div data-c1-estimate-order="'+esc(x.id)+'"></div>':'')+
   (x.planned_on?'<p class="entity-detail-meta">Плановая дата: '+esc(short(x.planned_on))+'</p>':'')+
   (x.notes?'<h2>Примечания</h2><p class="client-detail-notes">'+esc(x.notes)+'</p>':'')+
   (['open','active'].includes(x.status)?'<div class="actions order-capacity-action"><button type="button" class="primary" data-workorder-capacity="'+esc(x.id)+'">📅 Найти место</button><p class="muted small">Подобрать даты выполнения через Capacity; сам заказ при этом не меняется.</p></div>':'')+
@@ -3830,6 +3831,8 @@ function render(){
  if(tab!=='crm'){estimateWorkspaceOpen=false;if(crmDetailId){crmDetailId=null;crmReminderEditorLeadId=null;}}
  $('#tabs').querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  $('#content').innerHTML=tab==='today'?todayView():tab==='myWork'?myWorkView():tab==='schedule'?scheduleView():tab==='crm'?crmView():tab==='knowledge'?knowledgeView():tab==='estimator'?estimatorView():tab==='clients'?clientsView():tab==='objects'?objectsView():tab==='orders'?ordersView():tab==='workers'?workersView():tab==='masters'?ms1View():tab==='serviceReference'?serviceReferenceView():tab==='historyOrders'?historyOrdersView():tab==='historyCrm'?historyCrmView():tab==='history'?historyView():tab==='catalog'?catalogView():tab==='engineering'?engineeringView():tab==='finance'||tab==='capital'?financeCapitalView(tab):tab==='analytics'?'<div id="analyticsA1Mount"><h1>Аналитика</h1><p class="muted">Загружаю…</p></div>':reportView();
+ const executionMount=document.querySelector('#content [data-c1-estimate-order]');
+ if(executionMount)void import('/checklist-estimate-execution-view.mjs').then(m=>{if(executionMount.isConnected)m.mountEstimateChecklist(executionMount,api);}).catch(()=>{if(executionMount.isConnected)executionMount.textContent='Чек-лист TEST не загружен.';});
  const checklistMount=document.querySelector('#content [data-c1-order]');
  if(checklistMount)void import('./checklist-c1c-view.mjs').then(m=>{checklistModule=m;if(checklistMount.isConnected)m.mount(checklistMount,api);}).catch(()=>{if(checklistMount.isConnected)checklistMount.textContent='Ход работ не загружен. Открой заказ повторно.';});
  if(tab==='estimator'&&estimatorSubtab==='cards')mountEstimatorBridgeDialog();
