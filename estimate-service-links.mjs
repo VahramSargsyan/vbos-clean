@@ -115,7 +115,13 @@ export function validateCalculationBatches(lines,batches,previous,E){
   if(!keys.includes(c.cardKey))bad(E,'Карточка позиции отсутствует в исходном snapshot.');
  }
  const old=new Map((previous||[]).map(x=>[x.id,x]));
- for(const b of batches)if(old.has(b.id)&&!same(old.get(b.id),b,E))bad(E,'Исторические параметры расчёта неизменяемы.',409);
+ for(const b of batches)if(old.has(b.id)){
+  const prior=old.get(b.id);
+  // Each input snapshot is already depth-bounded. Compare envelope and input
+  // separately so the wrapper does not add one spurious nesting level on edit.
+  if(!same({...prior,inputSnapshot:null},{...b,inputSnapshot:null},E)||!same(prior.inputSnapshot,b.inputSnapshot,E))
+   bad(E,'Исторические параметры расчёта неизменяемы.',409);
+ }
 }
 async function serviceTx(db,source,id,rule,E){
  const current=source==='CLEAN';

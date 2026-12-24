@@ -182,7 +182,12 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
   await directView.click();await p5.locator('[data-saved-estimate-overview]').waitFor();
   assert.match(await p5.locator('[data-saved-estimate-overview]').innerText(),/Версия 2/);
   assert.equal(await p5.locator('[data-plumbing-wizard]').count(),0);
+  await p5.click('[data-estimate-plan]');await p5.locator('[data-estimate-work-plan]').waitFor();
+  assert.equal(await p5.locator('[data-plan-room="room-bath"]').count(),1);
+  assert.equal(await p5.locator('[data-plan-room="shared"]').count(),1);
+  assert.match(await p5.locator('[data-estimate-work-plan]').innerText(),/Предварительно из сохранённого черновика/);
   await layout(p5);await fifth.c.close();
+  console.log('DRAFT_PLAN_FROM_SAVED_ROOM_SNAPSHOT_PASS');
   console.log('LEAD_DIRECT_SAVED_ESTIMATE_OPEN_390_PASS');
   const oneLead=(await q("INSERT INTO public.mvp_leads(request_key,title) VALUES($1,'Direct plain synthetic') RETURNING id",[randomUUID()]))[0].id;
   const sixth=await open(390),p6=sixth.p;
@@ -197,6 +202,27 @@ export async function qualifyRoomGrouping({db,q,request,base,migration}){
   const retry=p6.waitForResponse(r=>r.url().endsWith('/api/estimates/save'));await p6.click('#estimateDraftEditor button[type="submit"]');assert.equal((await retry).status(),200);
   const retried=(await request('/api/estimates?leadId='+oneLead)).body;assert.equal(retried.lines.length,stagedCount);assert.equal(retried.estimate.revision,2);
   await sixth.c.close();console.log('ONE_CLICK_PLAIN_CREATE_REJECTION_RETRY_NO_DUPLICATES_PASS');
+  // Create an accepted order through the existing handoff, only in disposable PG.
+  const person=(await q("INSERT INTO public.mvp_clients(request_key,name) VALUES($1,'C1 synthetic customer') RETURNING id",[randomUUID()]))[0].id;
+  const object=(await q("INSERT INTO public.mvp_objects(request_key,client_id,name) VALUES($1,$2,'C1 synthetic object') RETURNING id",[randomUUID(),person]))[0].id;
+  await db.query("INSERT INTO public.mvp_crm_lead_client_links(lead_id,client_id,object_id,request_key) VALUES($1,$2,$3,$4)",[insLead,person,object,randomUUID()]);
+  await db.query("UPDATE public.mvp_leads SET status='won' WHERE id=$1",[insLead]);
+  // Synthetic price completion only; source calculation snapshots and quantities remain identical.
+  const acceptedCandidate=(await request('/api/estimates?leadId='+insLead)).body;
+  const completed=await request('/api/estimates/save',{type:'estimate_save',payload:{requestKey:randomUUID(),estimateId:acceptedCandidate.estimate.id,revision:acceptedCandidate.estimate.revision,title:acceptedCandidate.estimate.title,notes:acceptedCandidate.estimate.notes||'',calculationBatches:acceptedCandidate.calculationBatches,lines:acceptedCandidate.lines.map(l=>({...l,unitPriceAMD:l.unitPriceAMD??'1'}))}});
+  assert.equal(completed.status,200,completed.body.error);
+  const handoff=await request('/api/action',{type:'estimate_accept_handoff',payload:{requestKey:randomUUID(),estimateId:acceptedCandidate.estimate.id,revision:completed.body.item.revision,objectId:object,confirm:'ACCEPT_AND_CREATE_OPEN_ORDER'}});
+  assert.equal(handoff.status,200,handoff.body.error);
+  const seventh=await open(375),p7=seventh.p;
+  await p7.click('#menuToggle');await p7.click('[data-tab="orders"]');
+  await p7.locator('[data-record-id="'+handoff.body.orderId+'"]').click();
+  await p7.locator('[data-order-estimate-plan="'+handoff.body.orderId+'"]').click();
+  await p7.locator('[data-estimate-work-plan]').waitFor();
+  assert.match(await p7.locator('[data-estimate-work-plan]').innerText(),/Из согласованной сметы/);
+  assert.equal(await p7.locator('[data-plan-room="room-bath"]').count(),1);
+  assert.equal(await p7.locator('[data-plan-room="shared"]').count(),1);
+  await layout(p7);await seventh.c.close();console.log('ACCEPTED_ESTIMATE_TO_NATIVE_ORDER_ROOM_PLAN_READ_ONLY_PASS');
+
   console.log('MAGISTRAL_INSULATION_FOUR_SYSTEMS_BROWSER_POSTGRES_SAVE_TEMPLATE_REOPEN_PASS');
   assert.deepEqual(errors,[]);
   console.log('ROOM_GROUPING_COMBINED_MAINS_POOLED_PG_SAVE_AND_STALE_TEMPLATE_DENY_PASS');

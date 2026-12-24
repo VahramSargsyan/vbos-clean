@@ -118,3 +118,15 @@ test('combined snapshot accepts the same custom card UUID independent of hex cas
   assert.throws(()=>validateCalculationBatches(normalized.map(l=>({...l,calculation:{...l.calculation,cardKey:other}})),batches,[],E),/Исходная строка комбинированного расчёта не совпадает/);
  }
 });
+
+test('historical calculation envelope adds no false depth rejection; immutable snapshot still enforced',()=>{
+ // validateCalculationBatches compares already-normalized envelopes; a room
+ // snapshot with an 8-deep input is legal, including its ninth envelope level.
+ const {batch,line}=fixture();
+ batch.inputSnapshot.roomFixture={a:{b:{c:{d:{e:{f:{g:'value'}}}}}}};
+ const batches=normalizeCalculationBatches([batch],opts);
+ const original=structuredClone(batches);
+ assert.doesNotThrow(()=>validateCalculationBatches([line],batches,original,E));
+ const tampered=structuredClone(batches);tampered[0].inputSnapshot.roomFixture.a.b.c.d.e.f.g='changed';
+ assert.throws(()=>validateCalculationBatches([line],tampered,original,E),/Исторические параметры расчёта неизменяемы/);
+});

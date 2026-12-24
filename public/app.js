@@ -1121,13 +1121,19 @@ function plumbingCaptureConfig(){
   if(plumbingWizard.heatSelection)plumbingWizard.heatSelection.routes=Object.values(plumbingWizard.heatConfig.routes).some(r=>Object.values(r).some(v=>String(v).trim()!==''&&Number(String(v).replace(',','.'))!==0));
  }
 }
+let estimatePlanModule=null,orderEstimatePlan={id:null,loading:false,result:null,error:''};
+function estimatePlanPanel(state){
+ if(state?.loading)return '<p role="status">Загружаю план работ…</p>';
+ if(state?.error)return '<p class="error" role="alert">'+esc(state.error)+'</p>';
+ return state?.result&&estimatePlanModule?estimatePlanModule.estimatePlanMarkup(state.result):'';
+}
 function savedEstimateOverview(lead){
  const r=estimateUI.result,est=r?.estimate;
  if(!estimateUI.loaded||estimateUI.loading||estimateUI.error)return '';
  const totals=r.totals;
  const group=(kind,title)=>{const rows=(r.lines||[]).filter(x=>x.kind===kind);return '<details class="card"><summary>'+title+' · '+rows.length+' поз.</summary>'+rows.map(x=>'<div class="record"><strong>'+esc(x.description)+'</strong><p class="muted small">'+esc(x.quantity)+' '+esc(x.unit)+' × '+estimateAMD(x.unitPriceAMD)+' = '+estimateAMD(x.lineTotalAMD)+'</p></div>').join('')+'</details>';};
  return '<section class="card" data-saved-estimate-overview><h2>Смета · '+esc(lead.title)+'</h2>'+
- (est?'<p class="muted small">Версия '+esc(est.revision)+' · '+esc(est.status==='accepted'?'Согласована':'Черновик')+'</p><div class="summary"><div class="card"><span>Работы</span><strong>'+estimateAMD(totals.laborKnownAMD)+'</strong></div><div class="card"><span>Материалы</span><strong>'+estimateAMD(totals.materialsKnownAMD)+'</strong></div><div class="card"><span>Известный итог</span><strong>'+estimateAMD(totals.knownTotalAMD)+'</strong></div></div><p>Позиций: '+totals.lineCount+' · Без цены: '+totals.unpricedCount+'</p>'+group('WORK','Работы')+group('MATERIAL','Материалы'):'<p>Смета ещё не создана.</p>')+
+ (est?'<p class="muted small">Версия '+esc(est.revision)+' · '+esc(est.status==='accepted'?'Согласована':'Черновик')+'</p><div class="summary"><div class="card"><span>Работы</span><strong>'+estimateAMD(totals.laborKnownAMD)+'</strong></div><div class="card"><span>Материалы</span><strong>'+estimateAMD(totals.materialsKnownAMD)+'</strong></div><div class="card"><span>Известный итог</span><strong>'+estimateAMD(totals.knownTotalAMD)+'</strong></div></div><p>Позиций: '+totals.lineCount+' · Без цены: '+totals.unpricedCount+'</p>'+'<button type="button" data-estimate-plan>План работ и материалов</button>'+estimatePlanPanel(estimateUI.readOnlyPlan)+group('WORK','Работы')+group('MATERIAL','Материалы'):'<p>Смета ещё не создана.</p>')+
  ((!est&&lead.status!=='lost'||est?.status==='draft')?'<button type="button" class="primary" data-estimate-start-calculation>'+(est?'Добавить расчёт':'Рассчитать смету')+'</button>':'')+'</section>';
 }
 function plumbingWorkspace(lead){
@@ -1926,7 +1932,7 @@ async function loadLeadEstimate(){
  try{
   const result=await api('/api/estimates?leadId='+encodeURIComponent(id));
   if(estimateUI.leadId!==id)return;
-  estimateUI.result=result;estimateUI.loaded=true;
+  estimateUI.result=result;estimateUI.loaded=true;estimateUI.readOnlyPlan=null;
   estimateUI.editor=result.estimate?{
    title:result.estimate.title,notes:result.estimate.notes||'',calculationBatches:result.calculationBatches||[],
    lines:(result.lines||[]).map(x=>({lineKey:x.lineKey,kind:x.kind,description:x.description,
@@ -3130,6 +3136,7 @@ function orderDetails(x){
   '<div class="actions"><button type="button" class="compact" data-order-open-object="'+esc(x.object_id)+'">Открыть объект</button>'+
   (clientId?'<button type="button" class="compact" data-object-client-open="'+esc(clientId)+'">Открыть клиента</button>':'')+'</div>'+
   '<p class="entity-detail-meta">Статус: '+esc(label[x.status]||x.status||'Не указан')+'</p>'+
+  (!googleOwned&&x.lead_id?'<button type="button" class="primary wide-button" data-order-estimate-plan="'+esc(x.id)+'">План работ и материалов</button>'+(typeof orderEstimatePlan!=='undefined'&&orderEstimatePlan.id===x.id?estimatePlanPanel(orderEstimatePlan):''):'')+
   (data?.checklistPilotOrderIds?.includes(x.id)?'<div data-c1-order="'+esc(x.id)+'"></div>':'')+
   (x.planned_on?'<p class="entity-detail-meta">Плановая дата: '+esc(short(x.planned_on))+'</p>':'')+
   (x.notes?'<h2>Примечания</h2><p class="client-detail-notes">'+esc(x.notes)+'</p>':'')+
@@ -4962,6 +4969,29 @@ $('#content').addEventListener('click',async e=>{
    message(direct?'Сохраняю смету…':'Позиции добавлены в редактор. Проверь суммы и нажми «Сохранить изменения сметы».');
    if(direct)await savePreparedEstimateDirect();else $('#estimateDraftEditor')?.scrollIntoView({block:'start',behavior:'smooth'});
   }catch(err){plumbingShowStepError(err);}
+  return;
+ }
+ if(e.target.closest('button[data-estimate-plan]')){
+  const state=estimateUI,source=state.result;if(!source?.estimate)return;
+  state.readOnlyPlan={loading:true};render();
+  try{
+   estimatePlanModule??=await import('/checklist-estimate-plan.mjs');
+   if(estimateUI!==state||state.result!==source)return;
+   state.readOnlyPlan={result:estimatePlanModule.projectEstimatePlan(source)};
+  }catch(error){if(estimateUI===state)state.readOnlyPlan={error:error.message};}
+  if(estimateUI===state){render();$('[data-estimate-work-plan]')?.scrollIntoView({block:'start',behavior:'smooth'});}return;
+ }
+ const orderPlanButton=e.target.closest('button[data-order-estimate-plan]');
+ if(orderPlanButton){
+  const id=orderPlanButton.dataset.orderEstimatePlan,order=ids('orders',id)||catalog.items.find(x=>x.id===id)||objectOrdersCard.items.find(x=>x.id===id);
+  if(!order?.lead_id||orderDetailId!==id)return;
+  const state={id,loading:true,result:null,error:''};orderEstimatePlan=state;render();
+  try{
+   const [mod,result]=await Promise.all([import('/checklist-estimate-plan.mjs'),api('/api/estimates?leadId='+encodeURIComponent(order.lead_id))]);
+   if(orderEstimatePlan!==state||orderDetailId!==id)return;
+   estimatePlanModule=mod;state.result=mod.projectEstimatePlan(result,{orderId:id});
+  }catch(error){state.error=error.message;}
+  finally{state.loading=false;if(orderEstimatePlan===state&&orderDetailId===id){render();$('[data-estimate-work-plan]')?.scrollIntoView({block:'start',behavior:'smooth'});}}
   return;
  }
  if(e.target.closest('button[data-estimate-start-calculation]')){estimateUI.savedView=false;plumbingDraftPanelOpen=false;render();plumbingScrollToActiveStep();return;}
