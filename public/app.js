@@ -3129,6 +3129,7 @@ function orderDetails(x){
   '<p class="entity-detail-meta">Статус: '+esc(label[x.status]||x.status||'Не указан')+'</p>'+
   (archived?'<p class="tag">Архив старого VBOS. История и исходный статус сохранены.</p><button type="button" data-legacy-order-restore="'+esc(x.id)+'">Вернуть из архива</button>':isArchiveEligibleLegacyOrder(x)?'<button type="button" data-legacy-order-archive="'+esc(x.id)+'">В архив старых заказов</button>':'')+
   (data?.checklistPilotOrderIds?.includes(x.id)?'<div data-c1-order="'+esc(x.id)+'"></div>':'')+
+  (data?.checklistRealPilotOrderIds?.includes(x.id)?'<div data-c1-estimate-order="'+esc(x.id)+'"></div>':'')+
   (x.planned_on?'<p class="entity-detail-meta">Плановая дата: '+esc(short(x.planned_on))+'</p>':'')+
   (x.notes?'<h2>Примечания</h2><p class="client-detail-notes">'+esc(x.notes)+'</p>':'')+
   (operational?'<div class="actions order-capacity-action"><button type="button" class="primary" data-workorder-capacity="'+esc(x.id)+'">📅 Найти место</button><p class="muted small">Подобрать даты выполнения через Capacity; сам заказ при этом не меняется.</p></div>':'')+
@@ -3830,6 +3831,11 @@ function render(){
  $('#tabs').querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  for(const group of $('#content').querySelectorAll('[data-lead-status-group],[data-lead-order-recovery]'))crmLeadGroupOpen[group.dataset.leadStatusGroup||'recovery']=group.open;
  $('#content').innerHTML=tab==='today'?todayView():tab==='myWork'?myWorkView():tab==='schedule'?scheduleView():tab==='crm'?crmView():tab==='knowledge'?knowledgeView():tab==='estimator'?estimatorView():tab==='clients'?clientsView():tab==='objects'?objectsView():tab==='orders'?ordersView():tab==='workers'?workersView():tab==='masters'?ms1View():tab==='serviceReference'?serviceReferenceView():tab==='historyOrders'?historyOrdersView():tab==='historyCrm'?historyCrmView():tab==='history'?historyView():tab==='catalog'?catalogView():tab==='engineering'?engineeringView():tab==='finance'||tab==='capital'?financeCapitalView(tab):tab==='analytics'?'<div id="analyticsA1Mount"><h1>Аналитика</h1><p class="muted">Загружаю…</p></div>':reportView();
+ const realChecklistMount=document.querySelector('#content [data-c1-estimate-order]');
+ if(realChecklistMount){
+  if(!document.querySelector('link[data-c1-pilot-css]')){const css=document.createElement('link');css.rel='stylesheet';css.href='/checklist-c1c.css';css.dataset.c1PilotCss='';document.head.appendChild(css);}
+  void Promise.all([import('./checklist-estimate-execution-view.mjs'),import('./checklist-c1-daily-model.mjs')]).then(([view,model])=>{if(realChecklistMount.isConnected)view.mountEstimateChecklist(realChecklistMount,api,{dailyTaskState:model.dailyTaskState,dailyMaterials:model.dailyMaterials,live:true});}).catch(()=>{if(realChecklistMount.isConnected)realChecklistMount.textContent='Чек-лист не загружен. Открой заказ повторно.';});
+ }
  const checklistMount=document.querySelector('#content [data-c1-order]');
  if(checklistMount)void import('./checklist-c1c-view.mjs').then(m=>{checklistModule=m;if(checklistMount.isConnected)m.mount(checklistMount,api);}).catch(()=>{if(checklistMount.isConnected)checklistMount.textContent='Ход работ не загружен. Открой заказ повторно.';});
  if(tab==='estimator'&&estimatorSubtab==='cards')mountEstimatorBridgeDialog();

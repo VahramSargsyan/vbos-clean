@@ -12,18 +12,19 @@ const workName=t=>t.title.split(' · ')[0]+(t.approvalIds?.length>1?' × '+t.app
 const row=(left,right,extra='')=>'<div class="c1-line">'+left+right+'</div>'+extra;
 const titleCheck=(title,input,sub='')=>'<label class="c1-row-label">'+input+'<span>'+esc(title)+(sub?'<small>'+esc(sub)+'</small>':'')+'</span></label>';
 function materials(a){return '<details class="c1-box" data-keep="materials:'+esc(a.id)+'"><summary>Материалы <small>'+a.materials.length+' поз.</small></summary>'+a.materials.map(m=>'<div class="c1-material"><span>'+esc(m.name)+'</span><b>'+esc(q(m.quantity))+' '+esc(m.unit)+'</b></div>').join('')+'</details>';}
-function agreementCard(a){
- const v=a.decision?.value??{},sp=a.kind==='SCOPE',sop=!a.decision||v.mode==='SOP';
+function agreementCard(a,live=false){
+ const v=a.decision?.value??{},sp=a.kind==='SCOPE',sop=!live&&(!a.decision||v.mode==='SOP');
  const input=(k,label)=>'<label>'+label+'<input name="'+k+'" type="number" min="0" max="10000" step="0.1" value="'+esc(v[k]??'')+'"></label>';
  return '<form class="c1-box c1-form" data-execution-agreement="'+esc(a.id)+'"><h3>'+esc(a.title)+'</h3>'+
  (sp?'<label>Согласованная трасса / объём<textarea name="note" maxlength="240">'+esc(v.note??'')+'</textarea></label>':
- '<label class="c1-row-label"><input type="checkbox" name="sop"'+(sop?' checked':'')+'><span>Оставить по SOP <small>Тестовый стандарт</small></span></label><div data-custom-dimensions'+(sop?' hidden':'')+'>'+
+ (live?'<p class="c1-note">Подтверди фактическую привязку; автоматическая норма не проверена.</p>':'<label class="c1-row-label"><input type="checkbox" name="sop"'+(sop?' checked':'')+'><span>Оставить по SOP <small>Тестовый стандарт</small></span></label>')+'<div data-custom-dimensions'+(sop?' hidden':'')+'>'+
  '<label>От какой стены?<select name="side"><option value="">Выбери сторону</option><option value="left"'+(v.side==='left'?' selected':'')+'>Слева</option><option value="right"'+(v.side==='right'?' selected':'')+'>Справа</option></select></label>'+
  input('offsetCm','Расстояние, см')+(a.requiredFields.water?input('waterHeightCm','Высота воды, см'):'')+(a.requiredFields.sewer?input('sewerHeightCm','Высота канализации, см'):'')+'<p class="c1-note">Высоты от чистового пола. Смотрим на стену монтажа.</p></div>')+
  '<button type="submit" class="primary c1-wide">Согласовать</button></form>';
 }
-export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials}){
+export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials,live=false}){
  const base='/api/checklist-c1/estimate-orders/'+root.dataset.c1EstimateOrder;
+ const displayWork=t=>live?t.title:workName(t);
  let result=null,busy=false,error='',screen='prep',room=null,phase='rough',detail=null,pending=null,selectOpen=true;
  const selected=run=>run.areas.find(a=>a.id===room)??run.areas[0];
  const phasesHtml=()=>'<div class="c1-phase">'+btn('phase','rough','Черновой монтаж',phase==='rough'?'c1-active':'')+btn('phase','finish','Установка приборов',phase==='finish'?'c1-active':'')+'</div>';
@@ -37,7 +38,7 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials})
  };
  const draw=()=>{
   if(!root.isConnected)return;const open=new Set([...root.querySelectorAll('details[data-keep][open]')].map(x=>x.dataset.keep));
-  if(!result){root.innerHTML='<section class="c1-compact"><h2>Чек-лист TEST</h2>'+btn('generate','','Создать из сметы','primary',busy)+'</section>';return;}
+  if(!result){root.innerHTML='<section class="c1-compact"><h2>Чек-лист '+(live?'· пилот':'TEST')+'</h2>'+(error?'<p role="alert" class="c1-error">'+esc(error)+'</p>':'')+btn('generate','','Создать из сметы','primary',busy)+'</section>';return;}
   const run=result.run,a=selected(run);room=a.id;
   const works=run.tasks.filter(t=>t.kind==='WORK'),day=run.day;
   const roomTasks=run.tasks.filter(t=>t.pointId===room&&t.phase===phase);
@@ -46,7 +47,7 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials})
   const pendingSelected=[...new Set(works.filter(t=>day.taskIds.includes(t.id)).flatMap(t=>t.approvalIds))].filter(id=>!run.approvals[id].decision).length;
   const nav='<nav class="c1-tabs" aria-label="Этапы">'+Object.entries(screenNames).map(([key,name])=>btn('screen',key,name,screen===key?'c1-active':'')).join('')+'</nav>';
   const rooms='<div class="c1-room-tabs">'+run.areas.map(a=>btn('room',a.id,a.name,room===a.id?'c1-active':'')).join('')+'</div>';
-  const makeWork=t=>{const s=dailyTaskState(run,t);return '<div data-execution-task="'+esc(t.id)+'" data-execution-status="'+esc(s.state)+'">'+row(titleCheck(workName(t),cb('complete',t.id,s.state==='DONE',!ready(s),'Выполнено: '+workName(t))),btn('task',t.id,s.state==='DONE'?'Открыть':'Начать','c1-start'))+'</div>';};
+  const makeWork=t=>{const s=dailyTaskState(run,t);return '<div data-execution-task="'+esc(t.id)+'" data-execution-status="'+esc(s.state)+'">'+row(titleCheck(displayWork(t),cb('complete',t.id,s.state==='DONE',!ready(s),'Выполнено: '+displayWork(t))),btn('task',t.id,s.state==='DONE'?'Открыть':'Начать','c1-start'))+'</div>';};
   let content='';
   if(detail?.kind==='task'){
    const t=run.tasks.find(x=>x.id===detail.id),s=dailyTaskState(run,t);
@@ -54,15 +55,19 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials})
     '<p class="c1-note">'+(t.quantity?esc(q(t.quantity))+' '+esc(t.unit)+' · ':'')+esc(a.name)+'</p>'+
     (s.state==='DONE'?'<p class="c1-success">✓ Выполнено</p>':s.blockers.length?'<p class="c1-note">'+esc(s.blockers[0])+'</p>':'<p class="c1-success">Готово к выполнению</p>')+
     (t.kind==='WORK'&&!day.taskIds.includes(t.id)&&t.status!=='DONE'?btn('add-task',t.id,'Добавить на сегодня','c1-wide'):'')+
-    (t.code==='evidence'?'<label>Тестовая фотофиксация<input name="taskEvidence" placeholder="Тестовая ссылка"></label>':'')+
+    (t.code==='evidence'?(live?'<label>Ссылка или идентификатор фактического подтверждения<input name="taskEvidence" maxlength="500" placeholder="Фото/видео, акт или запись"></label>':'<label>Тестовая фотофиксация<input name="taskEvidence" placeholder="Тестовая ссылка"></label>'):'')+
     (ready(s)?btn('complete-button',t.id,'Отметить выполнено','primary c1-wide'):'')+
     (s.state==='BLOCKED'&&t.kind==='WORK'?btn('screen','prep','К подготовке','c1-wide'):''));
   }else if(detail?.kind==='agreement'){
-   content=btn('back','','← К согласованию','c1-back')+agreementCard(run.approvals[detail.id]);
+   content=btn('back','','← К согласованию','c1-back')+agreementCard(run.approvals[detail.id],live);
   }else if(screen==='works'){
    content='<div class="c1-context"><button type="button" data-execution-action="screen" data-execution-id="prep" class="c1-link">Сегодня: '+day.taskIds.length+' работ · '+(day.checks.arrival?'готово':'подготовка')+'</button></div>'+
     phasesHtml()+Object.keys(sectionNames).map(k=>{const ts=roomTasks.filter(t=>t.kind==='WORK'&&t.stage===k);return ts.length?section(sectionNames[k],ts.map(makeWork).join('')):'';}).join('')+
     (!roomTasks.some(t=>t.kind==='WORK')?'<p class="c1-note">Для этой фазы работ нет.</p>':'')+materials(a);
+  }else if(screen==='agreement'&&live){
+   content=section('Согласование · '+(allApprovals.length-pendingApprovals)+'/'+allApprovals.length,
+    '<p class="c1-note">Подтверди привязки приборов и объём отдельных работ. Смета и каталог не изменяются.</p>'+
+    run.areas.map(a=>'<h4 class="c1-sublabel">'+esc(a.name)+'</h4>'+a.approvalIds.map(i=>run.approvals[i]).map(x=>row(titleCheck(x.title,cb('open-agreement',x.id,!!x.decision,false,'Согласовано: '+x.title)),btn('agree',x.id,x.decision?'Изменить':'Согласовать','c1-start'))).join('')).join(''));
   }else if(screen==='agreement'){
    content=section('Приборы · '+fixtureApprovals.filter(x=>x.decision).length+'/'+fixtureApprovals.length,
     btn('bulk','',pendingApprovals?'Всё по SOP / по смете':'✓ Всё согласовано','primary c1-wide',pendingApprovals===0)+
@@ -73,7 +78,7 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials})
     const ts=works.filter(t=>t.pointId===a.id&&t.phase===p&&t.status!=='DONE');if(!ts.length)return '';
     const n=ts.filter(t=>day.taskIds.includes(t.id)).length,all=n===ts.length;
     return row('<span>'+esc(p==='rough'?'Черновой монтаж':'Установка')+' <small>'+n+'/'+ts.length+'</small></span>',btn('group',a.id+'|'+p,all?'✓ Выбрано':'Выбрать',all?'c1-active c1-start':'c1-start'))+
-      '<details class="c1-more" data-keep="select:'+esc(a.id+'|'+p)+'"><summary>Отдельные работы</summary>'+ts.map(t=>row(titleCheck((sectionNames[t.stage]??'')+' · '+workName(t),cb('plan-task',t.id,day.taskIds.includes(t.id),false,'На сегодня: '+t.title)),'' )).join('')+'</details>';
+      '<details class="c1-more" data-keep="select:'+esc(a.id+'|'+p)+'"><summary>Отдельные работы</summary>'+ts.map(t=>row(titleCheck((sectionNames[t.stage]??'')+' · '+displayWork(t),cb('plan-task',t.id,day.taskIds.includes(t.id),false,'На сегодня: '+t.title)),'' )).join('')+'</details>';
    }).join('')+'</div>').join('');
    const checked=day.taskIds.length>0,prepLabels={front:'Фронт и доступ готовы',materials:'Материалы собраны',tools:'Инструмент собран'};
    content=section('На сегодня · '+dateLabel(day.date),
@@ -81,7 +86,7 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials})
     '<p class="c1-note">Выбирай нужные помещения и работы один раз. Подготовка общая на весь выбранный объём.</p>')+dailyList(run)+
     section('Подготовка дня',Object.entries(prepLabels).map(([k,label])=>row(titleCheck(label,cb('prep',k,day.checks[k],!checked,label)),
       '' )).join('')+
-    '<details class="c1-more"><summary>Что входит в готовность фронта</summary><p class="c1-note">Доступ, готовое место, отсутствие помех, свет, вода, безопасная работа и подтверждение ответственного. Подтверждай только фактически проверенное.</p></details>'+
+    '<details class="c1-more"><summary>Что входит в готовность фронта</summary><p class="c1-note">Конкретный участок и достаточный объём работы; доступ, готовое место, отсутствие помех, освещение, вода при необходимости, безопасность и подтверждение ответственного. Проверь актуальную письменную договорённость/фото по объёму, срок выхода и перед выездом повторно подтверди готовность. На месте перепроверь условия. Подтверждай только фактически проверенное.</p></details>'+
     row('<span>Согласование <small>'+(!checked?'Выбери работы':pendingSelected?'Нужно согласовать: '+pendingSelected:'Готово для выбранных работ')+'</small></span>',btn('screen','agreement','Открыть','c1-start'))+
     btn('arrival','arrival',day.checks.arrival?'✓ На месте, можно начинать':'На месте, можно начинать','primary c1-wide',!checked||!day.checks.front||!day.checks.materials||!day.checks.tools)+
     (day.checks.arrival?'<p class="c1-success">Подготовка действует для всех выбранных работ.</p>':'')+
@@ -92,7 +97,7 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials})
     const s=dailyTaskState(run,t);return row(titleCheck(t.title,cb('complete',t.id,s.state==='DONE',!ready(s)||t.code==='evidence','Выполнено: '+t.title)),btn('task',t.id,'Открыть','c1-start'));
    }).join('')||'<p class="c1-note">Нет проверок.</p>');
   }
-  root.innerHTML='<section class="c1-compact" data-execution-panel><div class="c1-heading"><h2>Чек-лист <small>TEST</small></h2><span>Работы: '+count+' / '+works.length+'</span></div>'+
+  root.innerHTML='<section class="c1-compact" data-execution-panel><div class="c1-heading"><h2>Чек-лист <small>'+ (live?'Пилот':'TEST') +'</small></h2><span>Работы: '+count+' / '+works.length+'</span></div>'+
    nav+(screen==='works'||screen==='handover'?rooms:'')+(error?'<p role="alert" class="c1-error">'+esc(error)+'</p>':'')+content+
    (run.omitted.length?'<p class="c1-error">Уточни назначение '+run.omitted.length+' работ до сдачи.</p>':'')+'</section>';
   for(const d of root.querySelectorAll('details[data-keep]'))if(d.dataset.keep!=='dayplan')d.open=open.has(d.dataset.keep);
@@ -123,12 +128,12 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials})
   if(k==='bulk'){void send({type:'bulkAgreement',confirm:true});return;}
   if(k==='arrival'){void send({type:'prepare',key:'arrival',value:!result.run.day.checks.arrival});return;}
   if(k==='newday'){void send({type:'newDay',date:root.querySelector('[name=newDay]').value},()=>{selectOpen=true;});return;}
-  if(k==='complete-button'){const proof=root.querySelector('[name=taskEvidence]')?.value.trim();void send({type:'complete',taskId:id,...(proof?{evidenceRef:'synthetic:'+proof}:{})});}
+  if(k==='complete-button'){const proof=root.querySelector('[name=taskEvidence]')?.value.trim();void send({type:'complete',taskId:id,...(proof?{evidenceRef:live?proof:'synthetic:'+proof}:{})});}
  });
  root.addEventListener('submit',ev=>{
   const form=ev.target.closest('[data-execution-agreement]');if(!form)return;ev.preventDefault();if(busy||!result)return;
   const v=Object.fromEntries(new FormData(form)),a=result.run.approvals[form.dataset.executionAgreement];
-  const agreement=a.kind==='SCOPE'?{mode:'SCOPE',note:v.note}:v.sop?{mode:'SOP'}:{mode:'CUSTOM',side:v.side,...Object.fromEntries(['offsetCm','waterHeightCm','sewerHeightCm'].filter(k=>v[k]!==undefined&&v[k]!=='').map(k=>[k,Number(v[k])]))};
+  const agreement=a.kind==='SCOPE'?{mode:'SCOPE',note:v.note}:!live&&v.sop?{mode:'SOP'}:{mode:'CUSTOM',side:v.side,...Object.fromEntries(['offsetCm','waterHeightCm','sewerHeightCm'].filter(k=>v[k]!==undefined&&v[k]!=='').map(k=>[k,Number(v[k])]))};
   void send({type:'revisePoint',pointId:a.id,agreement},()=>{detail=null;});
  });
  root.addEventListener('change',ev=>{

@@ -24,7 +24,7 @@ function cardCount(source,item,area){
 function makeFront(id,point,phase){
  return {id,pointId:point.id,phase,pointRevision:point.revision,sop:C1E_TEMPLATE.sop,conditions:unknownConditions()};
 }
-export function projectEstimateExecution(source){
+export function projectEstimateExecution(source,{manualPilot=false}={}){
  const input=copy(source),estimate=input.estimate;
  const plan=projectEstimatePlan(input,{orderId:estimate?.workOrderId});
  need(plan.status==='accepted'&&plan.orderId&&estimate.acceptedRevision===estimate.revision,'ACCEPTED_REVISION_AND_ORDER_REQUIRED');
@@ -34,12 +34,14 @@ export function projectEstimateExecution(source){
   const areaId='area-'+i;
   const p={id:areaId,room:area.name,fixture:area.name,revision:1,parameter:copy(emptyParameter)};
   points[areaId]=p;
-  const areaState={id:areaId,roomId:area.id,name:area.name,materials:area.materials,approvalIds:[]};
+  const pendingMains=manualPilot&&area.id==='unassigned'&&area.work.every(w=>w.source==='SPECIAL:MAGISTRAL'&&['Вода','Канализация','Отопление'].includes(w.system));
+  if(pendingMains){p.room='Общие магистрали';p.fixture=p.room;}
+  const areaState={id:areaId,roomId:area.id,name:pendingMains?p.room:area.name,materials:area.materials,approvalIds:[]};
   areaRefs.push(areaState);
   const seen=new Map();
   for(const work of area.work){
    const original=input.lines.find(l=>l.lineKey===work.lineKey);
-   if(area.id==='unassigned'||work.system==='Уточнить назначение'){omitted.push({lineKey:work.lineKey,reason:'Не определён фронт работы'});continue;}
+   if((area.id==='unassigned'&&!pendingMains)||work.system==='Уточнить назначение'){omitted.push({lineKey:work.lineKey,reason:'Не определён фронт работы'});continue;}
    // Different saved batches deliberately remain distinguishable. Repeated
    // point count is read from room inputs, never inferred from water quantity.
    const fixture=isFixture(work);
@@ -51,13 +53,14 @@ export function projectEstimateExecution(source){
     const ids=[];
     for(let n=1;n<=count;n++){
      const aid=areaId+'-agreement-'+(areaState.approvalIds.length+1);
-     approvals[aid]={id:aid,areaId,kind:fixture?'FIXTURE':'SCOPE',title:work.name.split(' · ')[0]+(count>1?' №'+n:''),ordinal:n,count,requiredFields:{...requiredFields},decision:null};
+     approvals[aid]={id:aid,areaId,kind:fixture?'FIXTURE':'SCOPE',title:(fixture?work.name.split(' · ')[0]:manualPilot?work.name:work.name.split(' · ')[0])+(count>1?' №'+n:''),ordinal:n,count,requiredFields:{...requiredFields},decision:null,...(manualPilot?{manualBinding:!work.verifiedService,scopeRequiresNote:!fixture}: {})};
      areaState.approvalIds.push(aid);ids.push(aid);
     }
     seen.set(key,ids);
    }
    const ids=seen.get(key);if(!ids)continue;
    for(const aid of ids){
+    if(manualPilot&&!work.verifiedService)approvals[aid].manualBinding=true;
     if(work.sourceAction==='WATER')approvals[aid].requiredFields.water=true;
     if(work.sourceAction==='SEWER')approvals[aid].requiredFields.sewer=true;
    }
@@ -104,7 +107,7 @@ export function validatePlanAgreement(a,point){
  if(a.mode==='SOP'){
   // A test confirmation is explicit, never labelled a verified fixture SOP.
   // Production still needs a canonical fixture-to-SOP binding.
-  need(keys.length===1,'INVALID_PLAN_AGREEMENT');
+  need(keys.length===1&&!point.manualBinding,'INVALID_PLAN_AGREEMENT');
   return {mode:'SOP'};
  }
  need(a.mode==='CUSTOM'&&keys.every(k=>['mode','side','offsetCm','waterHeightCm','sewerHeightCm'].includes(k))&&

@@ -88,7 +88,11 @@ import {masterPricesRead,masterPriceSave} from './master-prices.mjs';
 // C1-C remains strictly TEST-only; never activate its writer on the working target.
 const checklistTest=process.env.CHECKLIST_C1C_TEST===undefined?null:await import('./checklist-c1c-http.mjs');
 const checklistTarget=checklistTest?.activationTarget(process.env);
+const realChecklist=await import('./checklist-c1-real-pilot.mjs');
 const isolatedCiDatabase = process.env.NODE_ENV==='test' && process.env.MVP_DATABASE_SSL==='disable';
+const realChecklistTestLead=realChecklist.realPilotLead(process.env);
+if(realChecklistTestLead&&(!isolatedCiDatabase||checklistTest||!['localhost','127.0.0.1','[::1]'].includes(new URL(process.env.DATABASE_URL).hostname)))throw Error('C1_TEST_PILOT_REQUIRES_LOCAL_DATABASE');
+const currentRealChecklistLead=()=>checklistTest?null:realChecklistTestLead??realChecklist.configuredRealPilotLead(pool);
 const pool = new Pool({connectionString:process.env.DATABASE_URL, ssl:isolatedCiDatabase?false:{rejectUnauthorized:false}, max:4, connectionTimeoutMillis:10000, idleTimeoutMillis:10000});
 const COOKIE_KEY = process.env.COOKIE_KEY || '';
 const CLAIM_TOKEN_SHA256 = process.env.CLAIM_TOKEN_SHA256 || '';
@@ -192,6 +196,7 @@ const files = {
 const checklistPreviewFiles={
  '/checklist-c1-preview':['text/html; charset=utf-8',readFileSync(new URL('./public/checklist-c1-preview.html',import.meta.url))],
  '/checklist-c1-preview.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-c1-preview.mjs',import.meta.url))],
+ '/checklist-c1-daily-model.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-c1-daily-model.mjs',import.meta.url))],
  '/checklist-estimate-preview.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-estimate-preview.mjs',import.meta.url))],
  '/checklist-estimate-execution-view.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/checklist-estimate-execution-view.mjs',import.meta.url))],
  '/checklist-c1-estimate-execution.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./checklist-c1-estimate-execution.mjs',import.meta.url))],
@@ -789,6 +794,11 @@ async function handler(req,res){
      throw new AppError(403,'FINANCE_B12_CSRF_REJECTED');
     return json(res,503,{error:'FINANCE_B12_REAL_MONEY_WRITER_DISABLED'});
    }
+   if(pathname.startsWith('/api/checklist-c1/estimate-orders/')){
+    const leadId=await currentRealChecklistLead();
+    if(!leadId)throw new AppError(404,'Чек-лист пока не активирован.');
+    return json(res,200,await realChecklist.realPilotHttp({pool,leadId,req,pathname,ownerLogin,readBody,AppError,originAllowed:financeStrictSameOrigin}));
+   }
    if(pathname.startsWith('/api/checklist-c1/')){
     if(!checklistTest)throw new AppError(404,'Страница не найдена.');
     return json(res,200,await checklistTest.checklistHttp({pool,req,pathname,ownerLogin,readBody,AppError,originAllowed:financeStrictSameOrigin}));
@@ -796,6 +806,8 @@ async function handler(req,res){
    if(pathname==='/api/state'&&req.method==='GET'){
     const result=await state();
     if(checklistTest&&(await ownerLogin())==='c1c-test-owner')result.checklistPilotOrderIds=checklistTest.pilotIds;
+    const realLeadId=await currentRealChecklistLead();
+    if(realLeadId)result.checklistRealPilotOrderIds=await realChecklist.realPilotOrders(pool,realLeadId);
     return json(res,200,result);
    }
    if(pathname==='/api/clients/portfolio'&&req.method==='GET')return json(res,200,await clientPortfolioRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));

@@ -6,6 +6,8 @@ import pg from 'pg';
 
 const {Client}=pg;
 const connectionString=process.env.TEST_DATABASE_URL;
+const realPilotSopPath=process.env.C1_REAL_PILOT_SOP_PATH;
+const realPilotFixture=realPilotSopPath?(await import('./fixtures/real-checklist-pilot.mjs')).syntheticRealPilot():null;
 if(!connectionString || !['localhost','127.0.0.1','[::1]'].includes(new URL(connectionString).hostname)) {
  throw Error('E2E_DISPOSABLE_LOCAL_DATABASE_ONLY');
 }
@@ -4132,6 +4134,75 @@ try{
   assert.equal((await request('/api/state',undefined,cookie)).body.archivedLegacyOrderIds.filter(id=>olds.includes(id)).length,0);
   assert.deepEqual(await snapshot(),before);
   console.log('LEGACY_ORDER_ARCHIVE_HTTP_PG_AUTH_FOUR_REPLAY_RESTORE_SOURCE_WORKLOG_ASSIGNMENT_SCHEDULE_UNCHANGED_PASS');
+ }
+ // Real-pilot optional proof uses the exact private SOP locally, never a test surrogate.
+ if(realPilotFixture){
+  const f=realPilotFixture, i=f.estimate, target='/api/checklist-c1/estimate-orders/'+i.workOrderId;
+  const sop=readFileSync(realPilotSopPath,'utf8');
+  assert.equal(createHash('sha256').update(sop,'utf8').digest('hex'),'19370f96389fc71ac804cfa8b187f904d02c239742235d79774b962a8bee031e');
+  assert.equal((await request(target,undefined,cookie)).status,404);
+  await database.query("INSERT INTO public.mvp_settings(setting_key,setting_value) VALUES('checklist_real_pilot_v1:lead_id',$1)",[i.sourceLeadId]);
+  assert.equal((await request(target,undefined,cookie)).status,503);
+  const pilotSql=readFileSync(new URL('../migrations/checklist_c1_real_pilot_CANDIDATE.sql',import.meta.url),'utf8');
+  await database.query('BEGIN');await database.query(pilotSql);await database.query('ROLLBACK');
+  assert.equal((await database.query("SELECT to_regclass('public.mvp_checklist_c1_runs') IS NULL AS absent")).rows[0].absent,true);
+  await database.query('BEGIN');await database.query(pilotSql);await database.query('COMMIT');
+  await database.query(readFileSync(new URL('../migrations/0038_legacy_sop_knowledge_CANDIDATE.sql',import.meta.url),'utf8'));
+  await database.query("UPDATE public.mvp_knowledge_authority SET phase='CLEAN',source_snapshot_hash=$1",[createHash('sha256').update('synthetic fixture metadata').digest('hex')]);
+  await database.query("INSERT INTO public.mvp_knowledge_items(knowledge_id,code,type,title,version,source_version,full_text) VALUES('KNW-2026-0009','2.4','SOP','Private local proof','v1.0','v0.2.62',$1)",[sop]);
+  await database.query("INSERT INTO public.mvp_leads(id,request_key,title,status) VALUES($1,$2,'TEST pilot lead','won')",[i.sourceLeadId,randomUUID()]);
+  await database.query("INSERT INTO public.mvp_crm_lead_client_links(lead_id,client_id,object_id,request_key) VALUES($1,$2,$3,$4)",[i.sourceLeadId,client.id,object.id,randomUUID()]);
+  await database.query("INSERT INTO public.mvp_orders(id,request_key,object_id,lead_id,title) VALUES($1,$2,$3,$4,'TEST pilot order')",[i.workOrderId,randomUUID(),object.id,i.sourceLeadId]);
+  await database.query("INSERT INTO public.mvp_estimates(id,request_key,source_lead_id,title,status,revision,accepted_revision,accepted_at,work_order_id,accepted_total_amd) VALUES($1,$2,$3,'TEST pilot estimate','accepted',2,2,now(),$4,1)",[i.id,randomUUID(),i.sourceLeadId,i.workOrderId]);
+  await database.query('INSERT INTO public.mvp_estimate_versions(estimate_id,revision,snapshot) VALUES($1,2,$2::jsonb)',[i.id,JSON.stringify({sourceLeadId:i.sourceLeadId,lines:f.lines,calculationBatches:f.calculationBatches})]);
+  assert.equal((await request(target)).status,401);
+  assert.equal((await request('/api/checklist-c1/estimate-orders/'+order.id,undefined,cookie)).status,409);
+  const inventory=async()=>({orders:(await database.query('SELECT * FROM public.mvp_orders WHERE id=$1',[i.workOrderId])).rows,estimates:(await database.query('SELECT * FROM public.mvp_estimates WHERE id=$1',[i.id])).rows,versions:(await database.query('SELECT * FROM public.mvp_estimate_versions WHERE estimate_id=$1',[i.id])).rows,logs:(await database.query('SELECT count(*)::int n FROM public.mvp_work_logs')).rows});
+  const before=await inventory();
+  assert.ok((await request('/api/state',undefined,cookie)).body.checklistRealPilotOrderIds.includes(i.workOrderId));
+  const gen={key:randomUUID()};
+  await database.query("UPDATE public.mvp_knowledge_items SET full_text='SYNTHETIC SURROGATE DENIED' WHERE knowledge_id='KNW-2026-0009'");
+  assert.equal((await request(target+'/generate',gen,cookie)).status,409);
+  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_checklist_c1_runs')).rows[0].n,0);
+  await database.query("UPDATE public.mvp_knowledge_items SET full_text=$1 WHERE knowledge_id='KNW-2026-0009'",[sop]);
+  const created=await request(target+'/generate',gen,cookie);assert.equal(created.status,200,created.body.error);
+  let r=created.body.result;assert.equal(r.run.tasks.filter(t=>t.kind==='WORK').length,19);
+  assert.equal(r.run.omitted.length,0);assert.equal(r.run.areas.find(a=>a.roomId==='unassigned').name,'Общие магистрали');
+  const main=r.run.tasks.find(t=>t.title==='TEST common sewer main'),aid=main.approvalIds[0];
+  assert.deepEqual((await request(target+'/generate',gen,cookie)).body.result,r);
+  const post=async(event,key=randomUUID())=>{
+   const payload={key,runId:r.runId,event:{...event,expectedRevision:r.revision}};
+   const z=await request(target+'/command',payload,cookie);
+   assert.equal(z.status,200,z.body.error);r=z.body.result;return {payload,result:r};
+  };
+  await post({type:'plan',ids:[main.id]});
+  await post({type:'bulkAgreement',confirm:true});assert.equal(r.run.approvals[aid].decision,null);
+  for(const key of ['front','materials','tools','arrival'])await post({type:'prepare',key,value:true});
+  const blocked={key:randomUUID(),runId:r.runId,event:{type:'complete',taskId:main.id,expectedRevision:r.revision}};
+  assert.equal((await request(target+'/command',blocked,cookie)).status,409);
+  await post({type:'revisePoint',pointId:aid,agreement:{mode:'SCOPE',note:'Подтверждён тестовый маршрут'}});
+  const saved=await post({type:'complete',taskId:main.id});
+  assert.deepEqual((await request(target+'/command',saved.payload,cookie)).body.result,saved.result);
+  assert.deepEqual((await request(target,undefined,cookie)).body.result,r);
+  const stale={key:randomUUID(),runId:r.runId,event:{type:'newDay',date:now,expectedRevision:0}};
+  assert.equal((await request(target+'/command',stale,cookie)).status,409);
+  const concurrent=r.revision;
+  const sameRev=await Promise.all([1,2].map(()=>request(target+'/command',{key:randomUUID(),runId:r.runId,event:{type:'newDay',date:now,expectedRevision:concurrent}},cookie)));
+  assert.deepEqual(sameRev.map(x=>x.status).sort(),[200,409]);
+  const after=(await request(target,undefined,cookie)).body.result;assert.equal(after.revision,concurrent+1);assert.equal(after.run.tasks.find(t=>t.id===main.id).status,'DONE');
+  const revs=await database.query('SELECT revision,snapshot,event FROM public.mvp_checklist_c1_revisions WHERE run_id=$1 AND revision IS NOT NULL ORDER BY revision',[r.runId]);
+  assert.equal(revs.rowCount,after.revision+1);assert.ok(revs.rows.every(x=>!Object.hasOwn(x.snapshot,'history')));assert.ok(revs.rows.slice(1).every(x=>x.event?.type));
+  await assert.rejects(database.query('UPDATE public.mvp_checklist_c1_revisions SET event=NULL WHERE run_id=$1 AND revision=1',[r.runId]),/CHECKLIST_C1_APPEND_ONLY/);
+  assert.deepEqual(await inventory(),before);
+  if(process.env.VBOS_REAL_PILOT_BROWSER==='1')await (await import('./fixtures/real-checklist-pilot-browser.mjs')).verifyRealPilotBrowser({base,cookie,orderId:i.workOrderId,mainId:main.id,mainTitle:main.title});
+  // A closed historical order is readable, but cannot receive additional checklist facts.
+  const cancelledPilot=await create('order_status',{id:i.workOrderId,revision:before.orders[0].revision,status:'cancelled'},cookie);
+  assert.equal(cancelledPilot.status,'cancelled');const closedInventory=await inventory();
+  assert.deepEqual((await request(target,undefined,cookie)).body.result,after);
+  const closed=await request(target+'/command',{key:randomUUID(),runId:r.runId,event:{type:'newDay',date:now,expectedRevision:after.revision}},cookie);
+  assert.equal(closed.status,409);
+  assert.deepEqual(await inventory(),closedInventory);
+  console.log('C1_REAL_PILOT_ACCEPTED_ONLY_OWNER_HTTP_PRIVATE_SOP_MANUAL_SCOPE_ATOMIC_REPLAY_STALE_IMMUTABLE_PG_PASS');
  }
  console.log('DISPOSABLE_REAL_POSTGRES_AUTH_HTTP_E2E_PASS');
 }finally{
