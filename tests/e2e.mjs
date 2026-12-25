@@ -734,6 +734,15 @@ try{
  assert.equal((await request('/api/action',{type:'object_update',payload:{id:object.id,rowVersion:originalObjectVersion,name:'Stale object'}},cookie)).status,409);
  // CRM-01: cannot mark won without committing a canonical Client relation.
  assert.equal((await request('/api/action',{type:'lead_status',payload:{id:lead.id,revision:lead.revision,status:'won'}},cookie)).status,409);
+ for(const missing of [{},{leadId:''},{leadId:null}]){
+  const key=randomUUID();
+  const blocked=await request('/api/action',{type:'order_create',payload:{objectId:object.id,title:'Blocked missing lead',plannedOn:'2027-01-01',requestKey:key,...missing}},cookie);
+  assert.equal(blocked.status,400,blocked.body.error);
+  assert.match(blocked.body.error,/лида/);
+  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_orders WHERE request_key=$1',[key])).rows[0].n,0);
+  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_order_schedule_requests WHERE request_key=$1',[key])).rows[0].n,0);
+ }
+ console.log('ORDER_REQUIRES_LEAD_REAL_HTTP_MISSING_EMPTY_NULL_ATOMIC_DENY_PASS');
  const earlyOrder=await request('/api/action',{type:'order_create',payload:{objectId:object.id,leadId:lead.id,title:'Blocked unlinked source',requestKey:randomUUID()}},cookie);
  assert.equal(earlyOrder.status,409);
  const convertKey=randomUUID();
@@ -1530,7 +1539,7 @@ try{
  
 
  // V9B: one persisted auto-plan per order, change propagation, terminal statuses and manual isolation.
- const undated=await create('order_create',{objectId:object.id,title:'Без даты'},cookie);
+ const undated=await create('order_create',{objectId:object.id,leadId:lead.id,title:'Без даты'},cookie);
  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_schedule_order_items WHERE order_id=$1',[undated.id])).rows[0].n,0);
  const planOnKey=randomUUID();
  const setOn={type:'order_update',payload:{id:undated.id,revision:1,title:'Заказ на январь',plannedOn:'2027-01-05',notes:'Сначала дата',requestKey:planOnKey}};
@@ -1566,7 +1575,7 @@ try{
  assert.equal((await database.query('SELECT status FROM public.mvp_schedule_order_items WHERE order_id=$1',[undated.id])).rows[0].status,'cancelled');
  assert.equal((await request('/api/action',{type:'order_status',payload:{id:undated.id,revision:shifted.revision,status:'open'}},cookie)).status,409);
  assert.equal((await request('/api/action',{type:'schedule_save',payload:{id:linkedAutomatic.id,revision:3,status:'cancelled'}},cookie)).status,404);
- const cancelledOrder=await create('order_create',{objectId:object.id,title:'Отменить заказ',plannedOn:'2027-02-03'},cookie);
+ const cancelledOrder=await create('order_create',{objectId:object.id,leadId:lead.id,title:'Отменить заказ',plannedOn:'2027-02-03'},cookie);
  const cancelled=await create('order_status',{id:cancelledOrder.id,revision:1,status:'cancelled'},cookie);
  assert.equal((await request('/api/orders/capacity-context?id='+cancelledOrder.id,undefined,cookie)).status,409);
  console.log('WORKORDER_CAPACITY_TERMINAL_ORDER_FAIL_CLOSED_POSTGRES_PASS');
@@ -1578,7 +1587,7 @@ try{
  assert.equal(noDateAuto.id,currentAuto.id);
  assert.equal(noDateAuto.day,now);
  assert.equal((await database.query('SELECT status,title FROM public.mvp_schedule_items WHERE id=$1',[linked.id])).rows[0].status,'cancelled');
- const invalidAuto=(await request('/api/action',{type:'order_create',payload:{objectId:object.id,title:'Плохая дата',plannedOn:'2027-02-31'}},cookie));
+ const invalidAuto=(await request('/api/action',{type:'order_create',payload:{objectId:object.id,leadId:lead.id,title:'Плохая дата',plannedOn:'2027-02-31'}},cookie));
  assert.equal(invalidAuto.status,400);
  const autoCount=await database.query('SELECT count(*)::int n,count(distinct order_id)::int unique_orders FROM public.mvp_schedule_order_items');
  assert.equal(autoCount.rows[0].n,autoCount.rows[0].unique_orders);
@@ -1619,7 +1628,7 @@ try{
 
  {
  // V9D: WorkerDay is observable attendance, never a WorkLog or payable.
- const v9dFirstOrder=await create('order_create',{objectId:object.id,title:'V9D первый заказ для прихода'},cookie);
+ const v9dFirstOrder=await create('order_create',{objectId:object.id,leadId:lead.id,title:'V9D первый заказ для прихода'},cookie);
  await create('worker_assign_order',{workerId:worker.id,orderId:v9dFirstOrder.id},cookie);
  const arrivedKey=randomUUID();
  const arrivedPayload={type:'worker_day_arrive',payload:{workerId:worker.id,orderId:v9dFirstOrder.id,
@@ -1640,7 +1649,7 @@ try{
  assert.equal(workerDaysPage.status,200);assert.equal(workerDaysPage.body.items.length,1);
  assert.equal(workerDaysPage.body.items[0].linkedOrders.length,1);
  assert.equal((await request('/api/worker-days?cursor=bad',undefined,cookie)).status,400);
- const otherOrder=await create('order_create',{objectId:object.id,title:'Второй заказ для смены'},cookie);
+ const otherOrder=await create('order_create',{objectId:object.id,leadId:lead.id,title:'Второй заказ для смены'},cookie);
  await create('worker_assign_order',{workerId:worker.id,orderId:otherOrder.id},cookie);
  const linkedExisting=await request('/api/action',{type:'worker_day_arrive',payload:{
   workerId:worker.id,orderId:otherOrder.id,date:'2026-11-04',arrivalAt:'2026-11-04T09:15',requestKey:randomUUID()}},cookie);
@@ -1843,7 +1852,7 @@ try{
  // V10: imported Google WorkOrders are locked for updates and status changes;
  // new work and worker assignments remain allowed.
  {
-  const imported=await create('order_create',{objectId:object.id,title:'V10 synthetic Google-owned order'},cookie);
+  const imported=await create('order_create',{objectId:object.id,leadId:lead.id,title:'V10 synthetic Google-owned order'},cookie);
   const raw={workOrderId:'SYNTHETIC_E2E_ONLY',status:'planned',title:'V10 synthetic Google-owned order'};
   await database.query(
    "INSERT INTO public.mvp_legacy_import_map(source_system,source_entity,source_id,target_id,source_payload) VALUES($1,'WorkOrders',$2,$3,$4::jsonb)",
@@ -1887,7 +1896,7 @@ try{
 
  // V13b.2: real temporary PostgreSQL native close; no shared Neon writes.
  {
-  const native=await create('order_create',{objectId:object.id,title:'V13b2 synthetic native closure',plannedOn:'2027-06-01'},cookie);
+  const native=await create('order_create',{objectId:object.id,leadId:lead.id,title:'V13b2 synthetic native closure',plannedOn:'2027-06-01'},cookie);
   const assignment=(await database.query(
    "INSERT INTO public.mvp_worker_order_assignments(worker_id,order_id) VALUES($1,$2) RETURNING id",[worker.id,native.id])).rows[0];
   const manual=(await database.query(
@@ -1907,7 +1916,7 @@ try{
   assert.equal((await close({...closePayload,financeReference:'abc'})).status,400);
   assert.equal((await close({...closePayload,unfinishedObligationsStatus:'REMAINS'})).status,409);
   assert.equal((await close({...closePayload,clientAssessment:{...fullAssessment,scopeChanges:'INVENTED'}})).status,400);
-  const imported=await create('order_create',{objectId:object.id,title:'V13b2 source-owned forbidden'},cookie);
+  const imported=await create('order_create',{objectId:object.id,leadId:lead.id,title:'V13b2 source-owned forbidden'},cookie);
   await database.query(
    "INSERT INTO public.mvp_legacy_import_map(source_system,source_entity,source_id,target_id,source_payload) VALUES('Working IP APP / M8C cutover baseline','WorkOrders','V13B2_CI_IMPORT_ONLY',$1,'{}'::jsonb)",[imported.id]);
   assert.equal((await close({...closePayload,orderId:imported.id,requestKey:randomUUID()})).status,409);
@@ -3508,7 +3517,7 @@ try{
  // MyWork V1 positive WorkerTask projection for the actual owner-local date.
  // Isolated synthetic order/worker, after legacy E2E counters, no shared data.
  {
-  const orderNow=await create('order_create',{objectId:object.id,title:'MyWork V1 worker activity'},cookie);
+  const orderNow=await create('order_create',{objectId:object.id,leadId:lead.id,title:'MyWork V1 worker activity'},cookie);
   const workerNow=await create('worker_create',{name:'MyWork V1 worker',roleTitle:'Монтажник'},cookie);
   await create('worker_assign_order',{workerId:workerNow.id,orderId:orderNow.id},cookie);
   const priorLogs=(await database.query('SELECT count(*)::int n FROM public.mvp_work_logs')).rows[0].n;
@@ -3794,7 +3803,10 @@ try{
   "FROM public.mvp_objects WHERE client_id=$1 AND name IN ('Блок 1','Блок 2','Блок 3')",[client.id]);
  const foreignPortfolioClient=await create('client_create',{name:'Другая управляющая организация'},cookie);
  const foreignPortfolioObject=await create('object_create',{clientId:foreignPortfolioClient.id,name:'Другой дом'},cookie);
- await create('order_create',{objectId:foreignPortfolioObject.id,title:'Чужой заказ'},cookie);
+ const foreignPortfolioLead=await create('lead_create',{title:'Чужой синтетический лид',contactName:'Other fictional client'},cookie);
+ const foreignLink=await request('/api/action',{type:'lead_convert',payload:{leadId:foreignPortfolioLead.id,revision:foreignPortfolioLead.revision,clientId:foreignPortfolioClient.id,objectId:foreignPortfolioObject.id,requestKey:randomUUID()}},cookie);
+ assert.equal(foreignLink.status,200,foreignLink.body.error);
+ await create('order_create',{objectId:foreignPortfolioObject.id,leadId:foreignPortfolioLead.id,title:'Чужой заказ'},cookie);
  const portfolioUrl='/api/clients/portfolio?id='+client.id+'&kind=objects&limit=12';
  assert.equal((await request(portfolioUrl)).status,401);
  assert.equal((await request('/api/clients/portfolio?id=wrong&kind=objects',undefined,cookie)).status,400);
@@ -3844,7 +3856,7 @@ try{
 
  // FULL WORKLOG 0034: deterministic, disposable, exact-owner HTTP/PostgreSQL.
  {
-  const fullOrder=await create('order_create',{objectId:object.id,title:'FULL_WORKLOG fixture'},cookie);
+  const fullOrder=await create('order_create',{objectId:object.id,leadId:lead.id,title:'FULL_WORKLOG fixture'},cookie);
   const fullDay='2030-03-15';
   const ciDay=(await database.query(
    "INSERT INTO public.mvp_work_days(day_date,status) VALUES($1::date,'open') RETURNING id",[fullDay])).rows[0].id;
@@ -4074,11 +4086,11 @@ try{
  {
   const olds=[];
   for(let i=0;i<4;i++){
-   const x=await create('order_create',{objectId:object.id,title:'Archive synthetic '+i,plannedOn:now},cookie);
+   const x=await create('order_create',{objectId:object.id,leadId:lead.id,title:'Archive synthetic '+i,plannedOn:now},cookie);
    await database.query("INSERT INTO public.mvp_legacy_import_map(source_system,source_entity,source_id,target_id,source_payload) VALUES('Working IP APP / M8C cutover baseline','WorkOrders',$1,$2,$3::jsonb)",['ARCHIVE_CI_'+i,x.id,JSON.stringify({status:'active',title:x.title})]);
    olds.push(x.id);
   }
-  const native=await create('order_create',{objectId:object.id,title:'Archive unrelated native',plannedOn:now},cookie);
+  const native=await create('order_create',{objectId:object.id,leadId:lead.id,title:'Archive unrelated native',plannedOn:now},cookie);
   await database.query("UPDATE public.mvp_orders SET status='active' WHERE id=ANY($1::uuid[])",[olds.slice(0,2)]);
   const assignment=await create('worker_assign_order',{workerId:worker.id,orderId:olds[0]},cookie);
   await seedHistoricalReduced(now,{orderId:olds[0],title:'Archived synthetic history',minutes:12});

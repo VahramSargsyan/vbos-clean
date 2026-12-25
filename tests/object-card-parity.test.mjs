@@ -172,7 +172,8 @@ test('object card keeps original create/order navigation and no invented object 
  assert.match(app,/async function loadObjectCardOrders\(id,append=false\)/);
  assert.match(app,/api\/objects\/orders\?id=/);
  assert.match(app,/Заказы объекта/);
- assert.match(app,/form\('order_create','\+ Новый заказ',orderFields\)/);
+ assert.match(app,/data-order-go-crm/);
+ assert.doesNotMatch(app,/form\('order_create'/);
  assert.match(app,/name="objectId"/);
  assert.match(app,/objectOrdersCard\.items\.find\(order=>order\.id===orderDetailId\)/);
  assert.match(app,/if\(tab==='orders'&&objectReturnId\)/);

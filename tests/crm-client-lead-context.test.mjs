@@ -66,7 +66,7 @@ test('Search-only Client beyond first 500 supports contextual Lead and returns t
 });
 test('Navigation preserves existing repeat-order shortcut and blocks mismatched Client',()=>{
  for(const marker of ['data-client-new-lead','+ Новое обращение',
-  '+ Повторная работа для существующего клиента','data-crm-client-lead-back',
+  'Новый заказ создаётся через связанное обращение','data-crm-client-lead-back',
   "new FormData(f).get('clientId')!==crmClientLeadContext.clientId",
   'if(crmClientLeadContext)return crmClientLeadContextView()'])assert.ok(source.includes(marker),marker);
  assert.match(source,/if\(fromClientLead\)\{crmClientLeadContext=null;crmDetailId=null;\}/);

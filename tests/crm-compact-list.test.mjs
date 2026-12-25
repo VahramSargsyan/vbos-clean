@@ -89,10 +89,12 @@ test('CRM Compact: overview first, advanced panels collapsed; detail keeps actio
  const start=app.indexOf('function crmView(){');
  const end=app.indexOf('function clientListCard(',start);
  const view=app.slice(start,end);
- const row=view.indexOf('data.leads.map(crmLeadEntry)');
+ const row=view.indexOf('rows.map(crmLeadEntry)');
  const adv=view.indexOf('data-crm-advanced');
  const archive=view.indexOf('data-crm-legacy-archive');
  assert.ok(row>0&&adv>row&&archive>adv,'Main lead list must be first');
+ assert.match(view,/data-lead-status-group/);
+ assert.match(view,/\['new','Новые'\].*\['transferred','Переданные'\]/);
  assert.match(view,/crmAdvancedOpen\?' open':''/);
  assert.match(view,/crmArchiveOpen\?' open':''/);
  assert.match(app,/crmAdvancedOpen=detail.open/);

@@ -2124,6 +2124,7 @@ async function loadCrmInteractions(append=false){
    Select a focus category; quick actions OPEN a form, never auto-save CRM facts. */
 let crmFocusFilter='noNext';
 let crmAdvancedOpen=false;
+let crmLeadGroupOpen={};
 let crmArchiveOpen=false;
 let crmQuickAction={leadId:null,context:null,kind:null};
 let crmDetailId=null;
@@ -2694,12 +2695,15 @@ function crmView(){
  s+='<div class="crm-new-lead">'+form('lead_create','+ Новый лид',leadFields)+'</div>';
  s+='<section class="card crm-all-leads" aria-label="Все лиды"><h2>Все лиды · '+fmt(data.leads.length)+'</h2>'+
   '<div class="actions"><button type="button" data-crm24-search="leads">Поиск и фильтры по всем лидам</button></div>'+
-  '<p class="muted small">Win Score — эвристический балл 0–100, не вероятность продажи. «—» означает, что подтверждённый балл недоступен.</p>'+
-  '<div class="crm-compact-list">'+
-  (!data.leads.length?'<p class="muted">Обращений пока нет. Создай первый лид.</p>':data.leads.map(crmLeadEntry).join(''))+
-  '</div>'+
-  (data.listsTruncated?'<p class="muted small">Показана только загруженная часть базы; остальные обращения доступны через поиск.</p>':'')+
-  '</section>';
+  '<p class="muted small">Win Score — эвристический балл 0–100, не вероятность продажи. «—» означает, что подтверждённый балл недоступен.</p></section>';
+ const leadGroups=[['new','Новые'],['contacted','Связались'],['qualified','В работе'],['won','Успешные'],['lost','Отказы'],['transferred','Переданные']];
+ for(const [status,title] of leadGroups){
+  const rows=data.leads.filter(lead=>lead.status===status);
+  const expanded=crmLeadGroupOpen[status]??Boolean(rows.length&&['new','contacted','qualified'].includes(status));
+  s+='<details class="card" data-lead-status-group="'+status+'"'+(expanded?' open':'')+'><summary>'+title+' ('+rows.length+')</summary>'+
+   '<div class="crm-compact-list">'+(rows.length?rows.map(crmLeadEntry).join(''):'<p class="muted">Нет лидов.</p>')+'</div></details>';
+ }
+ if(data.listsTruncated)s+='<p class="muted small">Показана только загруженная часть базы; остальные обращения доступны через поиск.</p>';
  s+='<details class="card crm-secondary-panel" data-crm-advanced'+(crmAdvancedOpen?' open':'')+'>'+
   '<summary>Фокус, приоритет и планирование</summary>'+
   crmFollowupView()+crmCapacitySignpost()+crmPriorityView()+'</details>';
@@ -2734,13 +2738,6 @@ function clientDetails(x){
   formField('notes','Примечание','textarea');
  const relatedLeadIds=new Set([...(data.leadClientLinks||[]),...(data.leadIntakes||[])].filter(link=>link.client_id===x.id).map(link=>link.lead_id));
  const relatedLeads=(data.leads||[]).filter(lead=>relatedLeadIds.has(lead.id));
- const convertedLeads=(data.leadClientLinks||[]).filter(link=>link.client_id===x.id).map(link=>data.leads.find(row=>row.id===link.lead_id)).filter(Boolean);
- const orderFields=ownedObjects.length?
-  select('objectId','Объект клиента',option(ownedObjects,o=>o.name,'Выбери объект клиента'))+
-  select('leadId','Источник заказа · завершённый лид',option(convertedLeads,lead=>lead.title,'Без связи с лидом (старый путь)'),false)+
-  formField('title','Заказ / задание','text',true,'maxlength="180"')+
-  formField('plannedOn','Плановая дата','date',false,'value="'+esc(data.today)+'"')+
-  formField('notes','Примечание','textarea'):'';
  let s='<div class="client-detail client-hub">'+
   '<button type="button" class="client-back" data-client-back>← К списку клиентов</button>'+
   '<section class="card client-detail-card"><h1>'+esc(x.name)+'</h1>'+
@@ -2765,9 +2762,8 @@ function clientDetails(x){
   form('object_create','+ Создать объект для '+x.name,objectFields)+'</section>';
  s+='<section class="card"><h2>Заказы клиента</h2>'+
   clientPortfolioSection(x,'orders')+
-  (ownedObjects.length?form('order_create','+ Повторная работа для существующего клиента',orderFields):
-   '<p class="muted small">Для создания заказа сначала добавь объект этому клиенту.</p>')+'</section>';
- s+='<p class="muted small">Новые обращения сначала регистрируй в «Лидах». Прямой заказ оставлен для повторной работы. Списки и счётчики выше загружаются из PostgreSQL независимо от первых 500 записей.</p>';
+  '<p class="muted small">Новый заказ создаётся через связанное обращение в CRM.</p></section>';
+ s+='<p class="muted small">Новые и повторные обращения сначала регистрируй в «Лидах». Списки и счётчики выше загружаются из PostgreSQL независимо от первых 500 записей.</p>';
  s+=clientAssessmentView(x.id);
  if(data.listsTruncated)s+='<p class="muted small">Показаны связи из первых 500 загруженных записей разделов. Для поиска остальных используй «Поиск».</p>';
  s+='<section class="card"><h2>Связанные обращения</h2>'+
@@ -2901,14 +2897,6 @@ function objectDetails(x){
  const client=ids('clients',x.client_id)?.name||x.client_name||'Клиент не указан';
  const scoped=objectOrdersCard.id===x.id,loaded=scoped&&objectOrdersCard.loaded;
  const orders=loaded?objectOrdersCard.items:[];
- const relatedLeadIds=new Set((data.leadClientLinks||[])
-  .filter(link=>link.client_id===x.client_id).map(link=>link.lead_id));
- const linkedLeads=(data.leads||[]).filter(lead=>lead.status==='won'&&relatedLeadIds.has(lead.id));
- const orderFields='<input type="hidden" name="objectId" value="'+esc(x.id)+'">'+
-  select('leadId','Связанный завершённый лид',option(linkedLeads,lead=>lead.title,'Без связи с лидом'),false)+
-  formField('title','Название заказа','text',true,'maxlength="180"')+
-  formField('plannedOn','Плановая дата начала','date',false,'value="'+esc(data.today)+'"')+
-  formField('notes','Заметки','textarea');
  const ordersBlock=!scoped||(objectOrdersCard.loading&&!loaded)?
   '<p class="muted">Загружаю заказы объекта…</p>':
   (objectOrdersCard.error?'<p role="alert">'+esc(objectOrdersCard.error)+'</p>':'')+
@@ -2929,7 +2917,7 @@ function objectDetails(x){
   (x.notes?'<h2>Примечания</h2><p class="client-detail-notes">'+esc(x.notes)+'</p>':'')+
   '<h2>Редактирование объекта</h2>'+objectEdit(x)+'</section>'+
   '<section class="card"><h2>Заказы объекта</h2>'+ordersBlock+
-  form('order_create','+ Новый заказ',orderFields)+'</section>'+objectContactsView(x)+'</div>';
+  '<p class="muted small">Новый заказ создаётся через связанное обращение в CRM.</p><button type="button" class="compact" data-order-go-crm>Перейти к лидам</button></section>'+objectContactsView(x)+'</div>';
 }
 async function loadOrderCardLogs(id,append=false){
  if(!id)return;
@@ -3184,10 +3172,9 @@ function ordersView(){
   if(selected)return orderDetails(selected);
   orderDetailId=null;
  }
- const fields=select('objectId','Объект',option(data.objects,x=>x.name,'Выбери объект'))+select('leadId','Связанный лид',option(data.leads,x=>x.title),false)+formField('title','Задание / заказ','text',true,'placeholder="Например, тёплый пол — 1-й этаж"')+formField('plannedOn','Плановая дата','date',false,'value="'+esc(data.today)+'"')+formField('notes','Примечание','textarea');
  const visible=data.orders.filter(x=>!isLegacyOrderArchived(x)),eligible=visible.filter(isArchiveEligibleLegacyOrder);
  let s='<h1>Заказы и задания</h1><p class="muted">Активных: '+visible.filter(x=>['open','active'].includes(x.status)).length+' · Всего вне архива: '+visible.length+'</p>';
- s+=data.objects.length?form('order_create','+ Создать заказ',fields):'<div class="card">Для первого заказа создай клиента и объект.</div>';
+ s+='<section class="card"><p class="muted small">Новые заказы создаются только через согласованный лид.</p><button type="button" class="compact" data-order-go-crm>Перейти к лидам</button></section>';
  if(eligible.length&&!data.listsTruncated)s+='<section class="card"><p class="muted">Старые незакрытые заказы из Google: '+eligible.length+'. Исходные статусы, история и финансы сохранятся.</p><button type="button" data-legacy-order-archive-all>Архивировать старые заказы ('+eligible.length+')</button></section>';
  s+='<div class="actions"><button type="button" class="compact" data-crm24-search="orders">Поиск заказов по базе</button></div>';
  const groups=[['open','Открытые'],['active','В работе'],['done','Завершённые'],['cancelled','Отменённые']];
@@ -3835,6 +3822,7 @@ function render(){
  if(tab!=='finance')financeDraftIntent='';
  if(tab!=='crm'){estimateWorkspaceOpen=false;if(crmDetailId){crmDetailId=null;crmReminderEditorLeadId=null;}}
  $('#tabs').querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+ for(const group of $('#content').querySelectorAll('[data-lead-status-group]'))crmLeadGroupOpen[group.dataset.leadStatusGroup]=group.open;
  $('#content').innerHTML=tab==='today'?todayView():tab==='myWork'?myWorkView():tab==='schedule'?scheduleView():tab==='crm'?crmView():tab==='knowledge'?knowledgeView():tab==='estimator'?estimatorView():tab==='clients'?clientsView():tab==='objects'?objectsView():tab==='orders'?ordersView():tab==='workers'?workersView():tab==='masters'?ms1View():tab==='serviceReference'?serviceReferenceView():tab==='historyOrders'?historyOrdersView():tab==='historyCrm'?historyCrmView():tab==='history'?historyView():tab==='catalog'?catalogView():tab==='engineering'?engineeringView():tab==='finance'||tab==='capital'?financeCapitalView(tab):tab==='analytics'?'<div id="analyticsA1Mount"><h1>Аналитика</h1><p class="muted">Загружаю…</p></div>':reportView();
  const checklistMount=document.querySelector('#content [data-c1-order]');
  if(checklistMount)void import('./checklist-c1c-view.mjs').then(m=>{checklistModule=m;if(checklistMount.isConnected)m.mount(checklistMount,api);}).catch(()=>{if(checklistMount.isConnected)checklistMount.textContent='Ход работ не загружен. Открой заказ повторно.';});
@@ -4383,6 +4371,8 @@ $('#content').addEventListener('click',async e=>{
   await loadCrmMasters(false);return;
  }
  if(e.target.closest('button[data-crm-master-more]')){crmMasters.opened=true;await loadCrmMasters(true);return;}
+ const goCrm=e.target.closest('button[data-order-go-crm]');
+ if(goCrm){tab='crm';crmDetailId=null;crmReminderEditorLeadId=null;crmClientLeadContext=null;clientDetailId=null;objectDetailId=null;orderDetailId=null;objectReturnId=null;message('');render();if(!crmFollowupState.loaded)await loadCrmFollowups();return;}
  const allSearch=e.target.closest('button[data-crm24-search]');
  if(allSearch){
   const entity=allSearch.dataset.crm24Search;

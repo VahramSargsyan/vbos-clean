@@ -119,7 +119,7 @@ export async function leadConversionAction({pool,p,key,uuid,safeRevision,AppErro
 
 /** Only a linked won Lead may be the explicit source of a new Clean WorkOrder. */
 export async function validateOrderLeadContext(client,leadId,objectId,AppError){
- if(!leadId)return;
+ if(!leadId)throw new AppError(400,'Новый заказ требует связанного лида. Сначала зарегистрируй и согласуй обращение в CRM.');
  const q=await client.query(
   'SELECT l.client_id,l.object_id,lead.status,o.client_id AS order_client_id FROM public.mvp_crm_lead_client_links l JOIN public.mvp_leads lead ON lead.id=l.lead_id JOIN public.mvp_objects o ON o.id=$2 WHERE l.lead_id=$1',
   [leadId,objectId]);

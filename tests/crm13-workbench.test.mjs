@@ -111,7 +111,7 @@ test('CRM13A: Priority retains canonical order but displays compact rows without
  const end=script.indexOf('function clientListCard(',start);
  assert.ok(start>0&&end>start);
  const body=script.slice(start,end);
- const order=['form(\'lead_create\'','data.leads.map(crmLeadEntry)','crmFollowupView()','crmCapacitySignpost()','crmPriorityView()'];
+ const order=['form(\'lead_create\'','rows.map(crmLeadEntry)','crmFollowupView()','crmCapacitySignpost()','crmPriorityView()'];
  let pos=-1;
  for(const marker of order){const i=body.indexOf(marker);assert.ok(i>pos,marker+' should follow previous screen section');pos=i;}
 });

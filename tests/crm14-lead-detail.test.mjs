@@ -22,7 +22,7 @@ function harness(){
  const win={scrollY:413,scrollTo:(x,y)=>scroll.push([x,y])};
  const ctx=vm.createContext({
   tab:'crm',data:{today:'2026-11-08',leads:[lead],clients:[],archivedLegacyClientIds:[]},
-  crmDetailId:null,crmReminderEditorLeadId:null,crmClientLeadContext:null,estimateWorkspaceOpen:false,crmListScrollY:0,crmFocusFilter:'today',crmAdvancedOpen:false,crmArchiveOpen:false,crmQuickAction:{leadId:null,kind:null,context:null},
+  crmDetailId:null,crmReminderEditorLeadId:null,crmClientLeadContext:null,estimateWorkspaceOpen:false,crmListScrollY:0,crmFocusFilter:'today',crmAdvancedOpen:false,crmArchiveOpen:false,crmLeadGroupOpen:{},crmQuickAction:{leadId:null,kind:null,context:null},
   crmSignalView:{leadId:null,signal:null},crmFollowupState:{result:null},
   crmMasters:{items:[],loaded:false,loading:false,error:'',q:'',status:'',nextCursor:null,hasMore:false,opened:false},crmTransferOpenLeadId:null,
   window:win,document:{querySelector:()=>({setAttribute:(...x)=>editors.push(x),
@@ -62,6 +62,21 @@ test('CRM14A: overview remains compact and full Lead row is one tap target',()=>
  assert.ok(!view.includes('<script>alert(1)</script>'),'Lead text is escaped');
  assert.match(view,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
  assert.equal((view.match(/data-crm-lead-open/g)||[]).length,1);
+});
+test('CRM lead statuses are independent collapsible groups, exactly once per lead',()=>{
+ const {ctx}=harness();
+ const statuses=['new','contacted','qualified','won','lost','transferred'];
+ ctx.data.leads=statuses.map((status,i)=>({id:'fixture-'+i,title:'LEAD_'+i,status,revision:1}));
+ ctx.crmLeadGroupOpen.won=true;
+ const view=vm.runInContext('crmView()',ctx);
+ const groups=[...view.matchAll(/<details class="card" data-lead-status-group="([^"]+)"( open)?><summary>([^<]+)<\/summary>(.*?)<\/details>/g)];
+ assert.deepEqual(groups.map(g=>g[1]),statuses);
+ assert.deepEqual(groups.map(g=>Boolean(g[2])),[true,true,true,true,false,false]);
+ for(let i=0;i<statuses.length;i++){
+  assert.match(groups[i][3],/\(1\)/);
+  assert.match(groups[i][4],new RegExp('LEAD_'+i));
+  assert.equal((view.match(new RegExp('data-crm-lead-open="fixture-'+i+'"','g'))||[]).length,1);
+ }
 });
 test('CRM14A: opening a Lead hides list, Focus, Capacity and Priority entirely',()=>{
  const {ctx,id,scroll}=harness();
