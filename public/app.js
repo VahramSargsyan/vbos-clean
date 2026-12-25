@@ -3185,12 +3185,18 @@ function ordersView(){
   orderDetailId=null;
  }
  const fields=select('objectId','Объект',option(data.objects,x=>x.name,'Выбери объект'))+select('leadId','Связанный лид',option(data.leads,x=>x.title),false)+formField('title','Задание / заказ','text',true,'placeholder="Например, тёплый пол — 1-й этаж"')+formField('plannedOn','Плановая дата','date',false,'value="'+esc(data.today)+'"')+formField('notes','Примечание','textarea');
- const visible=data.orders.filter(x=>!isLegacyOrderArchived(x)),archived=data.orders.filter(isLegacyOrderArchived),eligible=visible.filter(isArchiveEligibleLegacyOrder);
+ const visible=data.orders.filter(x=>!isLegacyOrderArchived(x)),eligible=visible.filter(isArchiveEligibleLegacyOrder);
  let s='<h1>Заказы и задания</h1><p class="muted">Активных: '+visible.filter(x=>['open','active'].includes(x.status)).length+' · Всего вне архива: '+visible.length+'</p>';
  s+=data.objects.length?form('order_create','+ Создать заказ',fields):'<div class="card">Для первого заказа создай клиента и объект.</div>';
  if(eligible.length&&!data.listsTruncated)s+='<section class="card"><p class="muted">Старые незакрытые заказы из Google: '+eligible.length+'. Исходные статусы, история и финансы сохранятся.</p><button type="button" data-legacy-order-archive-all>Архивировать старые заказы ('+eligible.length+')</button></section>';
- s+='<div class="client-list">'+(!visible.length?'<div class="card">Пока нет заказов вне архива.</div>':visible.map(orderListCard).join(''))+'</div>';
- if(archived.length)s+='<details class="card"><summary>Архив старых заказов ('+archived.length+')</summary><div class="client-list">'+archived.map(orderListCard).join('')+'</div></details>';
+ s+='<div class="actions"><button type="button" class="compact" data-crm24-search="orders">Поиск заказов по базе</button></div>';
+ const groups=[['open','Открытые'],['active','В работе'],['done','Завершённые'],['cancelled','Отменённые']];
+ for(const [status,title] of groups){
+  const rows=visible.filter(x=>x.status===status);
+  const expanded=rows.length&&['open','active'].includes(status);
+  s+='<details class="card" data-order-status-group="'+status+'"'+(expanded?' open':'')+'><summary>'+title+' ('+rows.length+')</summary>'+
+   '<div class="client-list">'+(rows.length?rows.map(orderListCard).join(''):'<p class="muted">Нет заказов.</p>')+'</div></details>';
+ }
  return s;
 }
 function historyView(){
@@ -4380,10 +4386,10 @@ $('#content').addEventListener('click',async e=>{
  const allSearch=e.target.closest('button[data-crm24-search]');
  if(allSearch){
   const entity=allSearch.dataset.crm24Search;
-  if(!['clients','leads'].includes(entity))return;
+  if(!['clients','leads','orders'].includes(entity))return;
   catalog={...catalog,entity,q:'',status:'',tier:'',referral:'',
    items:[],nextCursor:null,hasMore:false,loaded:false};
-  clientDetailId=null;crmDetailId=null;tab='catalog';message('');render();return;
+  clientDetailId=null;crmDetailId=null;orderDetailId=null;tab='catalog';message('');render();return;
  }
  const manualSummary=e.target.closest('summary[data-hourly-new-summary]');
  if(tab==='schedule'&&manualSummary&&!scheduleLeadDraft&&!scheduleCapacityDraft){

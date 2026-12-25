@@ -36,17 +36,24 @@ test('archive read uses verified provenance and bounded settings key without rea
  const result=await readLegacyOrderArchive({query:async(sql,args)=>{assert.match(sql,/mvp_legacy_import_map/);assert.equal(args[0],prefix);assert.match(sql,/LIMIT 501/);return {rows:ids.map(id=>({id}))};}});
  assert.deepEqual(result,ids);
 });
-test('main list contains only non-archived records, archive remains expandable, canonical status unchanged',()=>{
+test('orders list groups each visible status, excludes archived orders, and keeps canonical status unchanged',()=>{
  const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
  const extract=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));
- const data={today:'2026-12-25',objects:[],leads:[],orders:[...ids.map((id,i)=>({id,title:'LEGACY-'+i,status:i%2?'active':'open'})),{id:native,title:'NATIVE',status:'active'}],legacyGoogleOrderIds:ids,archivedLegacyOrderIds:ids,listsTruncated:false};
+ const data={today:'2026-12-25',objects:[],leads:[],orders:[...ids.map((id,i)=>({id,title:'LEGACY-'+i,status:i%2?'active':'open'})),{id:native,title:'NATIVE',status:'active'},{id:'open',title:'OPEN_RECORD',status:'open'},{id:'done',title:'DONE_RECORD',status:'done'},{id:'cancelled',title:'CANCELLED_RECORD',status:'cancelled'}],legacyGoogleOrderIds:ids,archivedLegacyOrderIds:ids,listsTruncated:false};
  const ctx=vm.createContext({data,orderDetailId:null,objectOrdersCard:{items:[]},esc:x=>String(x??''),ids:()=>null,label:{open:'Открыт',active:'В работе'},short:x=>String(x).slice(0,10),entityListCard:(_kind,x,title,sub,extra)=>'<article>'+title+' '+extra+'</article>',select:()=>'',option:()=>'',formField:()=>'',form:()=>''});
  vm.runInContext(extract('function isLegacyOrderArchived','async function loadObjectCardOrders')+'\n'+extract('function ordersView','function historyView'),ctx);
  const html=vm.runInContext('ordersView()',ctx);
- const [visible,archive]=html.split('<details class="card"><summary>Архив старых заказов');
- assert.match(visible,/Активных: 1/);assert.match(visible,/NATIVE/);assert.doesNotMatch(visible,/LEGACY-/);
- assert.match(archive,/\(4\)/);for(let i=0;i<4;i++)assert.match(archive,new RegExp('LEGACY-'+i));
+ assert.match(html,/Активных: 2/);assert.doesNotMatch(html,/LEGACY-|Архив старых заказов/);
+ assert.match(html,/data-crm24-search="orders"/);
+ const groups=[...html.matchAll(/<details class="card" data-order-status-group="([^"]+)"( open)?><summary>([^<]+)<\/summary>(.*?)<\/details>/g)];
+ assert.deepEqual(groups.map(g=>[g[1],Boolean(g[2]),g[3]]),[['open',true,'Открытые (1)'],['active',true,'В работе (1)'],['done',false,'Завершённые (1)'],['cancelled',false,'Отменённые (1)']]);
+ for(const [i,title] of ['OPEN_RECORD','NATIVE','DONE_RECORD','CANCELLED_RECORD'].entries()){
+  assert.match(groups[i][4],new RegExp(title));
+  assert.equal((html.match(new RegExp(title,'g'))||[]).length,1);
+ }
  assert.deepEqual(data.orders.slice(0,4).map(o=>o.status),['open','active','open','active']);
  data.archivedLegacyOrderIds=[];
  const before=vm.runInContext('ordersView()',ctx);assert.match(before,/Архивировать старые заказы \(4\)/);
+ assert.match(before,/Открытые \(3\)/);assert.match(before,/В работе \(3\)/);
+ data.orders=[];assert.match(vm.runInContext('ordersView()',ctx),/Открытые \(0\)/);
 });
