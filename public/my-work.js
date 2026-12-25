@@ -8,10 +8,10 @@ function myWorkView(){
  let s='<h1>Сегодняшняя работа</h1><p class="muted small">Мой день, текущий заказ и выполненные работы. Подробная запись открывается в отдельном окне, как в старом VBOS.</p>'+
   '<button type="button" class="compact" data-work-reload>Обновить данные</button>';
  if(!w)return s+'<section class="card"><p class="muted">'+esc(myWork.error||'Загружаю текущую работу…')+'</p></section>';
- const day=w.day,live=w.currentSession,today=w.today,order=w.contextOrder,visit=w.currentPresence;
+ const day=w.day,live=w.currentSession,today=w.today,order=(data?.archivedLegacyOrderIds||[]).includes(w.contextOrder?.id)?null:w.contextOrder,visit=w.currentPresence;
  const choices=new Map();
  for(const x of [order,...w.plannedOrders,...(data.orders||[])])
-  if(x?.id&&(x.id===order?.id||['open','active'].includes(x.status)))choices.set(x.id,x);
+  if(x?.id&&!(data?.archivedLegacyOrderIds||[]).includes(x.id)&&(x.id===order?.id||['open','active'].includes(x.status)))choices.set(x.id,x);
  const selected=order?.id||'';
  s+='<section class="card"><h2>Сейчас · '+esc(today)+'</h2>'+
   '<div class="summary"><div class="card"><span>Рабочий день</span><strong>'+esc(day?(label[day.status]||day.status):'Не открыт')+'</strong></div>'+

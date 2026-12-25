@@ -441,8 +441,8 @@ function todayLegacyWorkView(){
  const finished=data.sessions.filter(x=>short(data.days.find(d=>d.id===x.day_id)?.day_date)===data.today);
  const todayLogs=data.logs.filter(x=>short(x.day_date)===data.today);
  const minutes=todayLogs.reduce((a,x)=>a+Number(x.minutes||0),0);
- const orderOptions=option(data.orders.filter(x=>x.status!=='cancelled'),x=>x.title,'Без привязки к заказу');
- const planned=data.orders.filter(x=>['open','active'].includes(x.status)&&(short(x.planned_on)===data.today||x.status==='active'));
+ const orderOptions=option(data.orders.filter(x=>x.status!=='cancelled'&&!isLegacyOrderArchived(x)),x=>x.title,'Без привязки к заказу');
+ const planned=data.orders.filter(x=>!isLegacyOrderArchived(x)&&['open','active'].includes(x.status)&&(short(x.planned_on)===data.today||x.status==='active'));
 
  let s='<h1>Сегодня · '+esc(data.today)+'</h1><button type="button" class="primary wide-button" data-open-my-work>Моя работа · открыть рабочий экран</button><button type="button" class="wide-button" data-open-schedule>План · неделя и месяц</button><div class="summary"><div class="card"><span>Записано работ</span><strong>'+todayLogs.length+'</strong></div><div class="card"><span>Минут выполнено</span><strong>'+minutes+'</strong></div></div>';
  s+=a1Card();
@@ -2801,9 +2801,11 @@ function objectListCard(x){
  const client=ids('clients',x.client_id)?.name||x.client_name||'Клиент не указан';
  return entityListCard('objects',x,x.name,x.address||'Адрес не указан','Клиент: '+client);
 }
+function isLegacyOrderArchived(x){return Boolean(x?.id&&(data?.archivedLegacyOrderIds||[]).includes(x.id));}
+function isArchiveEligibleLegacyOrder(x){return Boolean(x?.id&&['open','active'].includes(x.status)&&(data?.legacyGoogleOrderIds||[]).includes(x.id)&&!isLegacyOrderArchived(x));}
 function orderListCard(x){
  const objectName=ids('objects',x.object_id)?.name||x.object_name||'Объект не указан';
- return entityListCard('orders',x,x.title,objectName,(label[x.status]||x.status||'Статус не указан')+(x.planned_on?' · '+short(x.planned_on):''));
+ return entityListCard('orders',x,x.title,objectName,(isLegacyOrderArchived(x)?'Архив · исходный статус '+(label[x.status]||x.status):(label[x.status]||x.status||'Статус не указан'))+(x.planned_on?' · '+short(x.planned_on):''));
 }
 async function loadObjectCardOrders(id,append=false){
  if(!id)return;
@@ -3121,7 +3123,8 @@ function orderDetails(x){
  const clientId=logContext?.clientId||obj?.client_id||'';
  const objectNameExact=logContext?.objectName||objectName;
  const client=logContext?.clientName||ids('clients',clientId)?.name||x.client_name||'';
- const operational=['open','active'].includes(x.status);
+ const archived=isLegacyOrderArchived(x);
+ const operational=!archived&&['open','active'].includes(x.status);
 
  return '<div class="client-detail"><button type="button" class="client-back" data-record-back>'+(objectReturnId?'← К объекту':clientReturn?'← К карточке клиента':'← К списку заказов')+'</button>'+
   '<section class="card client-detail-card"><h1>'+esc(x.title)+'</h1>'+
@@ -3130,10 +3133,11 @@ function orderDetails(x){
   '<div class="actions"><button type="button" class="compact" data-order-open-object="'+esc(x.object_id)+'">Открыть объект</button>'+
   (clientId?'<button type="button" class="compact" data-object-client-open="'+esc(clientId)+'">Открыть клиента</button>':'')+'</div>'+
   '<p class="entity-detail-meta">Статус: '+esc(label[x.status]||x.status||'Не указан')+'</p>'+
+  (archived?'<p class="tag">Архив старого VBOS. История и исходный статус сохранены.</p><button type="button" data-legacy-order-restore="'+esc(x.id)+'">Вернуть из архива</button>':isArchiveEligibleLegacyOrder(x)?'<button type="button" data-legacy-order-archive="'+esc(x.id)+'">В архив старых заказов</button>':'')+
   (data?.checklistPilotOrderIds?.includes(x.id)?'<div data-c1-order="'+esc(x.id)+'"></div>':'')+
   (x.planned_on?'<p class="entity-detail-meta">Плановая дата: '+esc(short(x.planned_on))+'</p>':'')+
   (x.notes?'<h2>Примечания</h2><p class="client-detail-notes">'+esc(x.notes)+'</p>':'')+
-  (['open','active'].includes(x.status)?'<div class="actions order-capacity-action"><button type="button" class="primary" data-workorder-capacity="'+esc(x.id)+'">📅 Найти место</button><p class="muted small">Подобрать даты выполнения через Capacity; сам заказ при этом не меняется.</p></div>':'')+
+  (operational?'<div class="actions order-capacity-action"><button type="button" class="primary" data-workorder-capacity="'+esc(x.id)+'">📅 Найти место</button><p class="muted small">Подобрать даты выполнения через Capacity; сам заказ при этом не меняется.</p></div>':'')+
   (googleOwned
    ? '<p class="entity-detail-meta">Исходный статус Google: '+esc(({planned:'Запланирован',active:'Активный',completed:'Завершён',archived:'Архивный'})[originalGoogleStatus]||originalGoogleStatus||'Не указан')+'</p>'+
      '<p class="muted">Импортировано из Google VBOS. Исходный статус и карточка заказа изменяются только в старом VBOS. Здесь можно назначать исполнителей и записывать новую работу.</p>'
@@ -3181,9 +3185,12 @@ function ordersView(){
   orderDetailId=null;
  }
  const fields=select('objectId','Объект',option(data.objects,x=>x.name,'Выбери объект'))+select('leadId','Связанный лид',option(data.leads,x=>x.title),false)+formField('title','Задание / заказ','text',true,'placeholder="Например, тёплый пол — 1-й этаж"')+formField('plannedOn','Плановая дата','date',false,'value="'+esc(data.today)+'"')+formField('notes','Примечание','textarea');
- let s='<h1>Заказы и задания</h1><p class="muted">Всего заказов: '+data.orders.length+'</p>';
+ const visible=data.orders.filter(x=>!isLegacyOrderArchived(x)),archived=data.orders.filter(isLegacyOrderArchived),eligible=visible.filter(isArchiveEligibleLegacyOrder);
+ let s='<h1>Заказы и задания</h1><p class="muted">Активных: '+visible.filter(x=>['open','active'].includes(x.status)).length+' · Всего вне архива: '+visible.length+'</p>';
  s+=data.objects.length?form('order_create','+ Создать заказ',fields):'<div class="card">Для первого заказа создай клиента и объект.</div>';
- s+='<div class="client-list">'+(!data.orders.length?'<div class="card">Пока нет заказов.</div>':data.orders.map(orderListCard).join(''))+'</div>';
+ if(eligible.length&&!data.listsTruncated)s+='<section class="card"><p class="muted">Старые незакрытые заказы из Google: '+eligible.length+'. Исходные статусы, история и финансы сохранятся.</p><button type="button" data-legacy-order-archive-all>Архивировать старые заказы ('+eligible.length+')</button></section>';
+ s+='<div class="client-list">'+(!visible.length?'<div class="card">Пока нет заказов вне архива.</div>':visible.map(orderListCard).join(''))+'</div>';
+ if(archived.length)s+='<details class="card"><summary>Архив старых заказов ('+archived.length+')</summary><div class="client-list">'+archived.map(orderListCard).join('')+'</div></details>';
  return s;
 }
 function historyView(){
@@ -3906,6 +3913,7 @@ async function sendAction(type,payload,form){
   if(type==='worker_task_finish')workerBenchmarkCache={};
   if(['order_create','crm_won_order_create','close_work_order'].includes(type))objectOrdersCard={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
  if(['order_create','crm_won_order_create','order_update','order_status','close_work_order','object_create','object_update'].includes(type))clientPortfolio=null;
+  if(['legacy_orders_archive','legacy_orders_restore'].includes(type)){myWork.snapshot=null;myWork.loaded=false;myWork.selectedOrderId='';}
   if(type==='close_work_order'){closePreviewSeq++;closePreviewState={id:null,loading:false,result:null,error:''};schedule.loaded=false;}
   if(['log_create','log_update','work_log_full_create','work_log_full_update'].includes(type))orderLogs={id:null,items:[],loaded:false,loading:false,error:'',hasMore:false,nextCursor:null,context:null};
   if(type==='object_interaction_add')objectContactState={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
@@ -3952,7 +3960,9 @@ async function sendAction(type,payload,form){
     if((tab==='crm'||tab==='estimator')&&['estimate_create','estimate_save','estimate_accept_handoff'].includes(type))await loadLeadEstimate();
     if(tab==='catalog'&&catalog.loaded)await loadCatalog(false);
     if(tab==='workers'&&['benchmark_approve','benchmark_revoke'].includes(type))await loadBenchmarkProposals();
-   if(type!=='crm_won_order_create'&&type!=='lead_convert')message('Изменения сохранены в PostgreSQL.');
+   if(type==='legacy_orders_archive')message('В архиве: '+out.count+'. История сохранена.');
+   else if(type==='legacy_orders_restore')message('Возвращено из архива: '+out.count+'.');
+   else if(type!=='crm_won_order_create'&&type!=='lead_convert')message('Изменения сохранены в PostgreSQL.');
   }catch(e){
    message('PostgreSQL подтвердил сохранение. Не удалось обновить экран: '+e.message,true);
    if(type==='estimate_save')estimateSaveFeedback('Смета сохранена, но экран не обновился: '+e.message,true);
@@ -5478,6 +5488,15 @@ $('#content').addEventListener('click',async e=>{
  if(e.target.closest('button[data-owner-more]')){await loadOwnerActivity(true);return;}
  const more=e.target.closest('button[data-history-more]');if(more){await loadHistory(true);return;}
   if(e.target.closest('button[data-catalog-more]')){await loadCatalog(true);return;}
+ const legacyArchive=e.target.closest('button[data-legacy-order-archive-all],button[data-legacy-order-archive],button[data-legacy-order-restore]');
+ if(legacyArchive){
+  if(busy||!data)return;
+  const restoring=legacyArchive.hasAttribute('data-legacy-order-restore');
+  const ids=restoring?[legacyArchive.dataset.legacyOrderRestore]:legacyArchive.hasAttribute('data-legacy-order-archive-all')?(!data.listsTruncated?data.orders.filter(isArchiveEligibleLegacyOrder).map(x=>x.id):[]):[legacyArchive.dataset.legacyOrderArchive];
+  if(!ids.length)return;
+  if(!confirm(restoring?'Вернуть заказ из архива?':'Убрать старые заказы из активного списка ('+ids.length+')? История и исходные статусы сохранятся.'))return;
+  await sendAction(restoring?'legacy_orders_restore':'legacy_orders_archive',{orderIds:ids},legacyArchive);return;
+ }
  const b=e.target.closest('button[data-act]');if(!b||busy)return;
  const type=b.dataset.act;
  if(type==='day_open'||type==='day_close'){

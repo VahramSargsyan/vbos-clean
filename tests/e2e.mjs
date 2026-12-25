@@ -4070,6 +4070,57 @@ try{
  assert.deepEqual(await serviceRows(),rows);
  console.log('HEATING_EXACT_SERVICE_PACKET_2_HTTP_PG_IMPORT_REPLAY_LEGACY_PARITY_PASS');
  }
+ // Legacy order archive is a reversible owner display overlay; use four fresh synthetic records.
+ {
+  const olds=[];
+  for(let i=0;i<4;i++){
+   const x=await create('order_create',{objectId:object.id,title:'Archive synthetic '+i,plannedOn:now},cookie);
+   await database.query("INSERT INTO public.mvp_legacy_import_map(source_system,source_entity,source_id,target_id,source_payload) VALUES('Working IP APP / M8C cutover baseline','WorkOrders',$1,$2,$3::jsonb)",['ARCHIVE_CI_'+i,x.id,JSON.stringify({status:'active',title:x.title})]);
+   olds.push(x.id);
+  }
+  const native=await create('order_create',{objectId:object.id,title:'Archive unrelated native',plannedOn:now},cookie);
+  await database.query("UPDATE public.mvp_orders SET status='active' WHERE id=ANY($1::uuid[])",[olds.slice(0,2)]);
+  const assignment=await create('worker_assign_order',{workerId:worker.id,orderId:olds[0]},cookie);
+  await seedHistoricalReduced(now,{orderId:olds[0],title:'Archived synthetic history',minutes:12});
+  const snapshot=async()=>({
+   orders:(await database.query('SELECT * FROM public.mvp_orders WHERE id=ANY($1::uuid[]) ORDER BY id',[olds])).rows,
+   sources:(await database.query("SELECT * FROM public.mvp_legacy_import_map WHERE target_id=ANY($1::uuid[]) ORDER BY target_id",[olds])).rows,
+   work:(await database.query('SELECT * FROM public.mvp_work_logs WHERE order_id=ANY($1::uuid[]) ORDER BY id',[olds])).rows,
+   assignment:(await database.query('SELECT * FROM public.mvp_worker_order_assignments WHERE order_id=ANY($1::uuid[]) ORDER BY id',[olds])).rows,
+   plans:(await database.query('SELECT * FROM public.mvp_schedule_order_items WHERE order_id=ANY($1::uuid[]) ORDER BY id',[olds])).rows
+  });
+  const before=await snapshot();
+  const archive=(orderIds,auth=cookie,type='legacy_orders_archive')=>request('/api/action',{type,payload:{orderIds,requestKey:randomUUID()}},auth);
+  assert.equal((await archive(olds,'')).status,401);
+  assert.equal((await archive([olds[0],native.id])).status,409);
+  assert.equal((await request('/api/state',undefined,cookie)).body.archivedLegacyOrderIds.filter(id=>olds.includes(id)).length,0);
+  // Reuse an existing synthetic open session if earlier fixtures left one.
+  const openFixture=(await database.query('SELECT id,order_id FROM public.mvp_sessions WHERE ended_at IS NULL LIMIT 1')).rows[0];
+  if(openFixture){
+   await database.query('UPDATE public.mvp_sessions SET order_id=$2 WHERE id=$1',[openFixture.id,olds[1]]);
+   assert.equal((await archive(olds)).status,409);
+   await database.query('UPDATE public.mvp_sessions SET order_id=$2 WHERE id=$1',[openFixture.id,openFixture.order_id]);
+  }else{
+   const activeDay=(await database.query('SELECT id FROM public.mvp_work_days WHERE day_date=$1 LIMIT 1',[now])).rows[0];
+   const blocker=(await database.query("INSERT INTO public.mvp_sessions(request_key,day_id,order_id,description) VALUES($1,$2,$3,'Archive synthetic blocker') RETURNING id",[randomUUID(),activeDay.id,olds[1]])).rows[0];
+   assert.equal((await archive(olds)).status,409);
+   await database.query('DELETE FROM public.mvp_sessions WHERE id=$1',[blocker.id]);
+  }
+  const result=await archive(olds);assert.equal(result.status,200,result.body.error);assert.equal(result.body.count,4);
+  assert.equal((await archive(olds)).status,200);
+  const state=(await request('/api/state',undefined,cookie)).body;
+  assert.deepEqual(state.archivedLegacyOrderIds.filter(id=>olds.includes(id)).sort(),olds.slice().sort());
+  assert.ok(state.orders.some(o=>o.id===native.id)&&!state.archivedLegacyOrderIds.includes(native.id));
+  assert.deepEqual(await snapshot(),before);
+  const planned=(await request('/api/my-work',undefined,cookie)).body.plannedOrders;
+  assert.ok(Array.isArray(planned));assert.ok(planned.every(o=>!olds.includes(o.id)));
+  const oldHistory=await request('/api/orders/worklogs?id='+olds[0],undefined,cookie);
+  assert.equal(oldHistory.status,200);assert.ok(oldHistory.body.items.some(x=>x.title==='Archived synthetic history'));
+  assert.equal((await archive(olds,cookie,'legacy_orders_restore')).status,200);
+  assert.equal((await request('/api/state',undefined,cookie)).body.archivedLegacyOrderIds.filter(id=>olds.includes(id)).length,0);
+  assert.deepEqual(await snapshot(),before);
+  console.log('LEGACY_ORDER_ARCHIVE_HTTP_PG_AUTH_FOUR_REPLAY_RESTORE_SOURCE_WORKLOG_ASSIGNMENT_SCHEDULE_UNCHANGED_PASS');
+ }
  console.log('DISPOSABLE_REAL_POSTGRES_AUTH_HTTP_E2E_PASS');
 }finally{
  if(server){server.kill('SIGTERM');await sleep(150);}

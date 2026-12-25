@@ -116,16 +116,18 @@ function workerSelectOptions(workers,exclude=[]){
    .map(w=>'<option value="'+esc(w.id)+'">'+esc(w.name+(w.role_title?' · '+w.role_title:''))+'</option>').join('');
 }
 function workerOrderPanel(order){
+ const archived=(data?.archivedLegacyOrderIds||[]).includes(order.id);
  const rows=(data.workerOrderAssignments||[]).filter(x=>x.order_id===order.id&&x.status==='active');
  const roster=data.workers||[],assigned=rows.map(x=>x.worker_id);
  const existing=rows.map(a=>{
   const w=roster.find(x=>x.id===a.worker_id);
   return '<div class="record"><div class="row"><strong>'+esc(w?.name||'Сотрудник вне текущего списка')+'</strong><span class="tag">'+esc(w?workerStatusLabel[w.status]||w.status:'Связь сохранена')+'</span></div>'+
-   '<button type="button" class="compact" data-act="worker_remove_order" data-worker-id="'+esc(a.worker_id)+'" data-order-id="'+esc(order.id)+'">Снять с заказа</button></div>';
+   (!archived?'<button type="button" class="compact" data-act="worker_remove_order" data-worker-id="'+esc(a.worker_id)+'" data-order-id="'+esc(order.id)+'">Снять с заказа</button>':'')+'</div>';
  }).join('');
  const choices=workerSelectOptions(roster,assigned);
  let result='<h2>Исполнители заказа</h2>'+(rows.length?existing:'<p class="muted">Исполнители ещё не назначены.</p>');
- if(['open','active'].includes(order.status)&&roster.some(w=>w.status==='active'&&!assigned.includes(w.id)))
+ if(archived)result+='<p class="muted small">Заказ в архиве: назначения сохранены. Для изменений верни заказ из архива.</p>';
+ else if(['open','active'].includes(order.status)&&roster.some(w=>w.status==='active'&&!assigned.includes(w.id)))
   result+='<form data-act="worker_assign_order" class="grid">'+
    '<input type="hidden" name="orderId" value="'+esc(order.id)+'">'+
    select('workerId','Назначить исполнителя',choices)+
@@ -235,7 +237,7 @@ function workerDayPanel(worker){
  const open=days.find(d=>d.status==='open');
  const links=data.workerDayOrders||[];
  const assignedIds=(data.workerOrderAssignments||[]).filter(a=>a.worker_id===worker.id&&a.status==='active').map(a=>a.order_id);
- const orders=(data.orders||[]).filter(o=>assignedIds.includes(o.id)&&['open','active'].includes(o.status));
+ const orders=(data.orders||[]).filter(o=>assignedIds.includes(o.id)&&!(data?.archivedLegacyOrderIds||[]).includes(o.id)&&['open','active'].includes(o.status));
  let html='<details class="worker-day-panel"><summary>Приход и уход · смены: '+fmt(days.length)+'</summary>'+
  '<p class="muted small">Это фактическое присутствие исполнителя, отдельно от WorkLog, задач, зарплаты и рабочего дня владельца.</p>';
  if(worker.status==='active'&&orders.length){
