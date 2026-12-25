@@ -327,6 +327,29 @@ try{
  assert.equal((await fetch(base+'/knowledge.js')).status,200);
  assert.equal((await fetch(base+'/knowledge.css')).status,200);
  const cookie=setup.cookie;
+ // Goals V1: synthetic owner data only; isolated writer and optimistic conflict.
+ const goalsPath='/api/business-goals';
+ assert.equal((await request(goalsPath)).status,401);
+ assert.equal((await request(goalsPath,{action:'add',revision:0,goal:{year:2027,title:'Synthetic'} })).status,401);
+ assert.deepEqual((await request(goalsPath,undefined,cookie)).body,{revision:0,goals:[]});
+ const foreignGoal=await fetch(base+goalsPath,{method:'POST',headers:{'Content-Type':'application/json','Origin':'https://foreign.invalid','Cookie':cookie},body:JSON.stringify({revision:0,action:'add',goal:{year:2027,title:'Synthetic'}})});
+ assert.equal(foreignGoal.status,403);
+ const createGoal={revision:0,action:'add',goal:{year:2027,title:'Synthetic goal',steps:['Synthetic step']}};
+ const goalRace=await Promise.all([request(goalsPath,createGoal,cookie),request(goalsPath,createGoal,cookie)]);
+ assert.deepEqual(goalRace.map(x=>x.status).sort(),[200,409]);
+ let goalState=(await request(goalsPath,undefined,cookie)).body;
+ assert.equal(goalState.goals.length,1);
+ const gg=goalState.goals[0];
+ assert.equal((await request(goalsPath,{revision:goalState.revision,action:'step-mark',goalId:gg.id,stepId:gg.steps[0].id,done:true},cookie)).status,200);
+ goalState=(await request(goalsPath,undefined,cookie)).body;
+ assert.equal(goalState.goals[0].steps[0].done,true);
+ assert.equal((await database.query("SELECT setting_key FROM public.mvp_settings WHERE setting_key='business_goals_v1'")).rowCount,1);
+ console.log('GOALS_V1_OWNER_ORIGIN_CONCURRENT_PERSISTENCE_PASS');
+ if(process.env.VBOS_GOALS_BROWSER==='1'){
+  const {verifyGoalsBrowser}=await import('./fixtures/goals-browser.mjs');
+  await verifyGoalsBrowser({base,cookie});
+ }
+
  // S1 must not implicitly create SOP tables or enable its writer.
  const sopMissing=await request('/api/knowledge',undefined,cookie);
  assert.equal(sopMissing.status,409);

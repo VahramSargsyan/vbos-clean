@@ -1,0 +1,74 @@
+import {randomUUID} from 'node:crypto';
+const KEY='business_goals_v1';
+const fail=(status,message)=>{throw Object.assign(new Error(message),{status,goalsError:true});};
+const check=(x,max,required=true)=>{
+ if(typeof x!=='string'||x.length>max||required&&!x.trim())fail(400,'Проверь текст цели или этапа.');
+ return x.trim();
+};
+const year=x=>{if(!Number.isInteger(x)||x<2026||x>2031)fail(400,'Год вне горизонта 2026–2031.');return x;};
+const due=(x,y)=>{if(x==='')return '';if(typeof x!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x)||Number(x.slice(0,4))!==y||!Number.isFinite(Date.parse(x))||new Date(x).toISOString().slice(0,10)!==x)fail(400,'Укажи корректный срок в выбранном году.');return x;};
+const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Yerevan',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+function goal(input){
+ if(!input||typeof input!=='object'||Array.isArray(input))fail(400,'Неверная карточка.');
+ const y=year(input.year);
+ const fields={year:y,title:check(input.title,140),description:check(input.description??'',600,false),deadline:due(input.deadline??'',y)};
+ return fields;
+}
+function initialGoal(input){
+ const fields=goal(input);
+ if(!Array.isArray(input.steps)||input.steps.length>30)fail(400,'Не более 30 этапов на цель.');
+ const steps=input.steps.map(t=>({id:randomUUID(),title:check(t,220),done:false,completedOn:null}));
+ if(new Set(steps.map(s=>s.title.toLowerCase())).size!==steps.length)fail(400,'Повторяющиеся этапы.');
+ return {id:randomUUID(),...fields,steps};
+}
+export function applyGoalAction(state,body,today=day()){
+ if(!body||!Number.isInteger(body.revision)||body.revision!==state.revision)fail(409,'План изменился. Обнови экран перед повтором.');
+ let goals=structuredClone(state.goals);
+ if(body.action==='import'){
+  if(goals.length)fail(409,'Импорт возможен только в пустой план. Существующие цели не заменяются.');
+  if(body.package?.format!=='vbos.business-goals.v1'||!Array.isArray(body.package.goals)||!body.package.goals.length||body.package.goals.length>60)fail(400,'Неверный формат пакета целей.');
+  goals=body.package.goals.map(initialGoal);
+  if(new Set(goals.map(g=>g.year+'|'+g.title.toLowerCase())).size!==goals.length)fail(400,'Повторяющиеся цели.');
+ }else if(body.action==='add'){
+  if(goals.length>=60)fail(400,'Достигнут предел 60 целей.');
+  const g=initialGoal({...body.goal,steps:body.goal?.steps??[]});
+  if(goals.some(x=>x.year===g.year&&x.title.toLowerCase()===g.title.toLowerCase()))fail(409,'Такая цель уже есть.');
+  goals.push(g);
+ }else{
+  const g=goals.find(x=>x.id===body.goalId);
+  if(!g)fail(404,'Цель не найдена.');
+  if(body.action==='edit'){
+   const patch=goal({...body.goal,year:g.year});
+   if(goals.some(x=>x.id!==g.id&&x.year===g.year&&x.title.toLowerCase()===patch.title.toLowerCase()))fail(409,'Такая цель уже есть.');
+   Object.assign(g,patch);
+  }else if(body.action==='step-add'){
+   if(g.steps.length>=30)fail(400,'Достигнут предел 30 этапов.');
+   const title=check(body.title,220);
+   if(g.steps.some(s=>s.title.toLowerCase()===title.toLowerCase()))fail(409,'Такой этап уже есть.');
+   g.steps.push({id:randomUUID(),title,done:false,completedOn:null});
+  }else if(body.action==='step-mark'){
+   const s=g.steps.find(s=>s.id===body.stepId);
+   if(!s||typeof body.done!=='boolean')fail(400,'Неверный этап.');
+   if(s.done!==body.done){s.done=body.done;s.completedOn=body.done?today:null;}
+  }else fail(400,'Неизвестное действие.');
+ }
+ return {revision:state.revision+1,goals};
+}
+export async function readGoals(db){
+ const q=await db.query('SELECT setting_value FROM public.mvp_settings WHERE setting_key=$1',[KEY]);
+ if(!q.rowCount)return {revision:0,goals:[]};
+ let s;try{s=JSON.parse(q.rows[0].setting_value);}catch{fail(503,'План недоступен. Записи не изменены.');}
+ if(!Number.isInteger(s?.revision)||s.revision<1||!Array.isArray(s.goals))fail(503,'План недоступен. Записи не изменены.');
+ return s;
+}
+export async function writeGoals(pool,body){
+ const c=await pool.connect();
+ try{
+  await c.query('BEGIN');
+  await c.query('SELECT pg_advisory_xact_lock(151106,203101)');
+  const result=applyGoalAction(await readGoals(c),body);
+  await c.query('INSERT INTO public.mvp_settings(setting_key,setting_value) VALUES($1,$2) ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,changed_at=now()',[KEY,JSON.stringify(result)]);
+  await c.query('COMMIT');return result;
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}
+ finally{c.release();}
+}

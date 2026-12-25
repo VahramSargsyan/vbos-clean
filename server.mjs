@@ -1,3 +1,4 @@
+import {readGoals,writeGoals} from './goals-v1.mjs';
 import {createServer} from 'node:http';
 import {knowledgeRead,knowledgeSave} from './knowledge.mjs';
 import {readAnalyticsA1} from './domains/analytics/analytics-a1.mjs';
@@ -100,6 +101,8 @@ if(!process.env.DATABASE_URL || COOKIE_KEY.length<40 || !/^[0-9a-f]{64}$/.test(C
 const attempts = new Map();
 const originPolicy = process.env.ALLOWED_ORIGIN || '';
 const files = {
+ '/goals-v1-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/goals-v1-view.mjs',import.meta.url))],
+ '/goals-v1.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/goals-v1.css',import.meta.url))],
  '/': ['text/html; charset=utf-8',readFileSync(new URL('./public/index.html',import.meta.url))],
  '/app.js': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/app.js',import.meta.url))],
  '/knowledge.js': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/knowledge.js',import.meta.url))],
@@ -594,6 +597,11 @@ async function handler(req,res){
     throw new AppError(403,'FINANCE_B12_ORIGIN_REJECTED');
    if(req.method==='POST')originCheck(req);
    if(pathname==='/api/logout'&&req.method==='POST'){cookie(res,req,true);return json(res,200,{ok:true});}
+   if(pathname==='/api/business-goals'&&['GET','POST'].includes(req.method)){
+    try{if(req.method==='POST'&&!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+     return json(res,200,req.method==='GET'?await readGoals(pool):await writeGoals(pool,await readBody(req,120000)));
+    }catch(e){if(e.goalsError)throw new AppError(e.status,e.message);throw e;}
+   }
    // A1: read-only owner analytics and privacy-projected AI TXT. Never a writer or backup route.
    if((pathname==='/api/analytics/a1'||pathname==='/api/analytics/a1/export')&&req.method==='GET'){
     try{
