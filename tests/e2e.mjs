@@ -334,7 +334,7 @@ try{
  assert.deepEqual((await request(goalsPath,undefined,cookie)).body,{revision:0,goals:[]});
  const foreignGoal=await fetch(base+goalsPath,{method:'POST',headers:{'Content-Type':'application/json','Origin':'https://foreign.invalid','Cookie':cookie},body:JSON.stringify({revision:0,action:'add',goal:{year:2027,title:'Synthetic'}})});
  assert.equal(foreignGoal.status,403);
- const createGoal={revision:0,action:'add',goal:{year:2027,title:'Synthetic goal',steps:['Synthetic step']}};
+ const createGoal={revision:0,action:'add',goal:{year:2027,title:'Synthetic goal',steps:['Длинный синтетический этап для проверки читаемости полного текста на узком мобильном экране с активной темой']}};
  const goalRace=await Promise.all([request(goalsPath,createGoal,cookie),request(goalsPath,createGoal,cookie)]);
  assert.deepEqual(goalRace.map(x=>x.status).sort(),[200,409]);
  let goalState=(await request(goalsPath,undefined,cookie)).body;

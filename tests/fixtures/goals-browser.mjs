@@ -14,6 +14,15 @@ export async function verifyGoalsBrowser({base,cookie}){
    const y=p.locator('[data-year="2027"]');if(!(await y.getAttribute('open')!==null))await y.locator('summary').click();
    await y.locator('[data-open-goal]').click();assert.equal(await y.locator('[data-step]').isChecked(),true);
    assert.equal(await y.locator('progress').getAttribute('value'),'100');
+   for(const theme of ['dark','light']){
+    await p.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    const geometry=await y.locator('.goals-check').evaluate(el=>{
+     const row=el.getBoundingClientRect(), box=el.querySelector('input').getBoundingClientRect(), text=el.querySelector('span').getBoundingClientRect();
+     return {rowWidth:row.width,boxWidth:box.width,boxHeight:box.height,textWidth:text.width,textLeft:text.left,textRight:text.right,rowRight:row.right,boxRight:box.right,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth};
+    });
+    assert.ok(geometry.boxWidth>=18&&geometry.boxWidth<=24&&geometry.boxHeight<=24,JSON.stringify(geometry));
+    assert.ok(geometry.textWidth>=geometry.rowWidth-40&&geometry.textLeft>=geometry.boxRight&&geometry.textRight<=geometry.rowRight+1&&geometry.scrollWidth<=geometry.clientWidth+1,JSON.stringify(geometry));
+   }
    await y.locator('[data-step]').uncheck();await p.getByText('Сохранено.',{exact:true}).waitFor();
    assert.equal(await y.locator('progress').getAttribute('value'),'0');
    await y.locator('[data-step]').check();await p.getByText('Сохранено.',{exact:true}).waitFor();
