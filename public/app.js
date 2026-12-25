@@ -117,7 +117,7 @@ function editRecord(type,item,fields,versionField='revision'){
  '<input type="hidden" name="id" value="'+esc(item.id)+'"><input type="hidden" name="'+key+'" value="'+esc(item[versionField])+'">'+fields+
  '<button type="submit" class="primary wide">Сохранить изменения</button></form></details>';
 }
-const label={new:'Новый',contacted:'Связались',qualified:'В работе',won:'Успешно',lost:'Отказ',transferred:'Передан',open:'Открыт',active:'В работе',done:'Завершён',cancelled:'Отменён',closed:'Закрыт'};
+const label={new:'Новый',contacted:'Связались',qualified:'На согласовании',won:'Договорились',lost:'Отказ',transferred:'Передан',open:'Открыт',active:'В работе',done:'Завершён',cancelled:'Отменён',closed:'Закрыт'};
 function setMenuOpen(open,{restoreFocus=true}={}){
  const panel=$('#appPanel'),nav=$('#tabs'),backdrop=$('#menuBackdrop'),toggle=$('#menuToggle');
  const show=Boolean(open&&!panel.hidden);
@@ -2693,10 +2693,16 @@ function crmView(){
   formField('notes','Примечание','textarea');
  let s='<h1>CRM · Обращения</h1><p class="muted small">Компактный список: нажми на строку, чтобы открыть действия и детали.</p>';
  s+='<div class="crm-new-lead">'+form('lead_create','+ Новый лид',leadFields)+'</div>';
- s+='<section class="card crm-all-leads" aria-label="Все лиды"><h2>Все лиды · '+fmt(data.leads.length)+'</h2>'+
+ s+='<section class="card crm-all-leads" aria-label="Все лиды"><h2>Лиды</h2>'+
   '<div class="actions"><button type="button" data-crm24-search="leads">Поиск и фильтры по всем лидам</button></div>'+
   '<p class="muted small">Win Score — эвристический балл 0–100, не вероятность продажи. «—» означает, что подтверждённый балл недоступен.</p></section>';
- const leadGroups=[['new','Новые'],['contacted','Связались'],['qualified','В работе'],['won','Успешные'],['lost','Отказы'],['transferred','Переданные']];
+ // Won is an internal successful agreement, not an everyday work queue.
+ // Only unfinished, confirmed CRM handoffs need a deliberate recovery entry.
+ const linkedOrderLeads=new Set((data.orders||[]).map(order=>order.lead_id).filter(Boolean));
+ const linkedClientLeads=new Set((data.leadClientLinks||[]).map(link=>link.lead_id));
+ const pendingOrders=data.listsTruncated?[]:data.leads.filter(lead=>lead.status==='won'&&linkedClientLeads.has(lead.id)&&!linkedOrderLeads.has(lead.id));
+ if(pendingOrders.length)s+='<details class="card" data-lead-order-recovery'+(crmLeadGroupOpen.recovery?' open':'')+'><summary>Нужно оформить заказ ('+pendingOrders.length+')</summary><div class="crm-compact-list">'+pendingOrders.map(crmLeadEntry).join('')+'</div></details>';
+ const leadGroups=[['new','Новые'],['contacted','Связались'],['qualified','На согласовании'],['lost','Отказы'],['transferred','Переданные']];
  for(const [status,title] of leadGroups){
   const rows=data.leads.filter(lead=>lead.status===status);
   const expanded=crmLeadGroupOpen[status]??Boolean(rows.length&&['new','contacted','qualified'].includes(status));
@@ -3266,7 +3272,7 @@ function catalogView(){
   catalogFilterSelect('tier','Уровень клиента',[['unset','Не оценён'],['regular','Обычный'],['good','Хороший'],['vip','VIP']],catalog.tier)+
   catalogFilterSelect('referral','Рекомендации',[['unset','Не оценено'],['none','Нет'],['one','Одна'],['active','Активно']],catalog.referral):
   catalog.entity==='leads'?
-  catalogFilterSelect('status','Статус лида',[['new','Новый'],['contacted','Связались'],['qualified','В работе'],['won','Успешно'],['lost','Отказ'],['transferred','Передан']],catalog.status):'';
+  catalogFilterSelect('status','Статус лида',[['new','Новый'],['contacted','Связались'],['qualified','На согласовании'],['won','Договорились'],['lost','Отказ'],['transferred','Передан']],catalog.status):'';
  let s='<h1>Поиск по базе</h1><section class="card"><form id="catalogFilters" class="grid">'+
   select('entity','Раздел',choices.map(([id,name])=>'<option value="'+id+'" '+(catalog.entity===id?'selected':'')+'>'+name+'</option>').join(''))+
   editText('q','Название, телефон, адрес или UUID',catalog.q,'search','maxlength="80" placeholder="Пусто — последние 25 записей"')+
@@ -3822,7 +3828,7 @@ function render(){
  if(tab!=='finance')financeDraftIntent='';
  if(tab!=='crm'){estimateWorkspaceOpen=false;if(crmDetailId){crmDetailId=null;crmReminderEditorLeadId=null;}}
  $('#tabs').querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
- for(const group of $('#content').querySelectorAll('[data-lead-status-group]'))crmLeadGroupOpen[group.dataset.leadStatusGroup]=group.open;
+ for(const group of $('#content').querySelectorAll('[data-lead-status-group],[data-lead-order-recovery]'))crmLeadGroupOpen[group.dataset.leadStatusGroup||'recovery']=group.open;
  $('#content').innerHTML=tab==='today'?todayView():tab==='myWork'?myWorkView():tab==='schedule'?scheduleView():tab==='crm'?crmView():tab==='knowledge'?knowledgeView():tab==='estimator'?estimatorView():tab==='clients'?clientsView():tab==='objects'?objectsView():tab==='orders'?ordersView():tab==='workers'?workersView():tab==='masters'?ms1View():tab==='serviceReference'?serviceReferenceView():tab==='historyOrders'?historyOrdersView():tab==='historyCrm'?historyCrmView():tab==='history'?historyView():tab==='catalog'?catalogView():tab==='engineering'?engineeringView():tab==='finance'||tab==='capital'?financeCapitalView(tab):tab==='analytics'?'<div id="analyticsA1Mount"><h1>Аналитика</h1><p class="muted">Загружаю…</p></div>':reportView();
  const checklistMount=document.querySelector('#content [data-c1-order]');
  if(checklistMount)void import('./checklist-c1c-view.mjs').then(m=>{checklistModule=m;if(checklistMount.isConnected)m.mount(checklistMount,api);}).catch(()=>{if(checklistMount.isConnected)checklistMount.textContent='Ход работ не загружен. Открой заказ повторно.';});

@@ -63,20 +63,30 @@ test('CRM14A: overview remains compact and full Lead row is one tap target',()=>
  assert.match(view,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
  assert.equal((view.match(/data-crm-lead-open/g)||[]).length,1);
 });
-test('CRM lead statuses are independent collapsible groups, exactly once per lead',()=>{
+test('CRM leads keep five visible groups, hide won after handoff and preserve unfinished agreement',()=>{
  const {ctx}=harness();
  const statuses=['new','contacted','qualified','won','lost','transferred'];
  ctx.data.leads=statuses.map((status,i)=>({id:'fixture-'+i,title:'LEAD_'+i,status,revision:1}));
- ctx.crmLeadGroupOpen.won=true;
+ ctx.data.leads.push({id:'pending',title:'PENDING_ORDER',status:'won',revision:1},{id:'unlinked',title:'HISTORICAL_ONLY',status:'won',revision:1});
+ ctx.data.leadClientLinks=[{lead_id:'fixture-3',client_id:'c'},{lead_id:'pending',client_id:'c'}];
+ ctx.data.orders=[{lead_id:'fixture-3'}];
  const view=vm.runInContext('crmView()',ctx);
  const groups=[...view.matchAll(/<details class="card" data-lead-status-group="([^"]+)"( open)?><summary>([^<]+)<\/summary>(.*?)<\/details>/g)];
- assert.deepEqual(groups.map(g=>g[1]),statuses);
- assert.deepEqual(groups.map(g=>Boolean(g[2])),[true,true,true,true,false,false]);
- for(let i=0;i<statuses.length;i++){
+ const visible=['new','contacted','qualified','lost','transferred'];
+ assert.deepEqual(groups.map(g=>g[1]),visible);
+ assert.deepEqual(groups.map(g=>Boolean(g[2])),[true,true,true,false,false]);
+ for(let i=0;i<visible.length;i++){
   assert.match(groups[i][3],/\(1\)/);
-  assert.match(groups[i][4],new RegExp('LEAD_'+i));
-  assert.equal((view.match(new RegExp('data-crm-lead-open="fixture-'+i+'"','g'))||[]).length,1);
+  assert.match(groups[i][4],new RegExp('LEAD_'+statuses.indexOf(visible[i])));
  }
+ assert.match(view,/На согласовании \(1\)/);
+ assert.doesNotMatch(view,/data-lead-status-group="won"|LEAD_3|Успешные|HISTORICAL_ONLY/);
+ assert.match(view,/Нужно оформить заказ \(1\)/);
+ assert.match(view,/PENDING_ORDER/);
+ ctx.data.orders.push({lead_id:'pending'});
+ const completed=vm.runInContext('crmView()',ctx);
+ assert.doesNotMatch(completed,/Нужно оформить заказ|PENDING_ORDER/);
+ assert.equal(ctx.data.leads.filter(x=>x.status==='won').length,3);
 });
 test('CRM14A: opening a Lead hides list, Focus, Capacity and Priority entirely',()=>{
  const {ctx,id,scroll}=harness();
