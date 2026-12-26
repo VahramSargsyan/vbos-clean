@@ -861,3 +861,17 @@ html[data-theme] #pwConfig .est-room-assignment select,#pwConfig .est-room-assig
 html[data-theme] #estimateDraftEditor .estimate-relink-choice input[type=checkbox],#estimateDraftEditor .estimate-relink-choice input[type=checkbox]{width:20px;height:20px;min-width:20px;min-height:20px;max-width:20px;flex:0 0 20px;padding:0;margin:0;accent-color:var(--accent)}
 #estimateDraftEditor .estimate-relink-choice{min-height:44px;align-items:center;gap:10px}
 [data-estimate-save-feedback]{margin:0;overflow-wrap:anywhere}
+
+/* Order card: one primary action, distinct secondary actions, aligned on mobile. */
+html[data-theme] .order-worker-assign{grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:12px}
+html[data-theme] .order-worker-assign label{margin:0}
+html[data-theme] .order-work-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:18px 0}
+html[data-theme] .order-work-actions button,html[data-theme] .order-worker-assign button{width:100%;min-height:46px;margin:0;font-size:14px}
+html[data-theme] .order-payment-plan{padding:8px 0 14px;margin-bottom:12px;border-bottom:1px solid var(--hairline)}
+html[data-theme] .order-plan-totals{margin:12px 0;display:grid;gap:7px}
+html[data-theme] .order-plan-totals>div{display:flex;gap:12px;justify-content:space-between;align-items:baseline}
+html[data-theme] .order-plan-totals dt{color:var(--mute);min-width:0;font-size:13px}
+html[data-theme] .order-plan-totals dd{margin:0;font-weight:650;text-align:right;overflow-wrap:anywhere}
+html[data-theme] .order-plan-form{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin:12px 0}
+html[data-theme] .order-plan-form label{margin:0;min-width:0}
+html[data-theme] .order-plan-form button{min-height:44px}

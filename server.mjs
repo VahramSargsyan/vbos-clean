@@ -1,4 +1,5 @@
 import {readGoals,writeGoals} from './goals-v1.mjs';
+import {orderPaymentPlanRead,orderPaymentPlanSave} from './order-payment-plan.mjs';
 import {createServer} from 'node:http';
 import {knowledgeRead,knowledgeSave} from './knowledge.mjs';
 import {readAnalyticsA1} from './domains/analytics/analytics-a1.mjs';
@@ -601,6 +602,12 @@ async function handler(req,res){
     try{if(req.method==='POST'&&!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
      return json(res,200,req.method==='GET'?await readGoals(pool):await writeGoals(pool,await readBody(req,120000)));
     }catch(e){if(e.goalsError)throw new AppError(e.status,e.message);throw e;}
+   }
+   // A plan is not an income posting. Preserve the current ledger/analytics writer.
+   if(pathname==='/api/orders/payment-plan'&&['GET','POST'].includes(req.method)){
+    if(req.method==='POST'&&!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    if(req.method==='GET')return json(res,200,await orderPaymentPlanRead({pool,orderId:new URL(req.url,'http://localhost').searchParams.get('orderId'),uuid,safeDate,AppError}));
+    return json(res,200,await orderPaymentPlanSave({pool,p:await readBody(req),uuid,safeDate,AppError}));
    }
    // A1: read-only owner analytics and privacy-projected AI TXT. Never a writer or backup route.
    if((pathname==='/api/analytics/a1'||pathname==='/api/analytics/a1/export')&&req.method==='GET'){

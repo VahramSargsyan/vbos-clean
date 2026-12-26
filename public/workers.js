@@ -128,10 +128,10 @@ function workerOrderPanel(order){
  let result='<h2>Исполнители заказа</h2>'+(rows.length?existing:'<p class="muted">Исполнители ещё не назначены.</p>');
  if(archived)result+='<p class="muted small">Заказ в архиве: назначения сохранены. Для изменений верни заказ из архива.</p>';
  else if(['open','active'].includes(order.status)&&roster.some(w=>w.status==='active'&&!assigned.includes(w.id)))
-  result+='<form data-act="worker_assign_order" class="grid">'+
+  result+='<form data-act="worker_assign_order" class="grid order-worker-assign">'+
    '<input type="hidden" name="orderId" value="'+esc(order.id)+'">'+
    select('workerId','Назначить исполнителя',choices)+
-   '<button type="submit" class="primary wide">Назначить на заказ</button></form>';
+   '<button type="submit" class="wide wide-button">Назначить на заказ</button></form>';
  else if(!['open','active'].includes(order.status))
   result+='<p class="muted small">Заказ закрыт: новые назначения заблокированы, история сохранена.</p>';
  return result;

@@ -813,6 +813,28 @@ try{
  console.log('CRM01_EXISTING_CLIENT_EXPLICIT_LINK_ORDER_SOURCE_REPLAY_WON_GUARD_PASS');
  const now=(await request('/api/state',undefined,cookie)).body.today;
  const order=await create('order_create',{objectId:object.id,leadId:lead.id,title:'Synthetic heating order',plannedOn:now},cookie);
+ // Payment planning is separate from the actual ledger, including when the native finance schema is not installed.
+ {
+  const path='/api/orders/payment-plan',get=path+'?orderId='+order.id;
+  const payload={orderId:order.id,revision:0,amountAMD:'240000',dueDate:'2026-12-29',requestKey:randomUUID()};
+  assert.equal((await request(get)).status,401);
+  assert.equal((await request(path,payload)).status,401);
+  assert.equal((await request(path,payload,cookie)).body.error,undefined);
+  const first=await request(get,undefined,cookie);assert.equal(first.status,200,first.body.error);
+  assert.equal(first.body.amountAMD,'240000');assert.equal(first.body.revision,1);
+  assert.equal(first.body.source,'MANUAL');assert.equal(first.body.dueDate,'2026-12-29');
+  assert.equal((await request(path,payload,cookie)).body.deduplicated,true);
+  assert.equal((await request(path,{...payload,amountAMD:'1'},cookie)).status,409);
+  assert.equal((await request(path,{...payload,requestKey:randomUUID()},cookie)).status,409);
+  assert.equal((await request(path,{...payload,revision:1,requestKey:randomUUID(),dueDate:'2026-02-30'},cookie)).status,400);
+  const cross=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://other.invalid',Cookie:cookie},body:JSON.stringify({...payload,revision:1,requestKey:randomUUID()})});
+  assert.equal(cross.status,403);
+  assert.equal((await database.query("SELECT count(*)::int n FROM public.mvp_settings WHERE setting_key=$1",['order_payment_plan_v1:'+order.id])).rows[0].n,1);
+  assert.equal((await database.query('SELECT revision,status FROM public.mvp_orders WHERE id=$1',[order.id])).rows[0].revision,order.revision);
+  assert.equal((await database.query("SELECT to_regclass('mvp_finance_native.transactions') IS NULL AS absent")).rows[0].absent,true);
+  console.log('ORDER_PAYMENT_PLAN_HTTP_AUTH_RELOAD_RETRY_REVISION_NO_LEDGER_PASS');
+ }
+
  // OBJECT_CARD_LEGACY_PARITY_BATCH1: exact owner-only object order list,
  // directly after durable new order creation; no additional test records.
  assert.equal((await request('/api/objects/orders?id='+object.id)).status,401);
@@ -1050,6 +1072,8 @@ try{
  await database.query("UPDATE public.mvp_workers SET status='active' WHERE id=$1",[worker.id]);
  console.log('V9C_CONCURRENT_CLOSE_DEACTIVATE_ASSIGNMENT_SERIALIZATION_PASS');
 
+ if(process.env.VBOS_ORDER_PAYMENT_PLAN_BROWSER==='1')
+  await (await import('./order-payment-plan.browser.mjs')).verifyOrderPaymentPlanBrowser({base,cookie,order});
  const assignmentKey=randomUUID();
  const orderWorkerPayload={type:'worker_assign_order',payload:{workerId:worker.id,orderId:order.id,requestKey:assignmentKey}};
  const workerAssigned=await request('/api/action',orderWorkerPayload,cookie);

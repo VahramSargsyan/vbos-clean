@@ -72,6 +72,7 @@ let orderContactState={id:null,items:[],loading:false,loaded:false,error:'',hasM
 let orderLogs={id:null,items:[],loaded:false,loading:false,error:'',hasMore:false,nextCursor:null,context:null};
 let checklistModule=null;
 let orderFinance={id:null,items:[],metrics:null,loading:false,loaded:false,error:'',hasMore:false,nextCursor:null,totalCount:0};
+let orderPlan={id:null,loading:false,loaded:false,saving:false,error:'',plan:null,draft:null,requestKey:null,notice:''};
 let history={filters:{mode:'day',day:'',from:'',to:'',orderId:''},items:[],nextCursor:null,hasMore:false,loaded:false,loading:false};
 let historicalOrdersPanel=null,historicalOrdersModulePromise=null;
 let historicalCrmPanel=null,historicalCrmModulePromise=null;
@@ -2993,10 +2994,84 @@ function orderFinanceMoney(value){
  const tail=f.replace(/0+$/,'');
  return (neg?'-':'')+w.replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0')+(tail?','+tail:'')+' ֏';
 }
+function newOrderPlanState(id=null){
+ return {id,loading:false,loaded:false,saving:false,error:'',plan:null,draft:null,requestKey:null,notice:''};
+}
+function validOrderPlan(p,id){
+ return p?.version==='ORDER_PAYMENT_PLAN_V1'&&p.orderId===id&&['NONE','MANUAL','ACCEPTED_ESTIMATE'].includes(p.source)&&
+ Number.isInteger(p.revision)&&p.revision>=0&&typeof p.editable==='boolean'&&
+ (p.amountAMD===null||/^(0|[1-9]\d*)(?:\.\d{1,3})?$/.test(p.amountAMD))&&
+ (p.dueDate===null||/^\d{4}-\d{2}-\d{2}$/.test(p.dueDate));
+}
+async function loadOrderPaymentPlan(id){
+ if(!id)return;
+ if(orderPlan.id!==id)orderPlan=newOrderPlanState(id);
+ const state=orderPlan;
+ if(state.loading||state.loaded||state.error||state.saving)return;
+ state.loading=true;
+ try{
+  const result=await api('/api/orders/payment-plan?orderId='+encodeURIComponent(id));
+  if(orderPlan!==state)return;
+  if(!validOrderPlan(result,id))throw Error('Не удалось подтвердить план поступления.');
+  state.plan=result;state.loaded=true;
+ }catch(error){if(orderPlan===state)state.error=String(error?.message||'План недоступен.');}
+ finally{
+  if(orderPlan===state){state.loading=false;
+   if(orderDetailId===id&&(tab==='orders'||tab==='catalog'&&catalog.entity==='orders'))render();}
+ }
+}
+function orderPlanRemainingAMD(planned,received){
+ const micros=s=>{
+  s=String(s??'');if(!/^(0|[1-9]\d*)(?:\.\d{1,6})?$/.test(s))return null;
+  const [w,f='']=s.split('.');return BigInt(w)*1000000n+BigInt(f.padEnd(6,'0'));
+ };
+ const a=micros(planned),b=micros(received);if(a===null||b===null)return null;
+ const n=a>b?a-b:0n;return String(n/1000000n)+'.'+String(n%1000000n).padStart(6,'0');
+}
+function orderPaymentPlanView(x){
+ const state=orderPlan,active=state.id===x.id,p=active?state.plan:null;
+ let h='<div class="order-payment-plan" aria-label="План поступления"><h3>План поступления</h3>';
+ if(!active||state.loading&&!state.loaded)return h+'<p class="muted">Загрузка плана…</p></div>';
+ if(!state.loaded)return h+'<p role="alert">'+esc(state.error||'План пока недоступен.')+'</p><button type="button" data-order-plan-retry="'+esc(x.id)+'">Повторить</button></div>';
+ const fact=orderFinance.id===x.id&&orderFinance.loaded;
+ const actual=fact?orderFinance.metrics?.receivedBase:null,remaining=p.amountAMD!==null&&fact?orderPlanRemainingAMD(p.amountAMD,actual):null;
+ h+='<dl class="order-plan-totals"><div><dt>Запланировано</dt><dd>'+esc(orderFinanceMoney(p.amountAMD))+'</dd></div>'+
+  '<div><dt>Фактически получено</dt><dd>'+esc(fact&&orderFinance.totalCount===0?'Нет записей':orderFinanceMoney(actual))+'</dd></div>'+
+  '<div><dt>Осталось по плану</dt><dd>'+esc(orderFinanceMoney(remaining))+'</dd></div></dl>'+
+  '<p class="small muted">'+(p.source==='ACCEPTED_ESTIMATE'?'Сумма из согласованной сметы. ':p.source==='MANUAL'?'Ручной план. ':'План не задан. ')+
+  'Это прогноз по учтённым поступлениям, а не начисленная выручка или долг.</p>'+
+  '<p class="small">Ожидаемая дата: '+esc(p.dueDate?short(p.dueDate):'Не указана')+'</p>';
+ if(p.editable){
+  const draft=state.draft||{amountAMD:p.amountAMD??'',dueDate:p.dueDate??''};
+  h+='<form data-order-payment-plan-form class="order-plan-form">'+
+   '<input type="hidden" name="orderId" value="'+esc(x.id)+'"><input type="hidden" name="revision" value="'+esc(p.revision)+'">'+
+   '<label>Плановая сумма, ֏<input name="amountAMD" type="text" inputmode="decimal" maxlength="21" required value="'+esc(draft.amountAMD)+'" placeholder="Например, 240000"></label>'+
+   '<label>Дата ожидаемого платежа<input name="dueDate" type="date" value="'+esc(draft.dueDate)+'"></label>'+
+   '<button type="submit" class="wide-button"'+(state.saving?' disabled':'')+'>'+(state.saving?'Сохраняю…':'Сохранить план')+'</button></form>';
+ }
+ if(state.error)h+='<p role="alert" class="error">'+esc(state.error)+'</p><button type="button" data-order-plan-retry="'+esc(x.id)+'">Обновить план</button>';
+ if(state.notice)h+='<p role="status" class="small">'+esc(state.notice)+'</p>';
+ return h+'</div>';
+}
+async function saveOrderPaymentPlan(form){
+ const state=orderPlan,values=Object.fromEntries(new FormData(form));
+ if(state.saving||!state.loaded||values.orderId!==state.id||!form.reportValidity())return;
+ const next={amountAMD:values.amountAMD,dueDate:values.dueDate};
+ if(!state.draft||state.draft.amountAMD!==next.amountAMD||state.draft.dueDate!==next.dueDate)state.requestKey=null;
+ state.draft=next;state.requestKey=state.requestKey||crypto.randomUUID();
+ state.saving=true;state.error='';state.notice='';render();
+ try{
+  const out=await api('/api/orders/payment-plan',{...values,requestKey:state.requestKey});
+  if(orderPlan!==state)return;
+  if(!out?.saved||!validOrderPlan(out.plan,state.id))throw Error('Сохранение не подтверждено. Обнови карточку.');
+  state.plan=out.plan;state.draft=null;state.requestKey=null;state.notice='План сохранён. Финансовые операции не созданы.';
+ }catch(error){if(orderPlan===state)state.error=String(error?.message||'Не удалось сохранить план.');}
+ finally{if(orderPlan===state){state.saving=false;render();}}
+}
 function orderFinanceView(x){
  const state=orderFinance,active=state.id===x.id;
  let h='<section class="card" aria-label="Финансовый результат заказа"><h2>Финансы заказа</h2>'+
-  '<p class="small muted">Новый учёт PostgreSQL · только операции с UUID этого заказа. Архив Google отдельно.</p>';
+  orderPaymentPlanView(x)+'<p class="small muted">Фактические операции PostgreSQL · только этого заказа. Архив Google отдельно.</p>';
  if(!active||state.loading&&!state.loaded)h+='<p role="status">Загрузка финансов…</p>';
  if(active&&state.error)h+='<p role="alert">'+esc(state.error)+'</p>'+
   '<button type="button" data-order-finance-retry="'+esc(x.id)+'">Повторить</button>';
@@ -3141,8 +3216,8 @@ function orderDetails(x){
      '<p class="muted small">Для завершения используй защищённую процедуру «Закрытие заказа» ниже.</p>'+
      (x.status==='done'?'':'<h2>Редактирование заказа</h2>'+orderEdit(x)))+
   workerOrderPanel(x)+
-  (operational?'<div class="actions"><button type="button" class="primary compact" data-act="work_start_order" data-order-id="'+esc(x.id)+'">Начать работу по заказу</button></div>'+
-   '<button type="button" class="primary wide-button" data-workflow-open="log" data-order-id="'+esc(x.id)+'">+ Записать работу</button>':'')+
+  (operational?'<div class="order-work-actions"><button type="button" class="primary wide-button" data-act="work_start_order" data-order-id="'+esc(x.id)+'">Начать работу</button>'+
+   '<button type="button" class="wide-button" data-workflow-open="log" data-order-id="'+esc(x.id)+'">+ Записать работу</button></div>':'')+
   orderFinanceView(x)+orderWorklogsView(x)+orderContactsView(x)+
   '<section class="order-close-preview card" aria-label="Проверка закрытия заказа"><h2>Закрытие заказа</h2>'
   +'<p class="muted">Предварительная проверка: заказ и расчёты не меняются.</p>'
@@ -3881,8 +3956,10 @@ function render(){
   void loadObjectContacts(objectDetailId);
  }
  if(!orderDetailId)orderFinance={id:null,items:[],metrics:null,loading:false,loaded:false,error:'',hasMore:false,nextCursor:null,totalCount:0};
+ if(!orderDetailId)orderPlan=newOrderPlanState();
  if(orderDetailId&&(tab==='orders'||(tab==='catalog'&&catalog.entity==='orders'))){
   void loadOrderFinance(orderDetailId);
+  void loadOrderPaymentPlan(orderDetailId);
   void loadOrderCardLogs(orderDetailId);
   void loadOrderContacts(orderDetailId);
  }
@@ -4078,6 +4155,7 @@ $('#content').addEventListener('submit',async e=>{
  if(e.target.matches('[data-knowledge-form]'))return; // SOP owns its form
  e.preventDefault();
  const f=e.target;
+ if(f.matches('[data-order-payment-plan-form]')){await saveOrderPaymentPlan(f);return;}
  if(tab==='estimator'&&estimatorSubtab==='materials'&&f.id==='materialOwnerForm'){await materialSubmitOwnerForm();return;}
  if(tab==='estimator'&&estimatorSubtab==='materials'&&f.id==='materialCatalogSearch'){
   materialCatalogUI.filters=Object.fromEntries(new FormData(f));await loadMaterialCatalog(false);return;
@@ -4238,6 +4316,13 @@ if(f.id==='presenceFilters'){
  await sendAction(type,payload,f);
 });
 $('#content').addEventListener('input',e=>{
+ const planForm=e.target.closest('form[data-order-payment-plan-form]');
+ if(planForm&&orderPlan.loaded&&!orderPlan.saving&&planForm.elements.namedItem('orderId')?.value===orderPlan.id){
+  const v=Object.fromEntries(new FormData(planForm));
+  if(!orderPlan.draft||orderPlan.draft.amountAMD!==v.amountAMD||orderPlan.draft.dueDate!==v.dueDate)orderPlan.requestKey=null;
+  orderPlan.draft={amountAMD:v.amountAMD,dueDate:v.dueDate};
+ }
+
  const dialogForm=e.target.closest('#workFlowBackdrop form');
  if(dialogForm)dialogForm.dataset.workflowDirty='1';
  const full=e.target.closest('form[data-full-worklog-form]');
@@ -5401,6 +5486,8 @@ $('#content').addEventListener('click',async e=>{
   }
   const orderContactMore=e.target.closest('button[data-order-contact-more]');
   if(orderContactMore&&orderDetailId===orderContactMore.dataset.orderContactMore){await loadOrderContacts(orderDetailId,true);return;}
+  const planRetry=e.target.closest('button[data-order-plan-retry]');
+  if(planRetry&&orderDetailId===planRetry.dataset.orderPlanRetry){orderPlan=newOrderPlanState(orderDetailId);await loadOrderPaymentPlan(orderDetailId);return;}
   const financeMore=e.target.closest('button[data-order-finance-more]');
   if(financeMore&&orderDetailId===financeMore.dataset.orderFinanceMore){await loadOrderFinance(orderDetailId,true);return;}
   const financeRetry=e.target.closest('button[data-order-finance-retry]');

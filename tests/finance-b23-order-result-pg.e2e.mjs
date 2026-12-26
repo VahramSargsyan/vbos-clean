@@ -9,6 +9,7 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {normalizeFinanceCreate} from '../domains/finance/finance-create-normalize.mjs';
 import {readOrderFinancialResult} from '../domains/finance/finance-native-order-result.mjs';
+import {orderPaymentPlanRead,orderPaymentPlanSave} from '../order-payment-plan.mjs';
 
 const uri=process.env.TEST_DATABASE_URL||'';
 let url;
@@ -83,6 +84,7 @@ async function insertFixture(){
  }
 }
 async function cleanup(){
+ await pool.query("DELETE FROM public.mvp_settings WHERE setting_key=$1",['order_payment_plan_v1:'+a]);
  if(seeded.length)await pool.query('DELETE FROM mvp_finance_native.transactions WHERE finance_transaction_id=ANY($1::uuid[])',[seeded]);
  await pool.query('DELETE FROM public.mvp_workers WHERE id=$1',[workerId]);
  await pool.query('DELETE FROM public.mvp_orders WHERE id=ANY($1::uuid[])',[[a,b]]);
@@ -144,6 +146,20 @@ test('Finance B23 actual isolated PostgreSQL: exact scoped sums, archived, owner
    const page=await request(a);
    await assert.rejects(readOrderFinancialResult(pool,b,{authorizeOwner:()=>true,cursor:page.nextCursor}),
     e=>e.status===400&&e.code==='B23_CURSOR_INVALID');
+  });
+  await t.test('order payment plan preserves all native ledger sums and rows',async()=>{
+   class AppError extends Error{constructor(status,message){super(message);this.status=status;}}
+   const uuid=v=>{assert.match(v,/^[0-9a-f-]{36}$/);return v;};
+   const safeDate=v=>{assert.equal(new Date(v).toISOString().slice(0,10),v);return v;};
+   const options={pool,uuid,safeDate,AppError};
+   const before=await request(a);
+   const ledgerBefore=(await pool.query('SELECT count(*)::int n FROM mvp_finance_native.transactions')).rows[0].n;
+   const saved=await orderPaymentPlanSave({...options,p:{orderId:a,amountAMD:'240000',dueDate:'2026-12-29',revision:0,requestKey:uid()}});
+   assert.equal(saved.plan.amountAMD,'240000');assert.equal((await orderPaymentPlanRead({...options,orderId:a})).source,'MANUAL');
+   const after=await request(a);assert.deepEqual(after.metrics,before.metrics);
+   assert.deepEqual(after.items,before.items);assert.equal(after.totalCount,before.totalCount);
+   assert.equal((await pool.query('SELECT count(*)::int n FROM mvp_finance_native.transactions')).rows[0].n,ledgerBefore);
+   assert.equal((await orderPaymentPlanRead({...options,orderId:b})).amountAMD,null);
   });
   await t.test('GET repetition leaves financial ledger count unchanged',async()=>{
    const before=(await pool.query('SELECT count(*)::int n FROM mvp_finance_native.transactions')).rows[0].n;
