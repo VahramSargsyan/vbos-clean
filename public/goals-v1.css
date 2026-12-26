@@ -19,3 +19,32 @@
 #goalsMount .goals-check{display:grid;grid-template-columns:22px minmax(0,1fr);align-items:start;gap:10px;min-height:44px;margin:6px 0;padding:10px 0;font-size:14px;line-height:1.4;cursor:pointer}
 #goalsMount .goals-check input[type=checkbox]{appearance:auto;display:block;box-sizing:border-box;width:22px;min-width:22px;max-width:22px;height:22px;min-height:22px;max-height:22px;padding:0;margin:0;accent-color:var(--accent)}
 #goalsMount .goals-check>span{min-width:0;overflow-wrap:anywhere;white-space:normal;line-height:1.4}
+/* Lotus is an optional visual decomposition; the original milestones remain stored. */
+#goalsMount .goals-lotus-setup{margin-bottom:14px}
+#goalsMount .lotus-layout{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+#goalsMount .lotus-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px}
+#goalsMount .lotus-head h3{margin:0;font-size:16px;overflow-wrap:anywhere}
+#goalsMount .lotus-head b{color:var(--accent)}
+#goalsMount .lotus-head small,#goalsMount .lotus-detail>small{color:var(--mute);font-size:13px}
+#goalsMount .lotus-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#goalsMount .lotus-petal,#goalsMount .lotus-core,#goalsMount .lotus-subgrid .lotus-task{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:96px;padding:8px 4px;white-space:normal;overflow-wrap:anywhere;text-align:center;border-radius:10px;border:1px solid var(--hairline);background:var(--s2);color:var(--ink);line-height:1.22}
+#goalsMount .lotus-petal{width:100%;margin:0;font-size:13px}
+#goalsMount .lotus-petal span{font-size:21px;color:var(--accent)}
+#goalsMount .lotus-petal small{color:var(--mute);font-size:12px}
+#goalsMount .lotus-petal[aria-pressed=true]{border:2px solid var(--accent);padding:7px 3px;background:var(--s3)}
+#goalsMount .lotus-core{background:var(--accent);color:#151a20;font-size:14px}
+#goalsMount .lotus-core small{font-size:12px}
+#goalsMount .lotus-subcore{background:var(--s3);border-color:var(--accent);color:var(--ink)}
+#goalsMount .lotus-seg{display:flex;gap:5px;margin:10px 0}
+#goalsMount .lotus-seg button{flex:1;min-width:0;white-space:normal;font-size:13px;margin:0;padding:8px 5px}
+#goalsMount .lotus-seg button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--s3)}
+#goalsMount .lotus-task{display:grid;grid-template-columns:22px minmax(0,1fr);align-items:center;gap:8px;margin:0;padding:9px 7px;border:1px solid var(--hairline);border-radius:10px;font-size:14px;color:var(--ink);background:var(--s2);cursor:pointer;min-width:0}
+#goalsMount .lotus-task input[type=checkbox]{appearance:auto;width:22px;min-width:22px;max-width:22px;height:22px;min-height:22px;max-height:22px;box-sizing:border-box;margin:0;padding:0;accent-color:var(--accent)}
+#goalsMount .lotus-task span{white-space:normal;overflow-wrap:anywhere;min-width:0;line-height:1.25}
+#goalsMount .lotus-subgrid .lotus-task{font-size:12px}
+#goalsMount .lotus-list{display:grid;gap:6px}
+#goalsMount .lotus-done{border-color:var(--ok,#359a68)}
+#goalsMount .lotus-task.lotus-done span{text-decoration:line-through}
+#goalsMount .goals-original{margin:14px 0}
+#goalsMount .goals-original>summary{font-size:14px;color:var(--mute);cursor:pointer}
+@media(min-width:850px){#goalsMount .goals-card:has(.goals-lotus){grid-column:1/-1}#goalsMount .lotus-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}}

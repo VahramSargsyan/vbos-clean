@@ -345,9 +345,21 @@ try{
  assert.equal(goalState.goals[0].steps[0].done,true);
  assert.equal((await database.query("SELECT setting_key FROM public.mvp_settings WHERE setting_key='business_goals_v1'")).rowCount,1);
  console.log('GOALS_V1_OWNER_ORIGIN_CONCURRENT_PERSISTENCE_PASS');
+ const lotusGoal=(await request(goalsPath,{revision:goalState.revision,action:'add',goal:{year:2026,title:'Synthetic launch',steps:['Existing milestone']}},cookie)).body;
+ const lg=lotusGoal.goals.find(g=>g.year===2026);
+ const lotusPackage={format:'vbos.business-goal-lotus.v1',year:2026,goal:lg.title,groups:Array.from({length:8},(_,i)=>({title:'Лепесток '+i,tasks:Array.from({length:8},(_,j)=>'Синтетическая подзадача '+i+'-'+j+' с длинным текстом')}))};
+ const lottery={revision:lotusGoal.revision,action:'lotus-add',goalId:lg.id,package:lotusPackage};
+ assert.equal((await request(goalsPath,lottery)).status,401);
+ const foreignLotus=await fetch(base+goalsPath,{method:'POST',headers:{'Content-Type':'application/json','Origin':'https://foreign.invalid','Cookie':cookie},body:JSON.stringify(lottery)});
+ assert.equal(foreignLotus.status,403);
  if(process.env.VBOS_GOALS_BROWSER==='1'){
   const {verifyGoalsBrowser}=await import('./fixtures/goals-browser.mjs');
-  await verifyGoalsBrowser({base,cookie});
+  await verifyGoalsBrowser({base,cookie,lotusPackage});
+  const finalLotus=(await request(goalsPath,undefined,cookie)).body.goals.find(g=>g.id===lg.id);
+  assert.deepEqual(finalLotus.steps,lg.steps);
+  assert.equal(finalLotus.lotus.groups.length,8);
+  assert.equal(finalLotus.lotus.groups.flatMap(x=>x.tasks).length,64);
+  assert.equal(finalLotus.lotus.groups.flatMap(x=>x.tasks).filter(t=>t.done).length,1);
  }
 
  // S1 must not implicitly create SOP tables or enable its writer.

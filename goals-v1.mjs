@@ -21,6 +21,17 @@ function initialGoal(input){
  if(new Set(steps.map(s=>s.title.toLowerCase())).size!==steps.length)fail(400,'Повторяющиеся этапы.');
  return {id:randomUUID(),...fields,steps};
 }
+function initialLotus(pkg,g){
+ if(pkg?.format!=='vbos.business-goal-lotus.v1'||pkg.year!==g.year||pkg.goal!==g.title||!Array.isArray(pkg.groups)||pkg.groups.length!==8)fail(400,'Пакет лотоса не соответствует выбранной цели или содержит не восемь направлений.');
+ const groups=pkg.groups.map(x=>{
+  if(!x||typeof x!=='object'||!Array.isArray(x.tasks)||x.tasks.length!==8)fail(400,'В каждом лепестке должно быть восемь подзадач.');
+  const title=check(x.title,80),tasks=x.tasks.map(t=>({id:randomUUID(),title:check(t,220),done:false,completedOn:null}));
+  if(new Set(tasks.map(t=>t.title.toLowerCase())).size!==8)fail(400,'Подзадачи в лепестке повторяются.');
+  return {id:randomUUID(),title,tasks};
+ });
+ if(new Set(groups.map(x=>x.title.toLowerCase())).size!==8)fail(400,'Названия лепестков повторяются.');
+ return {groups};
+}
 export function applyGoalAction(state,body,today=day()){
  if(!body||!Number.isInteger(body.revision)||body.revision!==state.revision)fail(409,'План изменился. Обнови экран перед повтором.');
  let goals=structuredClone(state.goals);
@@ -41,6 +52,13 @@ export function applyGoalAction(state,body,today=day()){
    const patch=goal({...body.goal,year:g.year});
    if(goals.some(x=>x.id!==g.id&&x.year===g.year&&x.title.toLowerCase()===patch.title.toLowerCase()))fail(409,'Такая цель уже есть.');
    Object.assign(g,patch);
+  }else if(body.action==='lotus-add'){
+   if(g.lotus)fail(409,'Лотос уже существует. Его данные не заменяются.');
+   g.lotus=initialLotus(body.package,g);
+  }else if(body.action==='lotus-mark'){
+   const t=g.lotus?.groups.find(x=>x.id===body.groupId)?.tasks.find(x=>x.id===body.taskId);
+   if(!t||typeof body.done!=='boolean')fail(400,'Неверная подзадача лотоса.');
+   if(t.done!==body.done){t.done=body.done;t.completedOn=body.done?today:null;}
   }else if(body.action==='step-add'){
    if(g.steps.length>=30)fail(400,'Достигнут предел 30 этапов.');
    const title=check(body.title,220);

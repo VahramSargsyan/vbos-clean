@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-export async function verifyGoalsBrowser({base,cookie}){
+export async function verifyGoalsBrowser({base,cookie,lotusPackage}){
  assert.equal(new URL(base).hostname,'127.0.0.1');
  const browser=await chromium.launch({executablePath:process.env.VBOS_CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
  try{
@@ -27,8 +27,28 @@ export async function verifyGoalsBrowser({base,cookie}){
    assert.equal(await y.locator('progress').getAttribute('value'),'0');
    await y.locator('[data-step]').check();await p.getByText('Сохранено.',{exact:true}).waitFor();
    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);assert.deepEqual(errors,[]);
+   const l=p.locator('[data-year="2026"]');if(await l.getAttribute('open')===null)await l.locator('summary').click();
+   await l.locator('[data-open-goal]').click();
+   if(width===375){
+    await l.locator('[data-lotus-toggle]').click();await l.locator('[data-lotus-text]').fill(JSON.stringify(lotusPackage));await l.locator('[data-lotus-preview]').click();await l.locator('[data-lotus-confirm]').click();
+    await l.locator('.lotus-petal').first().waitFor();assert.equal(await l.locator('.lotus-petal').count(),8);
+   }
+   await l.locator('[data-lotus-select="4"]').click();assert.equal(await l.locator('[data-lotus-task]').count(),8);
+   for(const theme of ['dark','light']){
+    await p.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    const geometry=await l.locator('.lotus-task').first().evaluate(el=>({box:el.querySelector('input').getBoundingClientRect().width,w:el.clientWidth,sw:el.scrollWidth}));
+    assert.ok(geometry.box>=18&&geometry.box<=24&&geometry.sw<=geometry.w+1,JSON.stringify(geometry));
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+   }
+   const t=l.locator('[data-lotus-task]').first();
+   if(width===375){await t.check();await l.locator('.goals-card-open progress[value="2"]').waitFor({state:'attached'});}
+   assert.equal(await t.isChecked(),true);
+   assert.equal(await l.locator('.goals-card-open progress').getAttribute('value'),'2');
+   await l.locator('[data-lotus-mode="list"]').click();assert.equal(await l.locator('.lotus-list [data-lotus-task]').count(),8);assert.equal(await l.locator('.lotus-list [data-lotus-task]').first().isChecked(),true);
+   await l.locator('.goals-original summary').click();assert.equal(await l.locator('[data-step]').count(),1);assert.equal(await l.locator('[data-step]').isChecked(),false);
+   assert.deepEqual(errors,[]);
    await ctx.close();
   }
-  console.log('GOALS_V1_MOBILE_375_390_REOPEN_CHECKBOX_PASS');
+  console.log('GOALS_V1_AND_LOTUS_MOBILE_375_390_REOPEN_CHECKBOX_PASS');
  }finally{await browser.close();}
 }

@@ -24,3 +24,26 @@ test('add, edit, milestone and undo preserve unrelated goals and stable identifi
  s=applyGoalAction(s,{revision:s.revision,action:'step-mark',goalId:g.id,stepId:g.steps[0].id,done:false},'2027-01-03');
  assert.equal(s.goals[0].steps[0].completedOn,null);
 });
+const lotusPackage=(g)=>({format:'vbos.business-goal-lotus.v1',year:g.year,goal:g.title,groups:Array.from({length:8},(_,i)=>({title:'Synthetic group '+i,tasks:Array.from({length:8},(_,j)=>'Synthetic task '+i+'-'+j)}))});
+test('lotus adds 64 private tasks without replacing existing milestones or other goals',()=>{
+ let s=seeded(),g=s.goals[0];s=applyGoalAction(s,{revision:s.revision,action:'step-mark',goalId:g.id,stepId:g.steps[0].id,done:true},'2027-01-02');g=s.goals[0];
+ const before=structuredClone(g);s=applyGoalAction(s,{revision:s.revision,action:'add',goal:{year:2028,title:'Other'}});
+ const oldOther=structuredClone(s.goals[1]),pkg=lotusPackage(g);
+ const added=applyGoalAction(s,{revision:s.revision,action:'lotus-add',goalId:g.id,package:pkg});
+ const a=added.goals[0],group=a.lotus.groups[3],t=group.tasks[4];
+ assert.deepEqual(a.steps,before.steps);assert.equal(a.id,before.id);assert.deepEqual(added.goals[1],oldOther);
+ assert.deepEqual(progress(a),{done:0,total:64,percent:0});
+ assert.throws(()=>applyGoalAction(added,{revision:added.revision,action:'lotus-add',goalId:g.id,package:pkg}),{status:409});
+ const marked=applyGoalAction(added,{revision:added.revision,action:'lotus-mark',goalId:g.id,groupId:group.id,taskId:t.id,done:true},'2027-02-01');
+ assert.deepEqual(progress(marked.goals[0]),{done:1,total:64,percent:2});assert.equal(marked.goals[0].lotus.groups[3].tasks[4].completedOn,'2027-02-01');assert.deepEqual(marked.goals[0].steps,before.steps);
+ assert.throws(()=>applyGoalAction(marked,{revision:marked.revision,action:'lotus-mark',goalId:g.id,groupId:a.lotus.groups[0].id,taskId:t.id,done:true}),{status:400});
+ const undo=applyGoalAction(marked,{revision:marked.revision,action:'lotus-mark',goalId:g.id,groupId:group.id,taskId:t.id,done:false},'2027-02-02');
+ assert.equal(undo.goals[0].lotus.groups[3].tasks[4].completedOn,null);
+});
+test('lotus rejects wrong target, malformed dimensions, duplicates and stale revisions',()=>{
+ const s=seeded(),g=s.goals[0],base=lotusPackage(g);
+ for(const change of [{year:2026},{goal:'wrong'},{groups:base.groups.slice(1)},{groups:[...base.groups.slice(0,7),base.groups[0]]},{groups:base.groups.map((x,i)=>i?x:{...x,tasks:Array(8).fill('same')})}]){
+  assert.throws(()=>applyGoalAction(s,{revision:s.revision,action:'lotus-add',goalId:g.id,package:{...base,...change}}),{status:400});
+ }
+ assert.throws(()=>applyGoalAction(s,{revision:0,action:'lotus-add',goalId:g.id,package:base}),{status:409});
+});

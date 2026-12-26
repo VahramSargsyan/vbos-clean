@@ -2,12 +2,33 @@ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const years=[2026,2027,2028,2029,2030,2031];
 const icons=['↗','★','◇','⚙','▤','◎'];
 const currentYear=()=>Number(new Intl.DateTimeFormat('en',{year:'numeric',timeZone:'Asia/Yerevan'}).format(new Date()));
-export const progress=g=>({done:g.steps.filter(s=>s.done).length,total:g.steps.length,percent:g.steps.length?Math.round(100*g.steps.filter(s=>s.done).length/g.steps.length):null});
+const stats=steps=>({done:steps.filter(s=>s.done).length,total:steps.length,percent:steps.length?Math.round(100*steps.filter(s=>s.done).length/steps.length):null});
+export const progress=g=>stats(g.lotus?g.lotus.groups.flatMap(x=>x.tasks):g.steps);
+const slots=[0,1,2,3,-1,4,5,6,7];
+const lotusIcons=['★','◎','▤','☑','▧','◇','▣','▥'];
+const validLotus=(p,g)=>p?.format==='vbos.business-goal-lotus.v1'&&p.year===g.year&&p.goal===g.title&&Array.isArray(p.groups)&&p.groups.length===8&&p.groups.every(x=>typeof x?.title==='string'&&x.title.trim()&&Array.isArray(x.tasks)&&x.tasks.length===8&&x.tasks.every(t=>typeof t==='string'&&t.trim()));
 const date=d=>d?d.split('-').reverse().join('.'):'Не задан';
 export function mount(root,api){
  let state=null,busy=false,notice='',form=null,importPackage=null;
+ const lots=new Map(), lotusDraft=new Map(), importOpen=new Set(), listMode=new Set();
  const openYears=new Set([Math.min(2031,Math.max(2026,currentYear()))]),opened=new Set();
  const field=(name,label,value='',max=140)=>'<label>'+label+'<input name="'+name+'" value="'+esc(value)+'" maxlength="'+max+'" required></label>';
+ function lotusView(g){
+  if(!g.lotus){
+   const draft=lotusDraft.get(g.id);
+   return '<section class="goals-lotus-setup"><button type="button" data-lotus-toggle="'+g.id+'" aria-expanded="'+importOpen.has(g.id)+'">'+(importOpen.has(g.id)?'Скрыть импорт лотоса':'+ Добавить лотос 3×3')+'</button>'+
+    (importOpen.has(g.id)?'<p class="muted">Импорт добавляет 8 направлений по 8 подзадач. Исходные этапы сохраняются отдельно.</p><input type="file" accept=".json,.txt,application/json,text/plain" data-lotus-file="'+g.id+'" aria-label="Файл лотоса"><label>JSON<textarea data-lotus-text="'+g.id+'" maxlength="120000"></textarea></label><button type="button" data-lotus-preview="'+g.id+'">Проверить лотос</button>'+
+    (draft?'<p>8 направлений · 64 подзадачи:</p><ul>'+draft.groups.map(x=>'<li>'+esc(x.title)+'</li>').join('')+'</ul><button type="button" class="primary" data-lotus-confirm="'+g.id+'">Добавить к цели</button>':''):'')+'</section>';
+  }
+  const groups=g.lotus.groups,sel=lots.get(g.id)??0,active=groups[sel],p=stats(active.tasks),isList=listMode.has(g.id);
+  const grid=slots.map(i=>{
+   if(i===-1)return '<div class="lotus-core"><strong>'+esc(g.title)+'</strong><small>'+g.year+'</small></div>';
+   const x=groups[i],q=stats(x.tasks);
+   return '<button type="button" class="lotus-petal'+(q.done===8?' lotus-done':'')+'" data-lotus-select="'+i+'" data-lotus-goal="'+g.id+'" aria-pressed="'+(sel===i)+'"><span aria-hidden="true">'+lotusIcons[i]+'</span><strong>'+esc(x.title)+'</strong><small>'+q.done+' / 8</small></button>';
+  }).join('');
+  const task=t=>'<label class="lotus-task'+(t.done?' lotus-done':'')+'"><input type="checkbox" data-lotus-task="'+t.id+'" data-lotus-goal="'+g.id+'" data-lotus-group="'+active.id+'" '+(t.done?'checked':'')+(busy?' disabled':'')+'><span>'+esc(t.title)+'</span></label>';
+  return '<section class="goals-lotus"><div class="lotus-head"><h3>Карта цели</h3><small>8 направлений</small></div><div class="lotus-layout"><div class="lotus-grid">'+grid+'</div><div class="lotus-detail"><div class="lotus-head"><h3>'+esc(active.title)+'</h3><b>'+p.percent+'%</b></div><progress max="100" value="'+p.percent+'" aria-label="Прогресс лепестка"></progress><small>'+p.done+' из 8 выполнено</small><div class="lotus-seg"><button type="button" data-lotus-mode="grid" data-lotus-goal="'+g.id+'" aria-pressed="'+!isList+'">Лотос 3×3</button><button type="button" data-lotus-mode="list" data-lotus-goal="'+g.id+'" aria-pressed="'+isList+'">Список</button></div><div class="'+(isList?'lotus-list':'lotus-grid lotus-subgrid')+'">'+(isList?active.tasks.map(task).join(''):slots.map(i=>i===-1?'<div class="lotus-core lotus-subcore"><strong>'+esc(active.title)+'</strong><small>8 подзадач</small></div>':task(active.tasks[i])).join(''))+'</div></div></div></section>';
+ }
  function draw(){
   if(!root.isConnected)return;
   const groups=years.map((y,i)=>{
@@ -16,13 +37,13 @@ export function mount(root,api){
    return '<details class="goals-year" data-year="'+y+'" '+(openYears.has(y)?'open':'')+'><summary><span><b>'+y+'</b></span><small>'+complete+' / '+gs.length+' целей</small></summary><div class="goals-grid">'+gs.map(g=>{
     const p=progress(g),expanded=opened.has(g.id);
     const status=p.percent===100?'Достигнуто':p.done?'В работе':'В плане';
-    return '<article class="goals-card"><button type="button" class="goals-card-open" data-open-goal="'+g.id+'" aria-expanded="'+expanded+'"><span class="goals-cover tone-'+i+'"><span class="goals-symbol" aria-hidden="true">'+icons[i]+'</span><span class="goals-status">'+status+'</span></span><span class="goals-card-body"><strong>'+esc(g.title)+'</strong><span class="goals-desc">'+esc(g.description)+'</span><span class="goals-progress-label"><span>Этапы</span><b>'+(p.percent===null?'—':p.percent+'%')+'</b></span><progress max="100" value="'+(p.percent??0)+'" aria-label="Выполнено этапов"></progress><span class="goals-meta"><span>☑ '+p.done+' из '+p.total+'</span><span>Срок: '+date(g.deadline)+'</span></span></span></button>'+
-    (expanded?'<section class="goals-detail"><h3>Этапы</h3>'+ (g.steps.length?g.steps.map(s=>'<label class="goals-check"><input type="checkbox" data-step="'+s.id+'" data-goal="'+g.id+'" '+(s.done?'checked':'')+(busy?' disabled':'')+'><span>'+esc(s.title)+(s.completedOn?'<small>Выполнено '+date(s.completedOn)+'</small>':'')+'</span></label>').join(''):'<p class="muted">Добавь этапы для оценки прогресса.</p>')+
-    '<form data-step-add="'+g.id+'"><label>Новый этап<input name="title" required maxlength="220"></label><button '+(busy?'disabled':'')+'>Добавить этап</button></form><button type="button" data-edit="'+g.id+'">Изменить цель</button></section>':'')+'</article>';
+    return '<article class="goals-card"><button type="button" class="goals-card-open" data-open-goal="'+g.id+'" aria-expanded="'+expanded+'"><span class="goals-cover tone-'+i+'"><span class="goals-symbol" aria-hidden="true">'+icons[i]+'</span><span class="goals-status">'+status+'</span></span><span class="goals-card-body"><strong>'+esc(g.title)+'</strong><span class="goals-desc">'+esc(g.description)+'</span><span class="goals-progress-label"><span>'+(g.lotus?'Подзадачи лотоса':'Этапы')+'</span><b>'+(p.percent===null?'—':p.percent+'%')+'</b></span><progress max="100" value="'+(p.percent??0)+'" aria-label="Выполнено этапов"></progress><span class="goals-meta"><span>☑ '+p.done+' из '+p.total+'</span><span>Срок: '+date(g.deadline)+'</span></span></span></button>'+
+    (expanded?'<section class="goals-detail">'+lotusView(g)+(g.lotus?'<details class="goals-original"><summary>Исходные этапы · отдельно от лотоса</summary>':'<h3>Этапы</h3>')+ (g.steps.length?g.steps.map(s=>'<label class="goals-check"><input type="checkbox" data-step="'+s.id+'" data-goal="'+g.id+'" '+(s.done?'checked':'')+(busy?' disabled':'')+'><span>'+esc(s.title)+(s.completedOn?'<small>Выполнено '+date(s.completedOn)+'</small>':'')+'</span></label>').join(''):'<p class="muted">Добавь этапы для оценки прогресса.</p>')+
+    '<form data-step-add="'+g.id+'"><label>Новый этап<input name="title" required maxlength="220"></label><button '+(busy?'disabled':'')+'>Добавить этап</button></form>'+(g.lotus?'</details>':'')+'<button type="button" data-edit="'+g.id+'">Изменить цель</button></section>':'')+'</article>';
    }).join('')+'</div><button type="button" data-add="'+y+'">+ Цель на '+y+' год</button></details>';
   }).join('');
   const g=form?.id?state.goals.find(x=>x.id===form.id):null;
-  root.innerHTML='<h1>Цели до 2031 года</h1><p class="muted">Дорожная карта бизнеса. Прогресс отражает только отмеченные этапы.</p>'+
+  root.innerHTML='<h1>Цели до 2031 года</h1><p class="muted">Дорожная карта бизнеса. Прогресс отражает отмеченные этапы или подзадачи лотоса.</p>'+
    '<p class="goals-notice" role="status">'+esc(notice)+'</p>'+
    (form?'<section class="card"><h2>'+(g?'Изменить цель':'Новая цель')+' · '+form.year+'</h2><form data-goal-form>'+field('title','Название',g?.title)+
     '<label>Описание<textarea name="description" maxlength="600">'+esc(g?.description)+'</textarea></label><label>Срок (необязательно)<input type="date" name="deadline" min="'+form.year+'-01-01" max="'+form.year+'-12-31" value="'+esc(g?.deadline)+'"></label>'+
@@ -45,6 +66,16 @@ export function mount(root,api){
   const b=e.target.closest('button');if(!b||busy||!state)return;
   capture();
   if(b.hasAttribute('data-open-goal')){const id=b.dataset.openGoal;opened.has(id)?opened.delete(id):opened.add(id);draw();}
+  else if(b.hasAttribute('data-lotus-select')){lots.set(b.dataset.lotusGoal,Number(b.dataset.lotusSelect));draw();}
+  else if(b.hasAttribute('data-lotus-mode')){const id=b.dataset.lotusGoal;b.dataset.lotusMode==='list'?listMode.add(id):listMode.delete(id);draw();}
+  else if(b.hasAttribute('data-lotus-toggle')){const id=b.dataset.lotusToggle;importOpen.has(id)?importOpen.delete(id):importOpen.add(id);draw();}
+  else if(b.hasAttribute('data-lotus-preview')){
+   const id=b.dataset.lotusPreview,g=state.goals.find(x=>x.id===id);
+   try{const p=JSON.parse(root.querySelector('[data-lotus-text="'+id+'"]').value);if(!validLotus(p,g))throw Error();lotusDraft.set(id,p);notice='Проверь направления перед добавлением.';}
+   catch{lotusDraft.delete(id);notice='Неверный пакет лотоса или выбрана другая цель.';}
+   draw();
+  }
+  else if(b.hasAttribute('data-lotus-confirm')){const id=b.dataset.lotusConfirm,p=lotusDraft.get(id);if(p)void save({action:'lotus-add',goalId:id,package:p});}
   else if(b.hasAttribute('data-add')){form={year:Number(b.dataset.add)};draw();root.querySelector('[data-goal-form] input')?.focus();}
   else if(b.hasAttribute('data-edit')){const g=state.goals.find(x=>x.id===b.dataset.edit);form={year:g.year,id:g.id};draw();root.querySelector('[data-goal-form] input')?.focus();}
   else if(b.hasAttribute('data-cancel')){form=null;draw();}
@@ -54,6 +85,8 @@ export function mount(root,api){
   }else if(b.hasAttribute('data-import-confirm')&&importPackage)void save({action:'import',package:importPackage});
  });
  root.addEventListener('change',async e=>{
+  if(e.target.matches('[data-lotus-task]'))void save({action:'lotus-mark',goalId:e.target.dataset.lotusGoal,groupId:e.target.dataset.lotusGroup,taskId:e.target.dataset.lotusTask,done:e.target.checked});
+  if(e.target.matches('[data-lotus-file]')){const file=e.target.files[0],id=e.target.dataset.lotusFile;if(!file)return;if(file.size>120000){notice='Файл слишком большой.';draw();return;}const content=await file.text(),target=root.querySelector('[data-lotus-text="'+id+'"]');if(target)target.value=content;}
   if(e.target.matches('[data-step]'))void save({action:'step-mark',goalId:e.target.dataset.goal,stepId:e.target.dataset.step,done:e.target.checked});
   if(e.target.matches('[data-import-file]')){const file=e.target.files[0];if(!file)return;if(file.size>120000){notice='Файл слишком большой.';draw();return;}root.querySelector('[data-import-text]').value=await file.text();}
  });
