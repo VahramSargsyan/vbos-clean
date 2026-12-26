@@ -40,6 +40,19 @@ export async function verifyOrderPaymentPlanBrowser({base,cookie,order}){
   const res=await saved,body=await res.json();assert.equal(res.status(),200,body.error);assert.equal(body.plan.amountAMD,'250000');
   await page.locator('.order-payment-plan').getByText('План сохранён. Финансовые операции не созданы.').waitFor({state:'visible'});
   await open();assert.equal(await form.locator('[name="amountAMD"]').inputValue(),'250000');assert.equal(await form.locator('[name="dueDate"]').inputValue(),'2026-12-30');
+  const timeForm=page.locator('[data-order-time-plan-form]');
+  await timeForm.waitFor({state:'visible'});
+  assert.equal(await timeForm.locator('[name="hours"]').inputValue(),'16');
+  for(const width of [375,390]){await page.setViewportSize({width,height:812});assert.ok(await timeForm.evaluate(f=>f.scrollWidth<=f.clientWidth+1));}
+  await timeForm.locator('[name="hours"]').fill('15');
+  await timeForm.locator('[name="minutes"]').fill('30');
+  const timeSaved=page.waitForResponse(r=>r.url().endsWith('/api/orders/time-plan')&&r.request().method()==='POST');
+  await timeForm.locator('button[type="submit"]').click();
+  const timeRes=await timeSaved,timeBody=await timeRes.json();assert.equal(timeRes.status(),200,timeBody.error);assert.equal(timeBody.plan.plannedMinutes,930);
+  await page.locator('.order-time-plan').getByText('План времени сохранён.').waitFor({state:'visible'});
+  await open();await timeForm.waitFor({state:'visible'});assert.equal(await timeForm.locator('[name="hours"]').inputValue(),'15');assert.equal(await timeForm.locator('[name="minutes"]').inputValue(),'30');
+  assert.equal(await form.locator('[name="amountAMD"]').inputValue(),'250000');
+  console.log('ORDER_TIME_PLAN_CHROMIUM_375_390_SAVE_REOPEN_PAYMENT_UNCHANGED_PASS');
   assert.deepEqual(errors,[]);
   await context.close();
   console.log('ORDER_PAYMENT_PLAN_CHROMIUM_375_390_LIGHT_DARK_SAVE_REOPEN_PASS');

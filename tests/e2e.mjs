@@ -834,6 +834,22 @@ try{
   assert.equal((await database.query("SELECT to_regclass('mvp_finance_native.transactions') IS NULL AS absent")).rows[0].absent,true);
   console.log('ORDER_PAYMENT_PLAN_HTTP_AUTH_RELOAD_RETRY_REVISION_NO_LEDGER_PASS');
  }
+ {
+  const path='/api/orders/time-plan',get=path+'?orderId='+order.id;
+  const p={orderId:order.id,revision:0,plannedMinutes:960,requestKey:randomUUID()};
+  assert.equal((await request(get)).status,401);
+  assert.equal((await request(path,p)).status,401);
+  const before=await request(get,undefined,cookie);assert.equal(before.status,200,before.body.error);
+  assert.equal(before.body.plannedMinutes,null);assert.equal(before.body.actualOwnerMinutes,null);
+  const saved=await request(path,p,cookie);assert.equal(saved.status,200,saved.body.error);assert.equal(saved.body.plan.plannedMinutes,960);
+  assert.equal((await request(path,p,cookie)).body.deduplicated,true);
+  assert.equal((await request(path,{...p,requestKey:randomUUID()},cookie)).status,409);
+  assert.equal((await request(path,{...p,requestKey:randomUUID(),plannedMinutes:-1},cookie)).status,400);
+  assert.equal((await request(get,undefined,cookie)).body.plannedMinutes,960);
+  assert.equal((await request('/api/orders/payment-plan?orderId='+order.id,undefined,cookie)).body.amountAMD,'240000');
+  console.log('ORDER_TIME_PLAN_HTTP_AUTH_RELOAD_RETRY_NO_PAYMENT_MUTATION_PASS');
+ }
+
 
  // OBJECT_CARD_LEGACY_PARITY_BATCH1: exact owner-only object order list,
  // directly after durable new order creation; no additional test records.
@@ -3963,6 +3979,16 @@ try{
   const second=await request('/api/action',{type:'work_log_full_create',payload:withReason},cookie);
   assert.equal(second.status,200,second.body.error);
   assert.equal(second.body.item.detail.gap_reason,'lunch');
+  {
+   const get='/api/orders/time-plan?orderId='+fullOrder.id;
+   const before=await request(get,undefined,cookie);assert.equal(before.status,200,before.body.error);
+   assert.equal(before.body.actualOwnerMinutes,180);assert.equal(before.body.workLogCount,2);
+   const savedPlan=await request('/api/orders/time-plan',{orderId:fullOrder.id,revision:0,plannedMinutes:150,requestKey:randomUUID()},cookie);
+   assert.equal(savedPlan.status,200,savedPlan.body.error);assert.equal(savedPlan.body.plan.varianceMinutes,30);
+   assert.equal((await request(get,undefined,cookie)).body.actualOwnerMinutes,180);
+   console.log('ORDER_TIME_PLAN_REAL_WORKLOG_PLAN_FACT_TOTALS_PASS');
+  }
+
   const updateKey=randomUUID();
   const changed={...payload,id,revision:1,workDetail:'21 мм',requestKey:updateKey};
   const corrected=await request('/api/action',{type:'work_log_full_update',payload:changed},cookie);

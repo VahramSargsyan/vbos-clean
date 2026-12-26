@@ -73,6 +73,7 @@ let orderLogs={id:null,items:[],loaded:false,loading:false,error:'',hasMore:fals
 let checklistModule=null;
 let orderFinance={id:null,items:[],metrics:null,loading:false,loaded:false,error:'',hasMore:false,nextCursor:null,totalCount:0};
 let orderPlan={id:null,loading:false,loaded:false,saving:false,error:'',plan:null,draft:null,requestKey:null,notice:''};
+let orderTimePlan=newOrderPlanState();
 let history={filters:{mode:'day',day:'',from:'',to:'',orderId:''},items:[],nextCursor:null,hasMore:false,loaded:false,loading:false};
 let historicalOrdersPanel=null,historicalOrdersModulePromise=null;
 let historicalCrmPanel=null,historicalCrmModulePromise=null;
@@ -3068,6 +3069,74 @@ async function saveOrderPaymentPlan(form){
  }catch(error){if(orderPlan===state)state.error=String(error?.message||'Не удалось сохранить план.');}
  finally{if(orderPlan===state){state.saving=false;render();}}
 }
+function validOrderTimePlan(p,id){
+ return p?.version==='ORDER_TIME_PLAN_V1'&&p.orderId===id&&typeof p.editable==='boolean'&&
+ Number.isInteger(p.revision)&&p.revision>=0&&(p.plannedMinutes===null||Number.isSafeInteger(p.plannedMinutes)&&p.plannedMinutes>=0)&&
+ Number.isInteger(p.unknownWorkLogs)&&p.unknownWorkLogs>=0&&Number.isInteger(p.workLogCount)&&p.workLogCount>=p.unknownWorkLogs&&
+ ['actualOwnerMinutes','workerMinutes','varianceMinutes'].every(k=>p[k]===null||Number.isFinite(p[k]));
+}
+async function loadOrderTimePlan(id){
+ if(!id)return;
+ if(orderTimePlan.id!==id)orderTimePlan=newOrderPlanState(id);
+ const state=orderTimePlan;
+ if(state.loading||state.loaded||state.error||state.saving)return;
+ state.loading=true;
+ try{
+  const result=await api('/api/orders/time-plan?orderId='+encodeURIComponent(id));
+  if(orderTimePlan!==state)return;
+  if(!validOrderTimePlan(result,id))throw Error('Не удалось подтвердить план времени.');
+  state.plan=result;state.loaded=true;
+ }catch(error){if(orderTimePlan===state)state.error=error.message||'Время недоступно.';}
+ finally{if(orderTimePlan===state){state.loading=false;
+  if(orderDetailId===id&&(tab==='orders'||tab==='catalog'&&catalog.entity==='orders'))render();}}
+}
+function orderMinutesLabel(n,signed=false){
+ if(n===null||!Number.isFinite(n))return '—';
+ const rounded=Math.round(Math.abs(n)),prefix=signed&&n!==0?(n>0?'+':'−'):'';
+ return prefix+Math.floor(rounded/60)+' ч '+String(rounded%60).padStart(2,'0')+' мин';
+}
+function orderTimePlanView(x){
+ const state=orderTimePlan,active=state.id===x.id,p=active?state.plan:null;
+ let h='<section class="card order-time-plan" aria-label="План времени"><h2>План времени</h2>';
+ if(!active||state.loading&&!state.loaded)return h+'<p class="muted">Загрузка плана…</p></section>';
+ if(!state.loaded)return h+'<p role="alert">'+esc(state.error||'План пока недоступен.')+'</p><button type="button" data-order-time-plan-retry="'+esc(x.id)+'">Повторить</button></section>';
+ h+='<dl class="order-plan-totals"><div><dt>Запланировано (моё время)</dt><dd>'+esc(orderMinutesLabel(p.plannedMinutes))+'</dd></div>'+
+  '<div><dt>Фактически отработано</dt><dd>'+esc(orderMinutesLabel(p.actualOwnerMinutes))+'</dd></div>'+
+  '<div><dt>Отклонение от плана</dt><dd>'+esc(orderMinutesLabel(p.varianceMinutes,true))+'</dd></div>'+
+  '<div><dt>Помощники (отдельно)</dt><dd>'+esc(orderMinutesLabel(p.workerMinutes))+'</dd></div></dl>'+
+  '<p class="small muted">Факт — записанные интервалы WorkLog владельца, включая совместную работу один раз. Календарь и время помощников не входят в этот план.</p>'+
+  (p.unknownWorkLogs?'<p class="error small">Есть сокращённые записи без исполнителя: факт неполный, итоговое отклонение неизвестно.</p>':'')+
+  (!p.workLogCount?'<p class="small muted">Фактических записей ещё нет.</p>':'');
+ if(p.editable){
+  const d=state.draft||{hours:p.plannedMinutes===null?'':Math.floor(p.plannedMinutes/60),minutes:p.plannedMinutes===null?0:p.plannedMinutes%60};
+  h+='<form data-order-time-plan-form class="order-plan-form">'+
+   '<input type="hidden" name="orderId" value="'+esc(x.id)+'"><input type="hidden" name="revision" value="'+esc(p.revision)+'">'+
+   '<div class="order-time-fields"><label>Часы<input type="number" name="hours" min="0" max="10000" step="1" inputmode="numeric" required value="'+esc(d.hours)+'"></label>'+
+   '<label>Минуты<input type="number" name="minutes" min="0" max="59" step="1" inputmode="numeric" required value="'+esc(d.minutes)+'"></label></div>'+
+   '<button type="submit" class="wide-button"'+(state.saving?' disabled':'')+'>'+(state.saving?'Сохраняю…':'Сохранить план времени')+'</button></form>';
+ }
+ if(state.error)h+='<p role="alert" class="error">'+esc(state.error)+'</p><button type="button" data-order-time-plan-retry="'+esc(x.id)+'">Обновить план</button>';
+ if(state.notice)h+='<p role="status" class="small">'+esc(state.notice)+'</p>';
+ return h+'</section>';
+}
+async function saveOrderTimePlan(form){
+ const state=orderTimePlan,v=Object.fromEntries(new FormData(form));
+ if(state.saving||!state.loaded||v.orderId!==state.id||!form.reportValidity())return;
+ if(!/^\d+$/.test(v.hours)||!/^\d+$/.test(v.minutes))return;
+ const plannedMinutes=Number(v.hours)*60+Number(v.minutes);
+ if(plannedMinutes>600000){state.error='Максимум 10 000 часов.';render();return;}
+ const next={hours:v.hours,minutes:v.minutes};
+ if(!state.draft||String(state.draft.hours)!==next.hours||String(state.draft.minutes)!==next.minutes)state.requestKey=null;
+ state.draft=next;state.requestKey=state.requestKey||crypto.randomUUID();
+ state.saving=true;state.error='';state.notice='';render();
+ try{
+  const out=await api('/api/orders/time-plan',{orderId:v.orderId,revision:v.revision,plannedMinutes,requestKey:state.requestKey});
+  if(orderTimePlan!==state)return;
+  if(!out?.saved||!validOrderTimePlan(out.plan,state.id))throw Error('Сохранение не подтверждено. Обнови карточку.');
+  state.plan=out.plan;state.draft=null;state.requestKey=null;state.notice='План времени сохранён.';
+ }catch(error){if(orderTimePlan===state)state.error=error.message||'Не удалось сохранить план времени.';}
+ finally{if(orderTimePlan===state){state.saving=false;render();}}
+}
 function orderFinanceView(x){
  const state=orderFinance,active=state.id===x.id;
  let h='<section class="card" aria-label="Финансовый результат заказа"><h2>Финансы заказа</h2>'+
@@ -3218,7 +3287,7 @@ function orderDetails(x){
   workerOrderPanel(x)+
   (operational?'<div class="order-work-actions"><button type="button" class="primary wide-button" data-act="work_start_order" data-order-id="'+esc(x.id)+'">Начать работу</button>'+
    '<button type="button" class="wide-button" data-workflow-open="log" data-order-id="'+esc(x.id)+'">+ Записать работу</button></div>':'')+
-  orderFinanceView(x)+orderWorklogsView(x)+orderContactsView(x)+
+  orderFinanceView(x)+orderTimePlanView(x)+orderWorklogsView(x)+orderContactsView(x)+
   '<section class="order-close-preview card" aria-label="Проверка закрытия заказа"><h2>Закрытие заказа</h2>'
   +'<p class="muted">Предварительная проверка: заказ и расчёты не меняются.</p>'
   +'<button type="button" data-close-preview="'+esc(x.id)+'"'+(closePreviewState.id===x.id&&closePreviewState.loading?' disabled':'')+'>Проверить закрытие</button>'
@@ -3957,9 +4026,11 @@ function render(){
  }
  if(!orderDetailId)orderFinance={id:null,items:[],metrics:null,loading:false,loaded:false,error:'',hasMore:false,nextCursor:null,totalCount:0};
  if(!orderDetailId)orderPlan=newOrderPlanState();
+ if(!orderDetailId)orderTimePlan=newOrderPlanState();
  if(orderDetailId&&(tab==='orders'||(tab==='catalog'&&catalog.entity==='orders'))){
   void loadOrderFinance(orderDetailId);
   void loadOrderPaymentPlan(orderDetailId);
+  void loadOrderTimePlan(orderDetailId);
   void loadOrderCardLogs(orderDetailId);
   void loadOrderContacts(orderDetailId);
  }
@@ -4002,6 +4073,7 @@ async function sendAction(type,payload,form){
   if(['legacy_orders_archive','legacy_orders_restore'].includes(type)){myWork.snapshot=null;myWork.loaded=false;myWork.selectedOrderId='';}
   if(type==='close_work_order'){closePreviewSeq++;closePreviewState={id:null,loading:false,result:null,error:''};schedule.loaded=false;}
   if(['log_create','log_update','work_log_full_create','work_log_full_update'].includes(type))orderLogs={id:null,items:[],loaded:false,loading:false,error:'',hasMore:false,nextCursor:null,context:null};
+  if(['log_create','log_update','work_log_full_create','work_log_full_update'].includes(type))orderTimePlan=newOrderPlanState();
   if(type==='object_interaction_add')objectContactState={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
  if(type==='order_interaction_add')orderContactState={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
   if(['crm_reminder_save','crm_interaction_add','lead_status','lead_convert','lead_visit_record','lead_update'].includes(type))crmSignalView={leadId:null,loading:false,signal:null,history:null,error:''};
@@ -4156,6 +4228,7 @@ $('#content').addEventListener('submit',async e=>{
  e.preventDefault();
  const f=e.target;
  if(f.matches('[data-order-payment-plan-form]')){await saveOrderPaymentPlan(f);return;}
+ if(f.matches('[data-order-time-plan-form]')){await saveOrderTimePlan(f);return;}
  if(tab==='estimator'&&estimatorSubtab==='materials'&&f.id==='materialOwnerForm'){await materialSubmitOwnerForm();return;}
  if(tab==='estimator'&&estimatorSubtab==='materials'&&f.id==='materialCatalogSearch'){
   materialCatalogUI.filters=Object.fromEntries(new FormData(f));await loadMaterialCatalog(false);return;
@@ -4316,6 +4389,12 @@ if(f.id==='presenceFilters'){
  await sendAction(type,payload,f);
 });
 $('#content').addEventListener('input',e=>{
+ const timeForm=e.target.closest('form[data-order-time-plan-form]');
+ if(timeForm&&orderTimePlan.loaded&&!orderTimePlan.saving&&timeForm.elements.namedItem('orderId')?.value===orderTimePlan.id){
+  const v=Object.fromEntries(new FormData(timeForm));
+  if(!orderTimePlan.draft||String(orderTimePlan.draft.hours)!==v.hours||String(orderTimePlan.draft.minutes)!==v.minutes)orderTimePlan.requestKey=null;
+  orderTimePlan.draft={hours:v.hours,minutes:v.minutes};
+ }
  const planForm=e.target.closest('form[data-order-payment-plan-form]');
  if(planForm&&orderPlan.loaded&&!orderPlan.saving&&planForm.elements.namedItem('orderId')?.value===orderPlan.id){
   const v=Object.fromEntries(new FormData(planForm));
@@ -5486,6 +5565,8 @@ $('#content').addEventListener('click',async e=>{
   }
   const orderContactMore=e.target.closest('button[data-order-contact-more]');
   if(orderContactMore&&orderDetailId===orderContactMore.dataset.orderContactMore){await loadOrderContacts(orderDetailId,true);return;}
+  const timePlanRetry=e.target.closest('button[data-order-time-plan-retry]');
+  if(timePlanRetry&&orderDetailId===timePlanRetry.dataset.orderTimePlanRetry){orderTimePlan=newOrderPlanState(orderDetailId);await loadOrderTimePlan(orderDetailId);return;}
   const planRetry=e.target.closest('button[data-order-plan-retry]');
   if(planRetry&&orderDetailId===planRetry.dataset.orderPlanRetry){orderPlan=newOrderPlanState(orderDetailId);await loadOrderPaymentPlan(orderDetailId);return;}
   const financeMore=e.target.closest('button[data-order-finance-more]');

@@ -109,7 +109,7 @@ test('numeric zero from PostgreSQL empty SUM is normalized to six-decimal AMD',a
 test('Order card retains original work/contact/status actions and adds read-only finance',()=>{
  const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
  const server=readFileSync(new URL('../server.mjs',import.meta.url),'utf8');
- for(const key of ['orderFinanceView(x)+orderWorklogsView(x)+orderContactsView(x)',
+ for(const key of ['orderFinanceView(x)+orderTimePlanView(x)+orderWorklogsView(x)+orderContactsView(x)',
   'data-order-finance-more','data-order-finance-retry','loadOrderFinance(orderDetailId)',
   'data-order-open-object','data-order-logs-more','data-order-contact-more',
   'work_start_order','data-workflow-open="log"'])

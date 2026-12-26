@@ -22,7 +22,7 @@ function parseStored(raw,orderId,E,safeDate,uuid){
   return x;
  }catch{throw new E(503,'Сохранённый план поступления повреждён. Не перезаписывай его.');}
 }
-async function parent(db,orderId,E,lock=false){
+export async function orderPlanParent(db,orderId,E,lock=false){
  const r=(await db.query(
   "SELECT o.id,o.status,EXISTS(SELECT 1 FROM public.mvp_legacy_import_map m WHERE m.target_id=o.id AND m.source_entity='WorkOrders' AND m.source_system='Working IP APP / M8C cutover baseline') AS legacy,"+
   "(SELECT accepted_total_amd::text FROM public.mvp_estimates WHERE work_order_id=o.id AND status='accepted') AS estimate_total "+
@@ -45,7 +45,7 @@ export async function orderPaymentPlanRead({pool,orderId,uuid,safeDate,AppError}
  const db=await pool.connect();
  try{
   await db.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-  const order=await parent(db,id,AppError);
+  const order=await orderPlanParent(db,id,AppError);
   return view(order,await current(db,id,AppError,safeDate,uuid),AppError);
  }finally{await db.query('ROLLBACK').catch(()=>{});db.release();}
 }
@@ -62,7 +62,7 @@ export async function orderPaymentPlanSave({pool,p,uuid,safeDate,AppError}){
  try{
   await db.query('BEGIN');
   // Locks this exact order, including the first write when the settings row does not exist.
-  const order=await parent(db,id,AppError,true);
+  const order=await orderPlanParent(db,id,AppError,true);
   const old=await current(db,id,AppError,safeDate,uuid);
   if(old?.requestKey===key){
    if(old.revision!==revision+1||old.amountAMD!==amountAMD||old.dueDate!==dueDate)
