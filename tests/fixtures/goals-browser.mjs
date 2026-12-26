@@ -46,6 +46,16 @@ export async function verifyGoalsBrowser({base,cookie,lotusPackage}){
    assert.equal(await l.locator('.goals-card-open progress').getAttribute('value'),'2');
    await l.locator('[data-lotus-mode="list"]').click();assert.equal(await l.locator('.lotus-list [data-lotus-task]').count(),8);assert.equal(await l.locator('.lotus-list [data-lotus-task]').first().isChecked(),true);
    await l.locator('.goals-original summary').click();assert.equal(await l.locator('[data-step]').count(),1);assert.equal(await l.locator('[data-step]').isChecked(),false);
+   if(width===390){
+    const batch={format:'vbos.business-goal-lotus.batch.v1',lotuses:[lotusPackage,{...lotusPackage,year:2027,goal:'Synthetic goal'}]};
+    await p.locator('[data-batch-toggle]').click();await p.locator('[data-batch-file]').setInputFiles({name:'synthetic-batch.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(batch))});await p.locator('[data-batch-confirm]').waitFor();
+    assert.equal(await p.getByText('2026 · Synthetic launch — уже есть, сохранится',{exact:true}).count(),1);
+    assert.equal(await p.getByText('2027 · Synthetic goal — добавится 64 подзадачи',{exact:true}).count(),1);
+    await p.locator('[data-batch-confirm]').click();
+    await y.locator('.lotus-petal').first().waitFor();assert.equal(await y.locator('.lotus-petal').count(),8);
+    await y.locator('.goals-original summary').click();assert.equal(await y.locator('[data-step]').isChecked(),true);
+    assert.equal(await l.locator('.goals-card-open progress').getAttribute('value'),'2');
+   }
    assert.deepEqual(errors,[]);
    await ctx.close();
   }

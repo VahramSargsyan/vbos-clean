@@ -47,3 +47,17 @@ test('lotus rejects wrong target, malformed dimensions, duplicates and stale rev
  }
  assert.throws(()=>applyGoalAction(s,{revision:0,action:'lotus-add',goalId:g.id,package:base}),{status:409});
 });
+test('batch import validates every goal atomically, preserves populated lotus and marks, rejects retries',()=>{
+ let s=seeded();const g=s.goals[0];s=applyGoalAction(s,{revision:s.revision,action:'add',goal:{year:2028,title:'Other',steps:['Keep']}});
+ const other=s.goals[1];const one=lotusPackage(g),two=lotusPackage(other);
+ s=applyGoalAction(s,{revision:s.revision,action:'lotus-add',goalId:g.id,package:one});
+ const grp=s.goals[0].lotus.groups[0],t=grp.tasks[0];
+ s=applyGoalAction(s,{revision:s.revision,action:'lotus-mark',goalId:g.id,groupId:grp.id,taskId:t.id,done:true},'2027-01-02');
+ const saved=structuredClone(s);
+ const pack={format:'vbos.business-goal-lotus.batch.v1',lotuses:[one,two]};
+ assert.throws(()=>applyGoalAction(s,{revision:s.revision,action:'lotus-batch',package:{...pack,lotuses:[one,two,{...two,goal:'Missing'}]}}),{status:400});
+ assert.deepEqual(s,saved);
+ const result=applyGoalAction(s,{revision:s.revision,action:'lotus-batch',package:pack});
+ assert.deepEqual(result.goals[0],saved.goals[0]);assert.deepEqual(result.goals[1].steps,other.steps);assert.equal(progress(result.goals[1]).total,64);
+ assert.throws(()=>applyGoalAction(result,{revision:result.revision,action:'lotus-batch',package:pack}),{status:409});
+});

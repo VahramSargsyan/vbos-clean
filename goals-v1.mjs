@@ -40,6 +40,18 @@ export function applyGoalAction(state,body,today=day()){
   if(body.package?.format!=='vbos.business-goals.v1'||!Array.isArray(body.package.goals)||!body.package.goals.length||body.package.goals.length>60)fail(400,'Неверный формат пакета целей.');
   goals=body.package.goals.map(initialGoal);
   if(new Set(goals.map(g=>g.year+'|'+g.title.toLowerCase())).size!==goals.length)fail(400,'Повторяющиеся цели.');
+ }else if(body.action==='lotus-batch'){
+  const pkg=body.package;
+  if(pkg?.format!=='vbos.business-goal-lotus.batch.v1'||!Array.isArray(pkg.lotuses)||pkg.lotuses.length<1||pkg.lotuses.length>6)fail(400,'Неверный пакет лотосов.');
+  const seen=new Set();let added=0;
+  for(const item of pkg.lotuses){
+   const g=goals.find(g=>g.year===item?.year&&g.title===item.goal);
+   if(!g||seen.has(g.id))fail(400,'Цель пакета отсутствует или повторяется.');
+   seen.add(g.id);
+   const lotus=initialLotus({...item,format:'vbos.business-goal-lotus.v1'},g);
+   if(!g.lotus){g.lotus=lotus;added++;}
+  }
+  if(!added)fail(409,'Все лотосы пакета уже существуют. Изменений нет.');
  }else if(body.action==='add'){
   if(goals.length>=60)fail(400,'Достигнут предел 60 целей.');
   const g=initialGoal({...body.goal,steps:body.goal?.steps??[]});
