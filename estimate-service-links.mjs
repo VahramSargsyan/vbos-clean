@@ -4,6 +4,7 @@ import {verifiedServiceSourceTx} from './worklog-service-source.mjs';
 import {mastersServicesAuthority,requireMastersServicesAuthority} from './masters-authority.mjs';
 import {REFERENCE_BATCH} from './service-reference.mjs';
 import {listPlumbingItems} from './public/estimate-plumbing.mjs';
+import {MAX_PLUMBING_BATCH_CARDS} from './public/estimate-material-pricing.mjs';
 import {isPendingBaxiMaterial} from './public/estimate-heating-view.mjs';
 import {validateCombinedSnapshot,combinedRowCardKey,combinedRowOriginal,isCombinedHeatingAction,verifyCombinedNewLineTx,verifyMagistralAccessoriesTx} from './estimate-combined-contract.mjs';
 
@@ -59,7 +60,7 @@ export function normalizeCalculationBatches(raw,{uuid,AppError:E}){
   if(!['ECONOM','STANDARD_PLUS','VIP'].includes(inputSnapshot.tariff))bad(E,'Неверный тариф snapshot.');
   if(b.mode==='BATCH'){
    const {cards,config}=inputSnapshot;
-   if(!object(cards)||!object(config)||Object.keys(cards).length>12||Object.keys(config).some(k=>!Object.hasOwn(cards,k)))bad(E,'Неверные карточки snapshot.');
+   if(!object(cards)||!object(config)||Object.keys(cards).length>MAX_PLUMBING_BATCH_CARDS||Object.keys(config).some(k=>!Object.hasOwn(cards,k)))bad(E,'Неверные карточки snapshot.');
    for(const [k,v] of Object.entries(cards)){
     cardId(k,E);
     if(!object(v)||!/^\d{1,2}$/.test(String(v.quantity??''))||Number(v.quantity)<1||Number(v.quantity)>50||!object(config[k]))bad(E,'Неверные параметры карточки snapshot.');

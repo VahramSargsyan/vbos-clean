@@ -118,3 +118,15 @@ test('combined snapshot accepts the same custom card UUID independent of hex cas
   assert.throws(()=>validateCalculationBatches(normalized.map(l=>({...l,calculation:{...l.calculation,cardKey:other}})),batches,[],E),/Исходная строка комбинированного расчёта не совпадает/);
  }
 });
+
+test('owner-card expansion no longer rejects a valid 15-card saved calculation snapshot',()=>{
+ const {batch}=fixture();
+ const keys=['WC','WASH','SH','SH+','BATH','JAC','KIT','WM','WMETER','INSTALL','I-HG','BAXI',...Array.from({length:3},()=>`USR:${randomUUID().toUpperCase()}`)];
+ const inputSnapshot={tariff:'STANDARD_PLUS',cards:Object.fromEntries(keys.map(k=>[k,{quantity:'1'}])),config:Object.fromEntries(keys.map(k=>[k,{install:true}]))};
+ const expanded={...batch,inputSnapshot};
+ const normalized=normalizeCalculationBatches([expanded],opts);
+ assert.deepEqual(normalized[0].inputSnapshot,inputSnapshot);
+ assert.throws(()=>normalizeCalculationBatches([{...expanded,inputSnapshot:{...inputSnapshot,cards:{...inputSnapshot.cards,INVALID:{quantity:'51'}},config:{...inputSnapshot.config,INVALID:{install:true}}}}],opts),e=>e.status===400);
+ const extraKeys=Array.from({length:101},()=>`USR:${randomUUID().toUpperCase()}`);
+ assert.throws(()=>normalizeCalculationBatches([{...expanded,inputSnapshot:{tariff:'ECONOM',cards:Object.fromEntries(extraKeys.map(k=>[k,{quantity:'1'}])),config:Object.fromEntries(extraKeys.map(k=>[k,{install:true}]))}}],opts),/Неверные карточки snapshot/);
+});

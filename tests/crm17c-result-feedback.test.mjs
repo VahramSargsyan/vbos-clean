@@ -75,3 +75,32 @@ test('CRM17C calculate action scrolls to result, errors adjacent, preview transf
  assert.match(ui,/data-pw-calculate/);
  assert.match(css,/\[data-plumbing-wizard\]\{scroll-margin-top:96px\}/);
 });
+
+test('all selectable plumbing cards including owner-created cards calculate together',()=>{
+ const custom=Array.from({length:3},(_,i)=>({cardKey:'USR:00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),sourceType:'USER',status:'active',displayName:'Synthetic card '+i,category:'SANITARY',supportsWater:false,supportsSewer:false,supportsInstall:true,waterPoints:0,sewerPoints:0,recipeMode:'OWNER_OVERRIDE',materials:[]}));
+ const cards=listPlumbingItems(custom).map(item=>{const s=plumbingStandardForCard(item.cardKey,custom);return {cardKey:item.cardKey,quantity:'1',water:s.supportsWater,sewer:s.supportsSewer,install:s.supportsInstall};});
+ const input={tariff:'STANDARD_PLUS',cards,cardCatalog:custom,includeMaterials:true,applyFixedReferencePrices:true};
+ const result=calculatePlumbingEstimateBatch(input);
+ assert.equal(cards.length,15);assert.equal(result.groups.length,cards.length);
+ assert.deepEqual(result.groups.map(x=>x.cardKey),cards.map(x=>x.cardKey));
+ assert.deepEqual(result.lines,cards.flatMap(card=>calculatePlumbingEstimateBatch({...input,cards:[card]}).lines));
+ assert.equal(result.previewLineLimitExceeded,false);assert.equal(result.estimateMaxLines,500);
+ const extras=calculatePlumbingEstimateBatch({...input,chasing:true,chasingMeters:'1',extraMaterials:true,extraMaterialsAmount:'500'});
+ assert.equal(extras.groups.filter(g=>g.cardKey==='SPECIAL:CHASING').length,1);
+ assert.equal(extras.groups.filter(g=>g.cardKey==='SPECIAL:EXTRA_MATERIALS').length,1);
+ assert.deepEqual(extras.lines.slice(0,result.lines.length),result.lines);
+});
+
+test('expanded batch remains bounded and rejects duplicate, unknown and excessive fixture quantities',()=>{
+ const custom=Array.from({length:101},(_,i)=>({cardKey:'USR:00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),sourceType:'USER',status:'active',displayName:'Synthetic '+i,category:'SANITARY',supportsInstall:true,recipeMode:'OWNER_OVERRIDE',materials:[]}));
+ const cards=custom.map(c=>({cardKey:c.cardKey,quantity:1,install:true}));
+ const input={tariff:'ECONOM',cards:cards.slice(0,100),cardCatalog:custom,includeMaterials:false};
+ assert.equal(calculatePlumbingEstimateBatch(input).groups.length,100);
+ assert.throws(()=>calculatePlumbingEstimateBatch({...input,cards}),/BATCH_TOO_MANY_CARDS/);
+ assert.throws(()=>calculatePlumbingEstimateBatch({...input,cards:[cards[0],cards[0]]}),/BATCH_DUPLICATE_CARD/);
+ assert.throws(()=>calculatePlumbingEstimateBatch({...input,cards:[{...cards[0],quantity:51}]}),/FIXTURE_QUANTITY_TOO_LARGE/);
+});
+
+test('expanded calculator preserves the byte-pinned material recipe source',async()=>{
+ const {sourceRecipeRows}=await import('../material-catalog-import.mjs');assert.equal(sourceRecipeRows().length,84);
+});

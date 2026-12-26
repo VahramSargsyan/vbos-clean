@@ -875,7 +875,8 @@ function plumbingScrollToActiveStep(){
  wizard.scrollIntoView({block:'start',behavior:'auto'});
 }
 function plumbingShowStepError(error){
- const text='Расчёт не выполнен: '+String(error?.message||error||'неизвестная ошибка');
+ const reason=String(error?.message||error||'неизвестная ошибка');
+ const text='Расчёт не выполнен: '+(reason==='ESTIMATOR_CRM17_BATCH_TOO_MANY_CARDS'?'Слишком много видов сантехнических карточек (максимум '+(plumbingUI.module?.MAX_PLUMBING_BATCH_CARDS??100)+'). Раздели расчёт.':reason);
  const local=$('[data-pw-error]');
  if(local){
   local.textContent=text;

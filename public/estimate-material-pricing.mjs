@@ -7,10 +7,29 @@ import {calculatePlumbingEstimateBatch as baseBatch,summarizePlumbingEstimateBat
 export * from './estimate-plumbing.mjs';
 export {emptyHeatingProjection,combinedHeatingSelectionMarkup,readCombinedHeatingSelection,hasCombinedHeating,combinedSelectionCount,combinedHeatingConfigMarkup,readCombinedHeatingConfig,calculateCombinedHeating,combinedHeatingResultMarkup,loadCombinedMaterialSnapshot,consolidateCombinedMaterials,combinedQuoteRows,applyCombinedQuotePrices,readCombinedQuotePrices,combinedQuoteEditorMarkup,combinedClientEstimateCsv} from './estimate-heating-view.mjs';
 const fail=code=>{throw Error('ESTIMATOR_CRM17_'+code);};
+// The frozen legacy adapter is also a byte-pinned recipe source. Reuse it in
+// bounded chunks rather than editing that source or reimplementing its norms.
+const LEGACY_BATCH_CARDS=12;
+export const MAX_PLUMBING_BATCH_CARDS=100; // existing BATCH cardRevisions array bound
+function expandedPlumbingBatch(input){
+ const cards=Array.isArray(input.cards)?input.cards:[];
+ if(cards.length>MAX_PLUMBING_BATCH_CARDS)fail('BATCH_TOO_MANY_CARDS');
+ if(cards.length<=LEGACY_BATCH_CARDS)return baseBatch(input);
+ const keys=new Set(),chunks=[];
+ for(const row of cards){
+  const key=String(row?.cardKey||'').trim().toUpperCase();
+  if(keys.has(key))fail('BATCH_DUPLICATE_CARD');keys.add(key);
+ }
+ for(let start=0;start<cards.length;start+=LEGACY_BATCH_CARDS){
+  const last=start+LEGACY_BATCH_CARDS>=cards.length;
+  chunks.push(baseBatch({...input,cards:cards.slice(start,start+LEGACY_BATCH_CARDS),chasing:last&&input.chasing,extraMaterials:last&&input.extraMaterials}));
+ }
+ return {...chunks[0],cards:cards.length,groups:chunks.flatMap(x=>x.groups),lines:chunks.flatMap(x=>x.lines),warnings:[...new Set(chunks.flatMap(x=>x.warnings))]};
+}
 export function calculatePlumbingEstimateBatch(input={}){
  const mains=normalizeMagistrals(input.magistrals);
  const only=mains.length&&!input.cards?.length&&!input.chasing&&!input.extraMaterials;
- const source=only?{tariff:input.tariff,groups:[],lines:[],warnings:[],sourcePackageSha256:LEGACY_PLUMBING_REFERENCE.packageSha256}:baseBatch(input);
+ const source=only?{tariff:input.tariff,groups:[],lines:[],warnings:[],sourcePackageSha256:LEGACY_PLUMBING_REFERENCE.packageSha256}:expandedPlumbingBatch(input);
  const previewLineLimitExceeded=source.lines.length>500;
  const result={...source,previewLineLimitExceeded,estimateMaxLines:500,warnings:[
   ...source.warnings.filter(x=>x!=='Предпросмотр рассчитан, но для переноса в черновик нужно сократить количество строк до 50.'),
