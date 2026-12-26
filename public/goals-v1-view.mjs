@@ -10,7 +10,7 @@ const validLotus=(p,g)=>p?.format==='vbos.business-goal-lotus.v1'&&p.year===g.ye
 const date=d=>d?d.split('-').reverse().join('.'):'Не задан';
 export function mount(root,api){
  let state=null,busy=false,notice='',form=null,importPackage=null,batchOpen=false,batchPackage=null;
- const lots=new Map(), lotusDraft=new Map(), importOpen=new Set(), listMode=new Set();
+ const lots=new Map(), subLevels=new Map(), childDrafts=new Map(), lotusDraft=new Map(), importOpen=new Set(), listMode=new Set();
  const openYears=new Set([Math.min(2031,Math.max(2026,currentYear()))]),opened=new Set();
  const field=(name,label,value='',max=140)=>'<label>'+label+'<input name="'+name+'" value="'+esc(value)+'" maxlength="'+max+'" required></label>';
  function lotusView(g){
@@ -20,14 +20,32 @@ export function mount(root,api){
     (importOpen.has(g.id)?'<p class="muted">Импорт добавляет 8 направлений по 8 подзадач. Исходные этапы сохраняются отдельно.</p><input type="file" accept=".json,.txt,application/json,text/plain" data-lotus-file="'+g.id+'" aria-label="Файл лотоса"><label>JSON<textarea data-lotus-text="'+g.id+'" maxlength="120000"></textarea></label><button type="button" data-lotus-preview="'+g.id+'">Проверить лотос</button>'+
     (draft?'<p>8 направлений · 64 подзадачи:</p><ul>'+draft.groups.map(x=>'<li>'+esc(x.title)+'</li>').join('')+'</ul><button type="button" class="primary" data-lotus-confirm="'+g.id+'">Добавить к цели</button>':''):'')+'</section>';
   }
-  const groups=g.lotus.groups,sel=lots.get(g.id)??0,active=groups[sel],p=stats(active.tasks),isList=listMode.has(g.id);
-  const grid=slots.map(i=>{
-   if(i===-1)return '<div class="lotus-core"><strong>'+esc(g.title)+'</strong><small>'+g.year+'</small></div>';
-   const x=groups[i],q=stats(x.tasks);
-   return '<button type="button" class="lotus-petal'+(q.done===8?' lotus-done':'')+'" data-lotus-select="'+i+'" data-lotus-goal="'+g.id+'" aria-pressed="'+(sel===i)+'"><span aria-hidden="true">'+lotusIcons[i]+'</span><strong>'+esc(x.title)+'</strong><small>'+q.done+' / 8</small></button>';
-  }).join('');
-  const task=t=>'<label class="lotus-task'+(t.done?' lotus-done':'')+'"><input type="checkbox" data-lotus-task="'+t.id+'" data-lotus-goal="'+g.id+'" data-lotus-group="'+active.id+'" '+(t.done?'checked':'')+(busy?' disabled':'')+'><span>'+esc(t.title)+'</span></label>';
-  return '<section class="goals-lotus"><div class="lotus-head"><h3>Карта цели</h3><small>8 направлений</small></div><div class="lotus-layout"><div class="lotus-grid">'+grid+'</div><div class="lotus-detail"><div class="lotus-head"><h3>'+esc(active.title)+'</h3><b>'+p.percent+'%</b></div><progress max="100" value="'+p.percent+'" aria-label="Прогресс лепестка"></progress><small>'+p.done+' из 8 выполнено</small><div class="lotus-seg"><button type="button" data-lotus-mode="grid" data-lotus-goal="'+g.id+'" aria-pressed="'+!isList+'">Лотос 3×3</button><button type="button" data-lotus-mode="list" data-lotus-goal="'+g.id+'" aria-pressed="'+isList+'">Список</button></div><div class="'+(isList?'lotus-list':'lotus-grid lotus-subgrid')+'">'+(isList?active.tasks.map(task).join(''):slots.map(i=>i===-1?'<div class="lotus-core lotus-subcore"><strong>'+esc(active.title)+'</strong><small>8 подзадач</small></div>':task(active.tasks[i])).join(''))+'</div></div></div></section>';
+  const groups=g.lotus.groups,sel=lots.get(g.id),active=groups[sel],isList=listMode.has(g.id);
+  const glyphs=lotusIcons,groupPath=' data-lotus-goal="'+g.id+'"'+(active?' data-lotus-group="'+active.id+'"':'');
+  const back='<button type="button" class="lotus-core lotus-back" data-lotus-back'+groupPath+'><strong>‹ Назад</strong><small>'+esc(subLevels.has(g.id)?active.title:g.title)+'</small></button>';
+  if(!active){
+   const grid=slots.map(i=>{
+    if(i===-1)return '<div class="lotus-core"><strong>'+esc(g.title)+'</strong><small>'+g.year+'</small></div>';
+    const x=groups[i],q=stats(x.tasks);
+    return '<button type="button" class="lotus-petal'+(q.done===8?' lotus-done':'')+'" data-lotus-select="'+i+'"'+groupPath+'><span aria-hidden="true">'+glyphs[i]+'</span><strong>'+esc(x.title)+'</strong><small>'+q.done+' / 8</small></button>';
+   }).join('');
+   return '<section class="goals-lotus"><div class="lotus-head"><h3>Карта цели</h3><small>8 направлений</small></div><div class="lotus-grid">'+grid+'</div></section>';
+  }
+  const nested=active.tasks.find(t=>t.id===subLevels.get(g.id));
+  const mode='<div class="lotus-seg"><button type="button" data-lotus-mode="grid"'+groupPath+' aria-pressed="'+!isList+'">Лотос 3×3</button><button type="button" data-lotus-mode="list"'+groupPath+' aria-pressed="'+isList+'">Список</button></div>';
+  const renderLevel=(title,p,tiles,description,extra='')=>'<section class="goals-lotus"><div class="lotus-head"><h3>'+esc(title)+'</h3><b>'+(p.percent??0)+'%</b></div><progress max="100" value="'+(p.percent??0)+'" aria-label="Прогресс текущего уровня"></progress><small>'+p.done+' из '+p.total+' выполнено</small>'+mode+(isList?back:'')+'<div class="'+(isList?'lotus-list':'lotus-grid lotus-subgrid')+'">'+tiles+'</div><p class="muted lotus-hint">'+description+'</p>'+extra+'</section>';
+  if(nested){
+   const kids=nested.children??[],p=stats(kids);
+   const tile=c=>c?'<label class="lotus-task'+(c.done?' lotus-done':'')+'"><input type="checkbox" data-lotus-child="'+c.id+'" data-lotus-task-parent="'+nested.id+'"'+groupPath+' '+(c.done?'checked':'')+(busy?' disabled':'')+'><span>'+esc(c.title)+'</span></label>':'<div class="lotus-empty" aria-hidden="true">+</div>';
+   const tiles=isList?kids.map(tile).join(''):slots.map(i=>i===-1?back:tile(kids[i])).join('');
+   const editor=nested.done?'<p class="muted">Чтобы добавить вложенные задачи, сначала сними отметку завершения'+(kids.length?' с одной из них':' на предыдущем уровне')+'.</p>':kids.length<8?'<form data-lotus-child-add="'+nested.id+'"'+groupPath+'><label>Новые подзадачи (по одной на строку, ещё '+(8-kids.length)+')<textarea name="titles" required maxlength="1767" rows="3" placeholder="Первая подзадача">'+esc(childDrafts.get(nested.id)??'')+'</textarea></label><button type="submit">Добавить подзадачи</button></form>':'';
+   return renderLevel(nested.title,p,tiles,'Родительская задача завершится после выполнения всех вложенных подзадач.',editor);
+  }
+  const p=stats(active.tasks);
+  const task=t=>'<div class="lotus-task lotus-entry'+(t.done?' lotus-done':'')+'"><input type="checkbox" aria-label="'+esc(t.title)+'" data-lotus-task="'+t.id+'"'+groupPath+' '+(t.done?'checked':'')+(busy||t.children?.length?' disabled':'')+'><button type="button" class="lotus-task-open" data-lotus-enter-task="'+t.id+'"'+groupPath+'>'+esc(t.title)+(t.children?.length?'<small>'+stats(t.children).done+' / '+t.children.length+' · открыть</small>':'')+'</button></div>';
+  const tiles=isList?active.tasks.map(task).join(''):slots.map(i=>i===-1?back:task(active.tasks[i])).join('');
+  return renderLevel(active.title,p,tiles,'Отметь выполненную задачу или нажми на её название, чтобы раскрыть дополнительный лотос.');
+
  }
  function previewBatch(text){
   capture();
@@ -71,7 +89,7 @@ export function mount(root,api){
   const oldForm=form;
   // Leave current inputs visible until the result is known.
   root.querySelectorAll('button,input,textarea').forEach(el=>el.disabled=true);
-  try{state=await api('/api/business-goals',{...body,revision:state.revision});notice='Сохранено.';form=null;importPackage=null;if(body.action==='lotus-batch'){batchPackage=null;batchOpen=false;}}
+  try{state=await api('/api/business-goals',{...body,revision:state.revision});notice='Сохранено.';form=null;importPackage=null;if(body.action==='lotus-batch'){batchPackage=null;batchOpen=false;}if(body.action==='lotus-child-add')childDrafts.delete(body.taskId);}
   catch(e){notice=e.message;form=oldForm;if(e.status===409)try{state=await api('/api/business-goals');}catch{}}
   finally{busy=false;draw();}
  }
@@ -82,7 +100,9 @@ export function mount(root,api){
   else if(b.hasAttribute('data-batch-toggle')){batchOpen=!batchOpen;draw();}
   else if(b.hasAttribute('data-batch-preview'))previewBatch(root.querySelector('[data-batch-text]').value);
   else if(b.hasAttribute('data-batch-confirm')&&batchPackage)void save({action:'lotus-batch',package:batchPackage});
-  else if(b.hasAttribute('data-lotus-select')){lots.set(b.dataset.lotusGoal,Number(b.dataset.lotusSelect));draw();}
+  else if(b.hasAttribute('data-lotus-select')){const id=b.dataset.lotusGoal;lots.set(id,Number(b.dataset.lotusSelect));subLevels.delete(id);draw();}
+  else if(b.hasAttribute('data-lotus-enter-task')){subLevels.set(b.dataset.lotusGoal,b.dataset.lotusEnterTask);draw();}
+  else if(b.hasAttribute('data-lotus-back')){const id=b.dataset.lotusGoal;if(subLevels.has(id))subLevels.delete(id);else lots.delete(id);draw();}
   else if(b.hasAttribute('data-lotus-mode')){const id=b.dataset.lotusGoal;b.dataset.lotusMode==='list'?listMode.add(id):listMode.delete(id);draw();}
   else if(b.hasAttribute('data-lotus-toggle')){const id=b.dataset.lotusToggle;importOpen.has(id)?importOpen.delete(id):importOpen.add(id);draw();}
   else if(b.hasAttribute('data-lotus-preview')){
@@ -101,6 +121,7 @@ export function mount(root,api){
   }else if(b.hasAttribute('data-import-confirm')&&importPackage)void save({action:'import',package:importPackage});
  });
  root.addEventListener('change',async e=>{
+  if(e.target.matches('[data-lotus-child]'))void save({action:'lotus-child-mark',goalId:e.target.dataset.lotusGoal,groupId:e.target.dataset.lotusGroup,taskId:e.target.dataset.lotusTaskParent,childId:e.target.dataset.lotusChild,done:e.target.checked});
   if(e.target.matches('[data-lotus-task]'))void save({action:'lotus-mark',goalId:e.target.dataset.lotusGoal,groupId:e.target.dataset.lotusGroup,taskId:e.target.dataset.lotusTask,done:e.target.checked});
   if(e.target.matches('[data-batch-file]')){const file=e.target.files[0];if(!file)return;if(file.size>120000){notice='Файл слишком большой.';draw();return;}const content=await file.text();if(root.isConnected&&batchOpen)previewBatch(content);}
   if(e.target.matches('[data-lotus-file]')){const file=e.target.files[0],id=e.target.dataset.lotusFile;if(!file)return;if(file.size>120000){notice='Файл слишком большой.';draw();return;}const content=await file.text(),target=root.querySelector('[data-lotus-text="'+id+'"]');if(target)target.value=content;}
@@ -111,6 +132,11 @@ export function mount(root,api){
   e.preventDefault();if(busy)return;
   const values=Object.fromEntries(new FormData(e.target));
   if(e.target.matches('[data-goal-form]'))void save({action:form.id?'edit':'add',goalId:form.id,goal:{...values,year:form.year}});
+  if(e.target.matches('[data-lotus-child-add]')){
+   const d=e.target.dataset,titles=String(values.titles??'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+   childDrafts.set(d.lotusChildAdd,values.titles);
+   void save({action:'lotus-child-add',goalId:d.lotusGoal,groupId:d.lotusGroup,taskId:d.lotusChildAdd,titles});
+  }
   if(e.target.matches('[data-step-add]'))void save({action:'step-add',goalId:e.target.dataset.stepAdd,title:values.title});
  });
  async function load(){try{state=await api('/api/business-goals');draw();}catch(e){if(root.isConnected)root.textContent='Не удалось открыть цели: '+e.message;}}

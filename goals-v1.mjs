@@ -70,7 +70,26 @@ export function applyGoalAction(state,body,today=day()){
   }else if(body.action==='lotus-mark'){
    const t=g.lotus?.groups.find(x=>x.id===body.groupId)?.tasks.find(x=>x.id===body.taskId);
    if(!t||typeof body.done!=='boolean')fail(400,'Неверная подзадача лотоса.');
+   if(t.children?.length)fail(409,'Отмечай подзадачи внутри лепестка.');
    if(t.done!==body.done){t.done=body.done;t.completedOn=body.done?today:null;}
+  }else if(body.action==='lotus-child-add'||body.action==='lotus-child-mark'){
+   const t=g.lotus?.groups.find(x=>x.id===body.groupId)?.tasks.find(x=>x.id===body.taskId);
+   if(!t)fail(400,'Неверная подзадача лотоса.');
+   if(body.action==='lotus-child-add'){
+    if(t.done)fail(409,'Сначала сними отметку выполненной задачи.');
+    const existing=t.children??[];
+    if(!Array.isArray(body.titles)||body.titles.length<1||existing.length+body.titles.length>8)fail(400,'Разрешено от одной до восьми вложенных подзадач.');
+    const titles=body.titles.map(x=>check(x,220));
+    const all=[...existing.map(x=>x.title),...titles].map(x=>x.toLowerCase());
+    if(new Set(all).size!==all.length)fail(400,'Вложенные подзадачи повторяются.');
+    t.children=[...existing,...titles.map(title=>({id:randomUUID(),title,done:false,completedOn:null}))];
+   }else{
+    const c=t.children?.find(x=>x.id===body.childId);
+    if(!c||typeof body.done!=='boolean')fail(400,'Неверная вложенная подзадача.');
+    if(c.done!==body.done){c.done=body.done;c.completedOn=body.done?today:null;}
+    const done=t.children.every(x=>x.done);
+    if(t.done!==done){t.done=done;t.completedOn=done?today:null;}
+   }
   }else if(body.action==='step-add'){
    if(g.steps.length>=30)fail(400,'Достигнут предел 30 этапов.');
    const title=check(body.title,220);

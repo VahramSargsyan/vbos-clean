@@ -61,3 +61,22 @@ test('batch import validates every goal atomically, preserves populated lotus an
  assert.deepEqual(result.goals[0],saved.goals[0]);assert.deepEqual(result.goals[1].steps,other.steps);assert.equal(progress(result.goals[1]).total,64);
  assert.throws(()=>applyGoalAction(result,{revision:result.revision,action:'lotus-batch',package:pack}),{status:409});
 });
+test('optional third lotus level rolls completion up without changing other tasks or original stages',()=>{
+ let s=seeded(),g=s.goals[0];s=applyGoalAction(s,{revision:s.revision,action:'lotus-add',goalId:g.id,package:lotusPackage(g)});
+ const before=structuredClone(s),group=s.goals[0].lotus.groups[0],t=group.tasks[0];
+ const args={goalId:g.id,groupId:group.id,taskId:t.id};
+ const act=(action,extra={})=>s=applyGoalAction(s,{...args,...extra,revision:s.revision,action},'2027-01-02');
+ const add=titles=>act('lotus-child-add',{titles});
+ assert.throws(()=>add(Array(9).fill('x')),{status:400});assert.throws(()=>add(['x','X']),{status:400});
+ add(['One','Two']);const a=s.goals[0].lotus.groups[0].tasks[0];assert.equal(a.children.length,2);
+ assert.deepEqual(s.goals[0].steps,before.goals[0].steps);assert.deepEqual(s.goals[0].lotus.groups.slice(1),before.goals[0].lotus.groups.slice(1));
+ assert.throws(()=>act('lotus-mark',{done:true}),{status:409});
+ act('lotus-child-mark',{childId:a.children[0].id,done:true});assert.equal(s.goals[0].lotus.groups[0].tasks[0].done,false);
+ act('lotus-child-mark',{childId:a.children[1].id,done:true});assert.equal(s.goals[0].lotus.groups[0].tasks[0].done,true);
+ assert.equal(progress(s.goals[0]).done,1);assert.equal(s.goals[0].lotus.groups[0].tasks[0].completedOn,'2027-01-02');
+ assert.throws(()=>add(['Three']),{status:409});
+ act('lotus-child-mark',{childId:a.children[0].id,done:false});assert.equal(s.goals[0].lotus.groups[0].tasks[0].done,false);assert.equal(s.goals[0].lotus.groups[0].tasks[0].completedOn,null);
+ add(['Three']);assert.equal(s.goals[0].lotus.groups[0].tasks[0].children.length,3);
+ assert.equal(s.goals[0].lotus.groups[0].tasks[0].children[1].done,true);
+ assert.throws(()=>act('lotus-child-mark',{childId:'foreign',done:true}),{status:400});
+});
