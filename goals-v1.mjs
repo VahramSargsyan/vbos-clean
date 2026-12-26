@@ -40,6 +40,20 @@ export function applyGoalAction(state,body,today=day()){
   if(body.package?.format!=='vbos.business-goals.v1'||!Array.isArray(body.package.goals)||!body.package.goals.length||body.package.goals.length>60)fail(400,'Неверный формат пакета целей.');
   goals=body.package.goals.map(initialGoal);
   if(new Set(goals.map(g=>g.year+'|'+g.title.toLowerCase())).size!==goals.length)fail(400,'Повторяющиеся цели.');
+ }else if(body.action==='lotus-child-batch'){
+  const pkg=body.package;
+  if(pkg?.format!=='vbos.business-goal-lotus.children.v1'||!Array.isArray(pkg.entries)||pkg.entries.length<1||pkg.entries.length>128)fail(400,'Неверный пакет вложенных подзадач.');
+  const seen=new Set();let added=0;
+  for(const item of pkg.entries){
+   const g=goals.find(x=>x.year===item?.year&&x.title===item.goal),group=g?.lotus?.groups.find(x=>x.title===item.group),task=group?.tasks.find(x=>x.title===item.task);
+   if(!task||seen.has(task.id))fail(400,'Задача пакета отсутствует или повторяется.');
+   seen.add(task.id);
+   if(!Array.isArray(item.titles)||item.titles.length<1||item.titles.length>8)fail(400,'Неверное число вложенных подзадач.');
+   const titles=item.titles.map(x=>check(x,220));
+   if(new Set(titles.map(x=>x.toLowerCase())).size!==titles.length)fail(400,'Вложенные подзадачи повторяются.');
+   if(!task.done&&!task.children?.length){task.children=titles.map(title=>({id:randomUUID(),title,done:false,completedOn:null}));added++;}
+  }
+  if(!added)fail(409,'Все задачи пакета уже выполнены или имеют вложенные подзадачи. Изменений нет.');
  }else if(body.action==='lotus-batch'){
   const pkg=body.package;
   if(pkg?.format!=='vbos.business-goal-lotus.batch.v1'||!Array.isArray(pkg.lotuses)||pkg.lotuses.length<1||pkg.lotuses.length>6)fail(400,'Неверный пакет лотосов.');

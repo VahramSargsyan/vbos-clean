@@ -80,3 +80,17 @@ test('optional third lotus level rolls completion up without changing other task
  assert.equal(s.goals[0].lotus.groups[0].tasks[0].children[1].done,true);
  assert.throws(()=>act('lotus-child-mark',{childId:'foreign',done:true}),{status:400});
 });
+test('nested batch adds only unexpanded, unfinished targets; existing child states remain untouched',()=>{
+ let s=seeded(),g=s.goals[0];
+ s=applyGoalAction(s,{revision:s.revision,action:'lotus-add',goalId:g.id,package:lotusPackage(g)});
+ g=s.goals[0];const gr=g.lotus.groups[0],args={goalId:g.id,groupId:gr.id};
+ s=applyGoalAction(s,{revision:s.revision,action:'lotus-mark',...args,taskId:gr.tasks[0].id,done:true});
+ s=applyGoalAction(s,{revision:s.revision,action:'lotus-child-add',...args,taskId:gr.tasks[1].id,titles:['Existing']});
+ const original=structuredClone(s);const entries=gr.tasks.slice(0,3).map(t=>({year:g.year,goal:g.title,group:gr.title,task:t.title,titles:['New 1','New 2']}));
+ const pkg={format:'vbos.business-goal-lotus.children.v1',entries};
+ assert.throws(()=>applyGoalAction(s,{revision:s.revision,action:'lotus-child-batch',package:{...pkg,entries:[...entries,{...entries[0],task:'Missing'}]}}),{status:400});
+ assert.deepEqual(s,original);
+ const r=applyGoalAction(s,{revision:s.revision,action:'lotus-child-batch',package:pkg}),ts=r.goals[0].lotus.groups[0].tasks;
+ assert.deepEqual(ts[0],original.goals[0].lotus.groups[0].tasks[0]);assert.deepEqual(ts[1],original.goals[0].lotus.groups[0].tasks[1]);assert.equal(ts[2].children.length,2);
+ assert.throws(()=>applyGoalAction(r,{revision:r.revision,action:'lotus-child-batch',package:pkg}),{status:409});
+});

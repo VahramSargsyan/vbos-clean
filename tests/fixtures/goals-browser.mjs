@@ -71,6 +71,13 @@ export async function verifyGoalsBrowser({base,cookie,lotusPackage}){
     await y.locator('.lotus-petal').first().waitFor();assert.equal(await y.locator('.lotus-petal').count(),8);
     await y.locator('.goals-original summary').click();assert.equal(await y.locator('[data-step]').isChecked(),true);
     assert.equal(await l.locator('.goals-card-open progress').getAttribute('value'),'2');
+    const group=lotusPackage.groups[4],entry=(j)=>({year:2026,goal:lotusPackage.goal,group:group.title,task:group.tasks[j],titles:['Imported A','Imported B']});
+    await p.locator('[data-batch-toggle]').click();await p.locator('[data-batch-file]').setInputFiles({name:'synthetic-children.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'vbos.business-goal-lotus.children.v1',entries:[entry(0),entry(1),entry(2)]}))});
+    await p.locator('[data-batch-confirm]').waitFor();assert.ok((await p.locator('.goals-batch').innerText()).includes('1 задач получат 2 дополнительных подзадач'));
+    await p.locator('[data-batch-confirm]').click();await p.locator('[data-batch-file]').waitFor({state:'detached'});
+    await l.locator('[data-lotus-enter-task]').nth(2).click();await l.locator('[data-lotus-child]').first().waitFor();assert.equal(await l.locator('[data-lotus-child]').count(),2);
+    assert.ok((await l.locator('.goals-lotus').innerText()).includes('Imported A'));
+    assert.equal(await l.locator('.goals-card-open progress').getAttribute('value'),'2');
    }
    assert.deepEqual(errors,[]);
    await ctx.close();
