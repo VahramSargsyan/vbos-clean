@@ -40,6 +40,28 @@ export function applyGoalAction(state,body,today=day()){
   if(body.package?.format!=='vbos.business-goals.v1'||!Array.isArray(body.package.goals)||!body.package.goals.length||body.package.goals.length>60)fail(400,'Неверный формат пакета целей.');
   goals=body.package.goals.map(initialGoal);
   if(new Set(goals.map(g=>g.year+'|'+g.title.toLowerCase())).size!==goals.length)fail(400,'Повторяющиеся цели.');
+ }else if(body.action==='lotus-review-batch'){
+  const pkg=body.package;
+  if(pkg?.format!=='vbos.business-goal-lotus.review.v1'||!Array.isArray(pkg.entries)||!pkg.entries.length||pkg.entries.length>128)fail(400,'Неверный пакет изменений лотоса.');
+  const seen=new Set();
+  for(const x of pkg.entries){
+   const g=goals.find(g=>g.year===x?.year&&g.title===x.goal),group=g?.lotus?.groups.find(gr=>gr.title===x.group),t=group?.tasks.find(t=>t.title===x.task);
+   if(!t||seen.has(t.id))fail(400,'Задача пакета отсутствует или повторяется.');
+   seen.add(t.id);
+   if(x.rename!==undefined){
+    if(x.titles!==undefined)fail(400,'Укажи одно изменение на задачу.');
+    const title=check(x.rename,220);
+    if(group.tasks.some(other=>other.id!==t.id&&other.title.toLowerCase()===title.toLowerCase()))fail(409,'Такое название уже существует.');
+    if(t.title===title)fail(409,'Название уже установлено.');
+    t.title=title;
+   }else{
+    if(t.done||t.children?.length)fail(409,'Выполненная задача или существующие подзадачи не изменяются.');
+    if(!Array.isArray(x.titles)||!x.titles.length||x.titles.length>8)fail(400,'Неверное число вложенных подзадач.');
+    const titles=x.titles.map(title=>check(title,220));
+    if(new Set(titles.map(title=>title.toLowerCase())).size!==titles.length)fail(400,'Вложенные подзадачи повторяются.');
+    t.children=titles.map(title=>({id:randomUUID(),title,done:false,completedOn:null}));
+   }
+  }
  }else if(body.action==='lotus-child-batch'){
   const pkg=body.package;
   if(pkg?.format!=='vbos.business-goal-lotus.children.v1'||!Array.isArray(pkg.entries)||pkg.entries.length<1||pkg.entries.length>128)fail(400,'Неверный пакет вложенных подзадач.');

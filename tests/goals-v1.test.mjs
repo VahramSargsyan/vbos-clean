@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyGoalAction} from '../goals-v1.mjs';
-import {progress} from '../public/goals-v1-view.mjs';
+import {progress,horizonProgress} from '../public/goals-v1-view.mjs';
 const empty={revision:0,goals:[]};
 const pkg={format:'vbos.business-goals.v1',goals:[{year:2027,title:'Synthetic target',description:'Test only',deadline:'2027-12-31',steps:['First','Second']}]};
 const seeded=()=>applyGoalAction(empty,{revision:0,action:'import',package:pkg});
@@ -35,7 +35,7 @@ test('lotus adds 64 private tasks without replacing existing milestones or other
  assert.deepEqual(progress(a),{done:0,total:64,percent:0});
  assert.throws(()=>applyGoalAction(added,{revision:added.revision,action:'lotus-add',goalId:g.id,package:pkg}),{status:409});
  const marked=applyGoalAction(added,{revision:added.revision,action:'lotus-mark',goalId:g.id,groupId:group.id,taskId:t.id,done:true},'2027-02-01');
- assert.deepEqual(progress(marked.goals[0]),{done:1,total:64,percent:2});assert.equal(marked.goals[0].lotus.groups[3].tasks[4].completedOn,'2027-02-01');assert.deepEqual(marked.goals[0].steps,before.steps);
+ assert.deepEqual(progress(marked.goals[0]),{done:1,total:64,percent:1.6});assert.equal(marked.goals[0].lotus.groups[3].tasks[4].completedOn,'2027-02-01');assert.deepEqual(marked.goals[0].steps,before.steps);
  assert.throws(()=>applyGoalAction(marked,{revision:marked.revision,action:'lotus-mark',goalId:g.id,groupId:a.lotus.groups[0].id,taskId:t.id,done:true}),{status:400});
  const undo=applyGoalAction(marked,{revision:marked.revision,action:'lotus-mark',goalId:g.id,groupId:group.id,taskId:t.id,done:false},'2027-02-02');
  assert.equal(undo.goals[0].lotus.groups[3].tasks[4].completedOn,null);
@@ -93,4 +93,37 @@ test('nested batch adds only unexpanded, unfinished targets; existing child stat
  const r=applyGoalAction(s,{revision:s.revision,action:'lotus-child-batch',package:pkg}),ts=r.goals[0].lotus.groups[0].tasks;
  assert.deepEqual(ts[0],original.goals[0].lotus.groups[0].tasks[0]);assert.deepEqual(ts[1],original.goals[0].lotus.groups[0].tasks[1]);assert.equal(ts[2].children.length,2);
  assert.throws(()=>applyGoalAction(r,{revision:r.revision,action:'lotus-child-batch',package:pkg}),{status:409});
+});
+
+test('fractional progress rises through lotus and horizon without rounding each year first',()=>{
+ const goals=[2026,2027,2028,2029,2030,2031].map(year=>({year,steps:[],lotus:{groups:Array.from({length:8},()=>({tasks:Array.from({length:8},()=>({done:false}))}))}}));
+ const t=goals[0].lotus.groups[0].tasks[0];
+ t.children=Array.from({length:7},(_,i)=>({done:i<6}));
+ assert.equal(progress(goals[0]).done,0);
+ assert.equal(progress(goals[0]).percent,1.3);
+ assert.deepEqual(horizonProgress(goals),{coveredYears:6,totalYears:6,percent:0.2});
+ assert.deepEqual(horizonProgress([]),{coveredYears:0,totalYears:6,percent:null});
+ for(const g of goals)for(const group of g.lotus.groups)for(const t of group.tasks){t.done=true;delete t.children;}
+ goals[0].lotus.groups[0].tasks[0].children=Array.from({length:8},(_,i)=>({done:i<7}));
+ assert.equal(progress(goals[0]).percent,99.8);
+ assert.equal(horizonProgress(goals).percent,99.9);
+});
+test('review batch atomically renames and adds children, preserving IDs, dates, marks and unrelated years',()=>{
+ let s=seeded(),g=s.goals[0];s=applyGoalAction(s,{revision:s.revision,action:'lotus-add',goalId:g.id,package:lotusPackage(g)});
+ g=s.goals[0];const group=g.lotus.groups[0],t=group.tasks[0],a=group.tasks[1],b=group.tasks[2];
+ s=applyGoalAction(s,{revision:s.revision,action:'lotus-mark',goalId:g.id,groupId:group.id,taskId:t.id,done:true},'2027-03-01');
+ const old=structuredClone(s);
+ const entry=task=>({year:g.year,goal:g.title,group:group.title,task:task.title});
+ const entries=[{...entry(t),rename:'Clear title'},{...entry(a),titles:['One','Two','Three']}];
+ const act=(entries,revision=s.revision)=>applyGoalAction(s,{revision,action:'lotus-review-batch',package:{format:'vbos.business-goal-lotus.review.v1',entries}});
+ for(const invalid of [[...entries,{...entry(b),rename:'Clear title'}],[entries[0],{...entry(a),titles:['Dup','dup']}],[entries[0],{...entry(t),titles:['Other']}],[entries[0],{...entry(a),task:'Missing',titles:['Other']}]]){
+  assert.throws(()=>act(invalid));assert.deepEqual(s,old);
+ }
+ assert.throws(()=>act(entries,0),{status:409});
+ const result=act(entries),ts=result.goals[0].lotus.groups[0].tasks;
+ assert.deepEqual(ts[0],{...old.goals[0].lotus.groups[0].tasks[0],title:'Clear title'});
+ assert.equal(ts[1].id,a.id);assert.deepEqual(ts[1].children.map(x=>[x.title,x.done,x.completedOn]),[['One',false,null],['Two',false,null],['Three',false,null]]);
+ assert.deepEqual(ts.slice(2),old.goals[0].lotus.groups[0].tasks.slice(2));
+ assert.deepEqual(result.goals[0].lotus.groups.slice(1),old.goals[0].lotus.groups.slice(1));
+ assert.throws(()=>applyGoalAction(result,{revision:result.revision,action:'lotus-review-batch',package:{format:'vbos.business-goal-lotus.review.v1',entries}}));
 });

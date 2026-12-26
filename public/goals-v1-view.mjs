@@ -2,8 +2,17 @@ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const years=[2026,2027,2028,2029,2030,2031];
 const icons=['↗','★','◇','⚙','▤','◎'];
 const currentYear=()=>Number(new Intl.DateTimeFormat('en',{year:'numeric',timeZone:'Asia/Yerevan'}).format(new Date()));
-const stats=steps=>({done:steps.filter(s=>s.done).length,total:steps.length,percent:steps.length?Math.round(100*steps.filter(s=>s.done).length/steps.length):null});
-export const progress=g=>stats(g.lotus?g.lotus.groups.flatMap(x=>x.tasks):g.steps);
+// Each second-level task has equal weight; its nested checkboxes share that weight.
+const fraction=t=>t.children?.length?t.children.filter(c=>c.done).length/t.children.length:Number(!!t.done);
+const raw=steps=>steps.length?steps.reduce((sum,t)=>sum+fraction(t),0)/steps.length:null;
+const percent=f=>f===null?null:f===1?100:Math.min(99.9,Math.round(1000*f)/10);
+const stats=steps=>({done:steps.filter(s=>fraction(s)===1).length,total:steps.length,percent:percent(raw(steps))});
+const goalSteps=g=>g.lotus?g.lotus.groups.flatMap(x=>x.tasks):g.steps;
+export const progress=g=>stats(goalSteps(g));
+export function horizonProgress(goals){
+ const annual=years.map(y=>goals.filter(g=>g.year===y).map(g=>raw(goalSteps(g))).filter(f=>f!==null)).filter(fs=>fs.length).map(fs=>fs.reduce((a,b)=>a+b,0)/fs.length);
+ return {coveredYears:annual.length,totalYears:years.length,percent:percent(annual.length?annual.reduce((a,b)=>a+b,0)/annual.length:null)};
+}
 const slots=[0,1,2,3,-1,4,5,6,7];
 const lotusIcons=['★','◎','▤','☑','▧','◇','▣','▥'];
 const validLotus=(p,g)=>p?.format==='vbos.business-goal-lotus.v1'&&p.year===g.year&&p.goal===g.title&&Array.isArray(p.groups)&&p.groups.length===8&&p.groups.every(x=>typeof x?.title==='string'&&x.title.trim()&&Array.isArray(x.tasks)&&x.tasks.length===8&&x.tasks.every(t=>typeof t==='string'&&t.trim()));
@@ -27,7 +36,7 @@ export function mount(root,api){
    const grid=slots.map(i=>{
     if(i===-1)return '<div class="lotus-core"><strong>'+esc(g.title)+'</strong><small>'+g.year+'</small></div>';
     const x=groups[i],q=stats(x.tasks);
-    return '<button type="button" class="lotus-petal'+(q.done===8?' lotus-done':'')+'" data-lotus-select="'+i+'"'+groupPath+'><span aria-hidden="true">'+glyphs[i]+'</span><strong>'+esc(x.title)+'</strong><small>'+q.done+' / 8</small></button>';
+    return '<button type="button" class="lotus-petal'+(q.done===8?' lotus-done':'')+'" data-lotus-select="'+i+'"'+groupPath+'><span aria-hidden="true">'+glyphs[i]+'</span><strong>'+esc(x.title)+'</strong><small>'+q.percent+'% · '+q.done+'/8</small></button>';
    }).join('');
    return '<section class="goals-lotus"><div class="lotus-head"><h3>Карта цели</h3><small>8 направлений</small></div><div class="lotus-grid">'+grid+'</div></section>';
   }
@@ -52,6 +61,21 @@ export function mount(root,api){
   return group?.tasks.find(x=>x.title===p.task);
  }
  function batchRows(p){
+  if(p?.format==='vbos.business-goal-lotus.review.v1'){
+   if(!Array.isArray(p.entries)||!p.entries.length||p.entries.length>128)throw Error();
+   const seen=new Set();
+   return p.entries.map(x=>{
+    const t=childTarget(x),g=state.goals.find(g=>g.year===x?.year&&g.title===x.goal),group=g?.lotus?.groups.find(gr=>gr.title===x.group);
+    if(!t||seen.has(t.id))throw Error();
+    seen.add(t.id);
+    if(x.rename!==undefined){
+     if(x.titles!==undefined||typeof x.rename!=='string'||!x.rename.trim()||x.rename.length>220||group.tasks.some(other=>other.id!==t.id&&other.title.toLowerCase()===x.rename.trim().toLowerCase())||t.title===x.rename.trim())throw Error();
+     return {label:x.year+' · '+x.group+' · '+x.task,status:'переименовать в «'+x.rename.trim()+'»',skipped:false};
+    }
+    if(t.done||t.children?.length||!Array.isArray(x.titles)||!x.titles.length||x.titles.length>8||x.titles.some(v=>typeof v!=='string'||!v.trim()||v.length>220)||new Set(x.titles.map(v=>v.trim().toLowerCase())).size!==x.titles.length)throw Error();
+    return {label:x.year+' · '+x.group+' · '+x.task,status:'добавить '+x.titles.length+' подзадач: '+x.titles.join('; '),skipped:false,count:x.titles.length};
+   });
+  }
   if(p?.format==='vbos.business-goal-lotus.children.v1'){
    if(!Array.isArray(p.entries)||p.entries.length<1||p.entries.length>128)throw Error();
    const seen=new Set();
@@ -71,12 +95,12 @@ export function mount(root,api){
  function batchView(){
   if(!state.goals.length)return '';
   let rows=[];if(batchPackage)try{rows=batchRows(batchPackage);}catch{batchPackage=null;}
-  const children=batchPackage?.format==='vbos.business-goal-lotus.children.v1',newRows=rows.filter(r=>!r.skipped);
+  const children=batchPackage?.format==='vbos.business-goal-lotus.children.v1',review=batchPackage?.format==='vbos.business-goal-lotus.review.v1',newRows=rows.filter(r=>!r.skipped);
   const summary=children?'<p>'+newRows.length+' задач получат '+newRows.reduce((n,r)=>n+r.count,0)+' дополнительных подзадач. '+(rows.length-newRows.length)+' уже заполненных или выполненных задач останутся без изменений.</p>':'';
   const listing='<ul>'+rows.map(r=>'<li>'+esc(r.label)+' — '+esc(r.status)+'</li>').join('')+'</ul>';
   return '<section class="card goals-batch"><button type="button" data-batch-toggle aria-expanded="'+batchOpen+'">'+(batchOpen?'Скрыть импорт плана':'Импорт плана 2026–2031')+'</button>'+
-   (batchOpen?'<p class="muted">Один пакет добавит лотосы или вложенные подзадачи. Выполненные задачи и существующие вложенные списки не меняются.</p><input type="file" accept=".json,.txt,application/json,text/plain" data-batch-file aria-label="Файл всех лотосов"><details><summary>Вставить JSON вручную</summary><label>JSON<textarea data-batch-text maxlength="120000"></textarea></label><button type="button" data-batch-preview>Проверить пакет</button></details>'+
-    (batchPackage?summary+(children?'<details><summary>Посмотреть задачи пакета</summary>'+listing+'</details>':listing)+'<button type="button" class="primary" data-batch-confirm '+(newRows.length===0?'disabled':'')+'>'+(children?'Добавить вложенные подзадачи':'Добавить недостающие лотосы')+'</button>':''):'')+'</section>';
+   (batchOpen?'<p class="muted">Один пакет добавит лотосы, вложенные подзадачи или согласованные названия. Отметки выполнения сохраняются.</p><input type="file" accept=".json,.txt,application/json,text/plain" data-batch-file aria-label="Файл всех лотосов"><details><summary>Вставить JSON вручную</summary><label>JSON<textarea data-batch-text maxlength="120000"></textarea></label><button type="button" data-batch-preview>Проверить пакет</button></details>'+
+    (batchPackage?summary+(children?'<details><summary>Посмотреть задачи пакета</summary>'+listing+'</details>':listing)+'<button type="button" class="primary" data-batch-confirm '+(newRows.length===0?'disabled':'')+'>'+(review?'Применить проверенный пакет':children?'Добавить вложенные подзадачи':'Добавить недостающие лотосы')+'</button>':''):'')+'</section>';
  }
 
  function draw(){
@@ -86,14 +110,15 @@ export function mount(root,api){
    const complete=gs.filter(g=>progress(g).percent===100).length;
    return '<details class="goals-year" data-year="'+y+'" '+(openYears.has(y)?'open':'')+'><summary><span><b>'+y+'</b></span><small>'+complete+' / '+gs.length+' целей</small></summary><div class="goals-grid">'+gs.map(g=>{
     const p=progress(g),expanded=opened.has(g.id);
-    const status=p.percent===100?'Достигнуто':p.done?'В работе':'В плане';
+    const status=p.percent===100?'Достигнуто':p.percent>0?'В работе':'В плане';
     return '<article class="goals-card"><button type="button" class="goals-card-open" data-open-goal="'+g.id+'" aria-expanded="'+expanded+'"><span class="goals-cover tone-'+i+'"><span class="goals-symbol" aria-hidden="true">'+icons[i]+'</span><span class="goals-status">'+status+'</span></span><span class="goals-card-body"><strong>'+esc(g.title)+'</strong><span class="goals-desc">'+esc(g.description)+'</span><span class="goals-progress-label"><span>'+(g.lotus?'Подзадачи лотоса':'Этапы')+'</span><b>'+(p.percent===null?'—':p.percent+'%')+'</b></span><progress max="100" value="'+(p.percent??0)+'" aria-label="Выполнено этапов"></progress><span class="goals-meta"><span>☑ '+p.done+' из '+p.total+'</span><span>Срок: '+date(g.deadline)+'</span></span></span></button>'+
     (expanded?'<section class="goals-detail">'+lotusView(g)+(g.lotus?'<details class="goals-original"><summary>Исходные этапы · отдельно от лотоса</summary>':'<h3>Этапы</h3>')+ (g.steps.length?g.steps.map(s=>'<label class="goals-check"><input type="checkbox" data-step="'+s.id+'" data-goal="'+g.id+'" '+(s.done?'checked':'')+(busy?' disabled':'')+'><span>'+esc(s.title)+(s.completedOn?'<small>Выполнено '+date(s.completedOn)+'</small>':'')+'</span></label>').join(''):'<p class="muted">Добавь этапы для оценки прогресса.</p>')+
     '<form data-step-add="'+g.id+'"><label>Новый этап<input name="title" required maxlength="220"></label><button '+(busy?'disabled':'')+'>Добавить этап</button></form>'+(g.lotus?'</details>':'')+'<button type="button" data-edit="'+g.id+'">Изменить цель</button></section>':'')+'</article>';
    }).join('')+'</div><button type="button" data-add="'+y+'">+ Цель на '+y+' год</button></details>';
   }).join('');
   const g=form?.id?state.goals.find(x=>x.id===form.id):null;
-  root.innerHTML='<h1>Цели до 2031 года</h1><p class="muted">Дорожная карта бизнеса. Прогресс отражает отмеченные этапы или подзадачи лотоса.</p>'+
+  const h=horizonProgress(state.goals);
+  root.innerHTML='<h1>Цели до 2031 года</h1><section class="card" aria-label="Общий прогресс 2026–2031"><div class="goals-progress-label"><strong>Общий прогресс 2026–2031</strong><b data-goals-horizon-value>'+(h.percent===null?'—':h.percent+'%')+'</b></div><progress data-goals-horizon max="100" value="'+(h.percent??0)+'" aria-label="Общий прогресс 2026–2031"></progress><small>'+h.coveredYears+' из '+h.totalYears+' лет с заданными этапами</small></section><p class="muted">Дорожная карта бизнеса. Вложенные подзадачи дают пропорциональный вклад; галочка означает полное выполнение.</p>'+
    '<p class="goals-notice" role="status">'+esc(notice)+'</p>'+
    batchView()+(form?'<section class="card"><h2>'+(g?'Изменить цель':'Новая цель')+' · '+form.year+'</h2><form data-goal-form>'+field('title','Название',g?.title)+
     '<label>Описание<textarea name="description" maxlength="600">'+esc(g?.description)+'</textarea></label><label>Срок (необязательно)<input type="date" name="deadline" min="'+form.year+'-01-01" max="'+form.year+'-12-31" value="'+esc(g?.deadline)+'"></label>'+
@@ -108,7 +133,7 @@ export function mount(root,api){
   const oldForm=form;
   // Leave current inputs visible until the result is known.
   root.querySelectorAll('button,input,textarea').forEach(el=>el.disabled=true);
-  try{state=await api('/api/business-goals',{...body,revision:state.revision});notice='Сохранено.';form=null;importPackage=null;if(body.action==='lotus-batch'||body.action==='lotus-child-batch'){batchPackage=null;batchOpen=false;}if(body.action==='lotus-child-add')childDrafts.delete(body.taskId);}
+  try{state=await api('/api/business-goals',{...body,revision:state.revision});notice='Сохранено.';form=null;importPackage=null;if(body.action==='lotus-batch'||body.action==='lotus-child-batch'||body.action==='lotus-review-batch'){batchPackage=null;batchOpen=false;}if(body.action==='lotus-child-add')childDrafts.delete(body.taskId);}
   catch(e){notice=e.message;form=oldForm;if(e.status===409)try{state=await api('/api/business-goals');}catch{}}
   finally{busy=false;draw();}
  }
@@ -118,7 +143,7 @@ export function mount(root,api){
   if(b.hasAttribute('data-open-goal')){const id=b.dataset.openGoal;opened.has(id)?opened.delete(id):opened.add(id);draw();}
   else if(b.hasAttribute('data-batch-toggle')){batchOpen=!batchOpen;draw();}
   else if(b.hasAttribute('data-batch-preview'))previewBatch(root.querySelector('[data-batch-text]').value);
-  else if(b.hasAttribute('data-batch-confirm')&&batchPackage)void save({action:batchPackage.format==='vbos.business-goal-lotus.children.v1'?'lotus-child-batch':'lotus-batch',package:batchPackage});
+  else if(b.hasAttribute('data-batch-confirm')&&batchPackage)void save({action:batchPackage.format==='vbos.business-goal-lotus.review.v1'?'lotus-review-batch':batchPackage.format==='vbos.business-goal-lotus.children.v1'?'lotus-child-batch':'lotus-batch',package:batchPackage});
   else if(b.hasAttribute('data-lotus-select')){const id=b.dataset.lotusGoal;lots.set(id,Number(b.dataset.lotusSelect));subLevels.delete(id);draw();}
   else if(b.hasAttribute('data-lotus-enter-task')){subLevels.set(b.dataset.lotusGoal,b.dataset.lotusEnterTask);draw();}
   else if(b.hasAttribute('data-lotus-back')){const id=b.dataset.lotusGoal;if(subLevels.has(id))subLevels.delete(id);else lots.delete(id);draw();}
