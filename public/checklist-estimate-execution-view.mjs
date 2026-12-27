@@ -24,7 +24,9 @@ function agreementCard(a,live=false){
 }
 export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials,live=false,manual=false}){
  const base='/api/checklist-c1/'+(manual?'order-works/'+root.dataset.c1ManualOrder:'estimate-orders/'+root.dataset.c1EstimateOrder);
- let catalog=[],draft=[{serviceId:'',area:'',quantity:''}];
+ const defaultArea=root.dataset.c1OrderArea||'Весь заказ';
+ const newRow=()=>({serviceId:'',area:defaultArea,areaMode:'order',quantity:''});
+ let catalog=[],draft=[newRow()];
  const displayWork=t=>manual?t.title+' · '+q(t.quantity)+' '+t.unit:live?t.title:workName(t);
  let result=null,busy=false,error='',screen='prep',room=null,phase='rough',detail=null,pending=null,selectOpen=true;
  const selected=run=>run.areas.find(a=>a.id===room)??run.areas[0];
@@ -47,7 +49,8 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials,l
      '<p class="c1-note">Выбери услуги из каталога, участок и согласованный объём. Смета и финансовые операции не создаются.</p>'+
      (!catalog.length?'<p class="c1-note">'+(busy?'Загрузка каталога…':'Каталог недоступен. Открой заказ повторно.')+'</p>':
       '<form data-order-work-selection>'+draft.map((r,i)=>'<div class="c1-box c1-form"><label>Работа<select name="serviceId" data-row="'+i+'" required><option value="">Выбери работу</option>'+catalog.map(s=>'<option value="'+esc(s.serviceId)+'"'+(r.serviceId===s.serviceId?' selected':'')+'>'+esc(s.category+' · '+s.serviceName+' ('+unit(s.defaultUnit)+')')+'</option>').join('')+'</select></label>'+
-       '<label>Участок / адрес<input name="area" data-row="'+i+'" maxlength="120" required value="'+esc(r.area)+'"></label><label>Объём<input type="number" name="quantity" data-row="'+i+'" step="0.001" min="0.001" max="100000" required value="'+esc(r.quantity)+'"></label>'+
+       '<label>Участок / адрес<select name="areaMode" data-row="'+i+'"><option value="order"'+(r.areaMode==='order'?' selected':'')+'>'+esc(defaultArea)+'</option><option value="custom"'+(r.areaMode==='custom'?' selected':'')+'>Другой адрес / участок</option></select></label>'+
+       '<label data-custom-area'+(r.areaMode==='custom'?'':' hidden')+'>Вписать адрес<input name="area" data-row="'+i+'" maxlength="120" '+(r.areaMode==='custom'?'required':'disabled')+' value="'+esc(r.areaMode==='custom'?r.area:'')+'" placeholder="Улица, дом, подъезд"></label><label>Объём<input type="number" name="quantity" data-row="'+i+'" step="0.001" min="0.001" max="100000" required value="'+esc(r.quantity)+'"></label>'+
        (draft.length>1?btn('remove-row',i,'Удалить строку','c1-wide'):'')+'</div>').join('')+
        btn('add-row','','+ Ещё работа','c1-wide',draft.length>=50||busy)+'<button type="submit" class="primary c1-wide"'+(busy?' disabled':'')+'>Создать чек-лист</button></form>')+'</section>';
    if(busy)root.querySelectorAll('input,button,select').forEach(x=>x.disabled=true);
@@ -134,7 +137,7 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials,l
  const toggle=(ids,add)=>{const current=new Set(result.run.day.taskIds);for(const id of ids)add?current.add(id):current.delete(id);void send({type:'plan',ids:[...current]});};
  root.addEventListener('click',async ev=>{
   const x=ev.target.closest('button[data-execution-action]');if(!x||busy)return;const {executionAction:k,executionId:id}=x.dataset;
-  if(manual&&!result&&k==='add-row'&&draft.length<50){draft.push({serviceId:'',area:'',quantity:''});draw();return;}
+  if(manual&&!result&&k==='add-row'&&draft.length<50){draft.push(newRow());draw();return;}
   if(manual&&!result&&k==='remove-row'&&draft.length>1){draft.splice(Number(id),1);draw();return;}
   if(k==='generate'){busy=true;try{await request('/generate',{});}catch(err){error=err.message;}finally{busy=false;draw();}return;}
   if(!result)return;
@@ -160,7 +163,14 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials,l
  });
  root.addEventListener('input',ev=>{const x=ev.target;if(manual&&!result&&x.dataset.row!==undefined&&draft[x.dataset.row]&&['area','quantity','serviceId'].includes(x.name))draft[x.dataset.row][x.name]=x.value;});
  root.addEventListener('change',ev=>{
-  const x=ev.target;if(manual&&!result&&x.dataset.row!==undefined&&draft[x.dataset.row]&&x.name==='serviceId'){draft[x.dataset.row].serviceId=x.value;return;}if(x.name==='sop'){x.closest('form').querySelector('[data-custom-dimensions]').hidden=x.checked;return;}
+  const x=ev.target;
+  if(manual&&!result&&x.name==='areaMode'&&draft[x.dataset.row]){
+   const r=draft[x.dataset.row];r.areaMode=x.value;r.area=x.value==='order'?defaultArea:'';
+   const field=x.closest('.c1-form').querySelector('[data-custom-area]'),input=field.querySelector('input');
+   field.hidden=r.areaMode!=='custom';input.required=r.areaMode==='custom';input.disabled=r.areaMode!=='custom';
+   input.value=r.areaMode==='custom'?r.area:'';if(r.areaMode==='custom')input.focus();return;
+  }
+  if(manual&&!result&&x.dataset.row!==undefined&&draft[x.dataset.row]&&x.name==='serviceId'){draft[x.dataset.row].serviceId=x.value;return;}if(x.name==='sop'){x.closest('form').querySelector('[data-custom-dimensions]').hidden=x.checked;return;}
   const {executionAction:k,executionId:id}=x.dataset;if(!k||busy||!result)return;
   if(k==='open-agreement'){navigate('agreement',id);return;}
   if(k==='plan-task'){toggle([id],x.checked);return;}
