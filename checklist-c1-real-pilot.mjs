@@ -2,6 +2,8 @@
 // The TEST-only C1-C fixture adapter remains isolated and unchanged.
 import {createHash} from 'node:crypto';
 import {C1E_TEMPLATE} from './checklist-c1-model.mjs';
+import {buildOrderWorkProjection,normalizeOrderWorkSelection} from './checklist-c1-order-source.mjs';
+import {mastersServicesAuthority} from './masters-authority.mjs';
 import {createDailyRun,evolveDaily,dayDate} from './public/checklist-c1-daily-model.mjs';
 const stable=x=>JSON.stringify(x,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const digest=x=>createHash('sha256').update(stable(x),'utf8').digest('hex');
@@ -22,6 +24,29 @@ export async function configuredRealPilotLead(pool){
  const value=(await pool.query("SELECT setting_value FROM public.mvp_settings WHERE setting_key='checklist_real_pilot_v1:lead_id'")).rows[0]?.setting_value;
  return uuid(value)?value:null;
 }
+const manualSchemaRead="SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.mvp_checklist_c1_runs') AND conname='mvp_checklist_c1_runs_source_pair_check' AND convalidated) ready, to_regclass('public.mvp_checklist_c1_one_order_work_run') idx";
+export async function configuredManualPilotOrder(pool){
+ const value=(await pool.query("SELECT setting_value FROM public.mvp_settings WHERE setting_key='checklist_order_work_pilot_v1:order_id'")).rows[0]?.setting_value;
+ return uuid(value)?value:null;
+}
+export async function manualPilotOrders(pool,orderId){
+ if(!orderId)return [];
+ const s=(await pool.query(manualSchemaRead)).rows[0];
+ if(!s?.ready||!s.idx)return [];
+ const q=(await pool.query(`SELECT o.id FROM public.mvp_orders o
+ WHERE o.id=$1 AND o.lead_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.mvp_settings s WHERE s.setting_key='legacy_order_archive_v1:'||o.id::text AND s.setting_value='archived')
+ AND (EXISTS(SELECT 1 FROM public.mvp_checklist_c1_runs r WHERE r.order_id=o.id AND r.estimate_id IS NULL)
+ OR (o.status IN ('open','active') AND NOT EXISTS(SELECT 1 FROM public.mvp_estimates e WHERE e.work_order_id=o.id AND e.status='accepted')
+ AND NOT EXISTS(SELECT 1 FROM public.mvp_checklist_c1_runs r WHERE r.order_id=o.id)))`,[orderId])).rows;
+ return q.map(r=>r.id);
+}
+const catalogRow=r=>({serviceId:r.service_id,status:r.status,category:r.category,serviceName:r.service_name,defaultUnit:r.default_unit,revision:r.revision});
+async function manualCatalog(db,E,ids=null){
+ if(!(await mastersServicesAuthority(db,{lock:true})).writeEnabled)throw new E(409,'Действующий каталог услуг не подтверждён.');
+ const q=await db.query("SELECT service_id,status,category,service_name,default_unit,revision FROM public.mvp_services_catalog WHERE status='active'"+(ids?' AND service_id=ANY($1::text[])':'')+' ORDER BY category,service_name,service_id'+(ids?' FOR SHARE':' LIMIT 501'),ids?[ids]:[]);
+ if(q.rows.length>500)throw new E(409,'Слишком большой каталог для пилота.');
+ return q.rows.map(catalogRow);
+}
 export async function realPilotOrders(pool,leadId){
  if(!leadId)return [];
  const s=await pool.query(schemaRead);
@@ -29,7 +54,8 @@ export async function realPilotOrders(pool,leadId){
  const rows=(await pool.query(`SELECT o.id FROM public.mvp_orders o JOIN public.mvp_estimates e ON e.work_order_id=o.id
  JOIN public.mvp_estimate_versions v ON v.estimate_id=e.id AND v.revision=e.accepted_revision
  WHERE o.lead_id=$1 AND e.source_lead_id=$1 AND e.status='accepted' AND e.accepted_revision=e.revision
- AND NOT EXISTS(SELECT 1 FROM public.mvp_settings s WHERE s.setting_key='legacy_order_archive_v1:'||o.id::text AND s.setting_value='archived')`,[leadId])).rows;
+ AND NOT EXISTS(SELECT 1 FROM public.mvp_settings s WHERE s.setting_key='legacy_order_archive_v1:'||o.id::text AND s.setting_value='archived')
+ AND NOT EXISTS(SELECT 1 FROM public.mvp_checklist_c1_runs c WHERE c.order_id=o.id AND c.estimate_id IS NULL)`,[leadId])).rows;
  return rows.map(r=>r.id);
 }
 // The exact text is read only inside the authorized transaction; never installed, copied or returned.
@@ -75,25 +101,41 @@ async function readRevision(db,id,rev,E){
  const r=(await db.query('SELECT revision,snapshot,snapshot_sha256,format_version FROM public.mvp_checklist_c1_revisions WHERE run_id=$1 AND revision=$2',[id,rev])).rows[0];
  const run=checked(r,E);return {runId:id,revision:r.revision,run};
 }
-export async function realPilotHttp({pool,leadId,req,pathname,ownerLogin,readBody,AppError:E,originAllowed}){
- if(!leadId||!uuid(leadId))throw new E(404,'Чек-лист недоступен.');
+export async function realPilotHttp({pool,leadId,manualOrderId=null,req,pathname,ownerLogin,readBody,AppError:E,originAllowed}){
+ const manual=pathname.startsWith('/api/checklist-c1/order-works/');
+ if(manual?!uuid(manualOrderId):!uuid(leadId))throw new E(404,'Чек-лист недоступен.');
  if(!['GET','POST'].includes(req.method))throw new E(405,'Недопустимый метод.');
  if(req.method==='POST'&&!originAllowed(req))throw new E(403,'Запрос отклонён.');
  // The caller is the existing signed owner session gate; no client actor accepted.
  const actor=await ownerLogin();if(!actor)throw new E(403,'Войди в приложение.');
- const m=/^\/api\/checklist-c1\/estimate-orders\/([0-9a-f-]{36})(?:\/(generate|command))?$/.exec(pathname);
+ const m=/^\/api\/checklist-c1\/(?:estimate-orders|order-works)\/([0-9a-f-]{36})(?:\/(generate|command))?$/.exec(pathname);
  if(!m||!uuid(m[1]))throw new E(404,'Чек-лист не найден.');
  const [,orderId,action]=m;
+ if(manual&&orderId!==manualOrderId)throw new E(404,'Чек-лист недоступен.');
  if(new URL(req.url,'http://localhost').search||((req.method==='GET')===Boolean(action)))throw new E(404,'Чек-лист не найден.');
  const body=req.method==='POST'?await readBody(req):null;
- if(body&&(!uuid(body.key)||!(action==='generate'?exact(body,['key']):exact(body,['key','runId','event'])&&uuid(body.runId))))throw new E(400,'Некорректный запрос.');
+ if(req.method==='POST'&&(!body||!uuid(body.key)||!(action==='generate'?exact(body,manual?['key','selection']:['key']):exact(body,['key','runId','event'])&&uuid(body.runId))))throw new E(400,'Некорректный запрос.');
  if(action==='command')validateEvent(body.event,E);
+ if(manual&&action==='generate')try{normalizeOrderWorkSelection(body.selection);}catch(e){throw new E(400,e.message);}
  const db=await pool.connect();
  try{
   await db.query('BEGIN');
   const s=(await db.query(schemaRead)).rows[0];
   if(!s?.r||!s?.v||!s?.real)throw new E(503,'Хранилище чек-листов ещё не подготовлено.');
-  // Serialize this estimate/order only. Recheck canonical accepted revision on every action.
+  let row,source,sourceDigest,header;
+  if(manual){
+   const ms=(await db.query(manualSchemaRead)).rows[0];
+   if(!ms?.ready||!ms.idx)throw new E(503,'Хранилище чек-листов без сметы ещё не подготовлено.');
+   row=(await db.query(`SELECT o.id,o.status order_status FROM public.mvp_orders o
+    WHERE o.id=$1 AND o.lead_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.mvp_settings s WHERE s.setting_key='legacy_order_archive_v1:'||o.id::text AND s.setting_value='archived') FOR UPDATE OF o`,[orderId])).rows[0];
+   if(!row)throw new E(404,'Заказ не найден.');
+   header=(await db.query('SELECT * FROM public.mvp_checklist_c1_runs WHERE order_id=$1 AND estimate_id IS NULL FOR UPDATE',[orderId])).rows[0];
+   if(!header){
+    if(!['open','active'].includes(row.order_status))throw new E(409,'Заказ закрыт.');
+    if((await db.query("SELECT 1 FROM public.mvp_estimates WHERE work_order_id=$1 AND status='accepted' UNION ALL SELECT 1 FROM public.mvp_checklist_c1_runs WHERE order_id=$1 LIMIT 1",[orderId])).rows.length)throw new E(409,'Для заказа уже существует смета или чек-лист.');
+   }
+   if(header&&header.format_version!==format)throw new E(409,'Несовместимая версия чек-листа.');
+  }else{
   const q=(await db.query(`SELECT e.id,e.source_lead_id,e.revision,e.accepted_revision,e.accepted_at,o.status order_status,v.snapshot
    FROM public.mvp_estimates e JOIN public.mvp_orders o ON o.id=e.work_order_id
    JOIN public.mvp_estimate_versions v ON v.estimate_id=e.id AND v.revision=e.accepted_revision
@@ -101,15 +143,20 @@ export async function realPilotHttp({pool,leadId,req,pathname,ownerLogin,readBod
    AND NOT EXISTS(SELECT 1 FROM public.mvp_settings s WHERE s.setting_key='legacy_order_archive_v1:'||o.id::text AND s.setting_value='archived')
    FOR UPDATE OF e,o`,[orderId,leadId])).rows;
   if(q.length!==1||!q[0].accepted_at)throw new E(409,'Нужна согласованная смета этого заказа.');
-  const row=q[0];if(action&&!['open','active'].includes(row.order_status))throw new E(409,'Заказ закрыт, история доступна только для просмотра.');
-  const v=unwrap(row.snapshot,E),source={estimate:{id:row.id,sourceLeadId:leadId,status:'accepted',revision:row.revision,acceptedRevision:row.accepted_revision,workOrderId:orderId},lines:v.lines,calculationBatches:v.calculationBatches};
+  row=q[0];if(action&&!['open','active'].includes(row.order_status))throw new E(409,'Заказ закрыт, история доступна только для просмотра.');
+  const v=unwrap(row.snapshot,E);source={estimate:{id:row.id,sourceLeadId:leadId,status:'accepted',revision:row.revision,acceptedRevision:row.accepted_revision,workOrderId:orderId},lines:v.lines,calculationBatches:v.calculationBatches};
   if(v.sourceLeadId!==leadId||source.lines.some(x=>x.unitPriceAMD==null||x.priceSource==='UNPRICED'))throw new E(409,'Смета не подтверждена или без цен.');
-  const sourceDigest=digest(v);
-  let header=(await db.query('SELECT * FROM public.mvp_checklist_c1_runs WHERE order_id=$1 AND estimate_id=$2 AND accepted_revision=$3 FOR UPDATE',[orderId,row.id,row.accepted_revision])).rows[0];
+  sourceDigest=digest(v);
+  if((await db.query('SELECT 1 FROM public.mvp_checklist_c1_runs WHERE order_id=$1 AND estimate_id IS NULL',[orderId])).rows.length)throw new E(409,'Для заказа уже создан чек-лист из работ.');
+  header=(await db.query('SELECT * FROM public.mvp_checklist_c1_runs WHERE order_id=$1 AND estimate_id=$2 AND accepted_revision=$3 FOR UPDATE',[orderId,row.id,row.accepted_revision])).rows[0];
   if(header&&(header.format_version!==format||header.accepted_snapshot_sha256!==sourceDigest))throw new E(409,'Привязка чек-листа изменилась.');
+
+  }
+  if(action&&!['open','active'].includes(row.order_status))throw new E(409,'Заказ закрыт, история доступна только для просмотра.');
   if(!action){
    let result=null;if(header){const last=(await db.query('SELECT max(revision) revision FROM public.mvp_checklist_c1_revisions WHERE run_id=$1',[header.id])).rows[0];result=await readRevision(db,header.id,last.revision,E);}
-   await db.query('COMMIT');return {result};
+   const catalog=manual&&!header?await manualCatalog(db,E):undefined;
+   await db.query('COMMIT');return {result,...(catalog?{catalog}:{})};
   }
   // Request replay is allowed only for this exact run and exact semantic payload.
   const requestHash=digest({orderId,action,body});
@@ -121,16 +168,24 @@ export async function realPilotHttp({pool,leadId,req,pathname,ownerLogin,readBod
   await verifySop(db,E);
   if(action==='generate'){
    if(!header){
-    const run=buildRealPilotProjection(source);
+    const run=manual?buildOrderWorkProjection({orderId,selection:body.selection,catalog:await manualCatalog(db,E,normalizeOrderWorkSelection(body.selection).map(r=>r.serviceId))}):buildRealPilotProjection(source);
+    if(manual)sourceDigest=digest(run.scope);
     if(run.omitted.length)throw new E(409,'В смете остались работы без определённого назначения.');
     const projection=digest(run),template=digest(run.template);
-    header=(await db.query('INSERT INTO public.mvp_checklist_c1_runs(order_id,estimate_id,accepted_revision,format_version,accepted_snapshot_sha256,projection_sha256,template_sha256,generation_sha256) VALUES($1,$2,$3,3,$4,$5,$6,$7) RETURNING *',[orderId,row.id,row.accepted_revision,sourceDigest,projection,template,digest({sourceDigest,template})])).rows[0];
+    header=(await db.query('INSERT INTO public.mvp_checklist_c1_runs(order_id,estimate_id,accepted_revision,format_version,accepted_snapshot_sha256,projection_sha256,template_sha256,generation_sha256) VALUES($1,$2,$3,3,$4,$5,$6,$7) RETURNING *',[orderId,manual?null:row.id,manual?null:row.accepted_revision,sourceDigest,projection,template,digest({sourceDigest,template})])).rows[0];
     delete run.history;
     await db.query('INSERT INTO public.mvp_checklist_c1_revisions(request_key,run_id,revision,parent_revision,request_sha256,snapshot,snapshot_sha256,format_version) VALUES($1,$2,0,NULL,$3,$4::jsonb,$5,3)',[body.key,header.id,requestHash,JSON.stringify(run),digest(run)]);
-   }else await db.query('INSERT INTO public.mvp_checklist_c1_revisions(request_key,run_id,revision,parent_revision,request_sha256,format_version) VALUES($1,$2,NULL,0,$3,3)',[body.key,header.id,requestHash]);
+   }else {
+    if(manual){
+     const genesis=(await readRevision(db,header.id,0,E)).run;
+     const existing=genesis.scope.map(({serviceId,area,quantity})=>({serviceId,area,quantity}));
+     if(digest(existing)!==digest(normalizeOrderWorkSelection(body.selection)))throw new E(409,'Чек-лист уже создан; объём нельзя незаметно заменить.');
+    }
+    await db.query('INSERT INTO public.mvp_checklist_c1_revisions(request_key,run_id,revision,parent_revision,request_sha256,format_version) VALUES($1,$2,NULL,0,$3,3)',[body.key,header.id,requestHash]);
+   }
    const result=await readRevision(db,header.id,0,E);await db.query('COMMIT');return {result};
   }
-  if(!header||body.runId!==header.id)throw new E(409,'Создай чек-лист из сметы.');
+  if(!header||body.runId!==header.id)throw new E(409,'Сначала создай чек-лист.');
   const last=(await db.query('SELECT max(revision) revision FROM public.mvp_checklist_c1_revisions WHERE run_id=$1',[header.id])).rows[0].revision;
   const prior=(await readRevision(db,header.id,last,E)).run;
   if(body.event.expectedRevision!==last)throw new E(409,'Чек-лист изменился. Обнови экран.');

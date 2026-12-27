@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {buildOrderWorkProjection} from '../checklist-c1-order-source.mjs';
+import {evolveDaily,dailyTaskState,dailyMaterials} from '../public/checklist-c1-daily-model.mjs';
+const orderId='10000000-0000-4000-8000-000000000001';
+const catalog=[{serviceId:'SRV-2026-0023',serviceName:'Монтаж водосточных труб',category:'Крыша',defaultUnit:'item',revision:1,status:'active'}];
+const selection=[{serviceId:catalog[0].serviceId,area:'TEST участок 1',quantity:9},{serviceId:catalog[0].serviceId,area:'TEST участок 2',quantity:15}];
+test('no-estimate pilot uses catalog identity and existing preparation/approval/check flow',()=>{
+ let run=buildOrderWorkProjection({orderId,selection,catalog,date:'2026-12-28'});
+ assert.equal(run.estimateId,null);assert.equal(run.sourceKind,'ORDER_WORKS');assert.equal(run.tasks.filter(t=>t.kind==='WORK').length,2);
+ assert.equal(run.scope[0].serviceRevision,1);assert.equal(run.scope[1].quantity,15);
+ const first=run.tasks[0],second=run.tasks[1],push=event=>{run=evolveDaily(run,{...event,expectedRevision:run.revision,actor:'synthetic-owner',at:'2026-12-28T09:00:00+04:00'});};
+ assert.equal(dailyTaskState(run,first).state,'BLOCKED');
+ push({type:'plan',ids:[first.id]});assert.deepEqual(dailyMaterials(run),{rows:[],partial:[]});
+ for(const key of ['front','materials','tools','arrival'])push({type:'prepare',key,value:true});
+ push({type:'bulkAgreement',confirm:true});assert.equal(dailyTaskState(run,first).state,'BLOCKED');
+ push({type:'revisePoint',pointId:first.approvalIds[0],agreement:{mode:'SCOPE',note:'TEST объём подтверждён'}});
+ assert.equal(dailyTaskState(run,first).state,'READY');push({type:'complete',taskId:first.id});
+ assert.equal(dailyTaskState(run,second).state,'BLOCKED');assert.equal(run.tasks[1].fact,null);
+ const qc=run.tasks.find(t=>t.code==='quality'&&t.pointId===first.pointId),ev=run.tasks.find(t=>t.code==='evidence'&&t.pointId===first.pointId),done=run.tasks.find(t=>t.code==='finalHandover'&&t.pointId===first.pointId);
+ assert.equal(dailyTaskState(run,done).state,'BLOCKED');push({type:'complete',taskId:qc.id});
+ assert.throws(()=>push({type:'complete',taskId:ev.id}),/EVIDENCE_REQUIRED/);
+ push({type:'complete',taskId:ev.id,evidenceRef:'TEST confirmation record 1'});push({type:'complete',taskId:done.id});
+ push({type:'newDay',date:'2026-12-29'});assert.equal(run.tasks[0].status,'DONE');assert.equal(run.tasks[1].status,'PENDING');
+});
+test('no hidden quantities, arbitrary service IDs, archived service or duplicates',()=>{
+ const make=(s,c=catalog)=>buildOrderWorkProjection({orderId,selection:s,catalog:c});
+ assert.throws(()=>make([{...selection[0],quantity:0}]));
+ assert.throws(()=>make([selection[0],selection[0]]));
+ assert.throws(()=>make([selection[0]],[{...catalog[0],status:'archived'}]));
+ assert.throws(()=>make([{...selection[0],serviceId:'SRV-2026-0999'}]));
+ assert.throws(()=>make([{...selection[0],serviceName:'fake'}]));
+});

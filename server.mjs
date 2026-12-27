@@ -96,6 +96,7 @@ const isolatedCiDatabase = process.env.NODE_ENV==='test' && process.env.MVP_DATA
 const realChecklistTestLead=realChecklist.realPilotLead(process.env);
 if(realChecklistTestLead&&(!isolatedCiDatabase||checklistTest||!['localhost','127.0.0.1','[::1]'].includes(new URL(process.env.DATABASE_URL).hostname)))throw Error('C1_TEST_PILOT_REQUIRES_LOCAL_DATABASE');
 const currentRealChecklistLead=()=>checklistTest?null:realChecklistTestLead??realChecklist.configuredRealPilotLead(pool);
+const currentManualChecklistOrder=()=>checklistTest?null:realChecklist.configuredManualPilotOrder(pool);
 const pool = new Pool({connectionString:process.env.DATABASE_URL, ssl:isolatedCiDatabase?false:{rejectUnauthorized:false}, max:4, connectionTimeoutMillis:10000, idleTimeoutMillis:10000});
 const COOKIE_KEY = process.env.COOKIE_KEY || '';
 const CLAIM_TOKEN_SHA256 = process.env.CLAIM_TOKEN_SHA256 || '';
@@ -815,6 +816,11 @@ async function handler(req,res){
      throw new AppError(403,'FINANCE_B12_CSRF_REJECTED');
     return json(res,503,{error:'FINANCE_B12_REAL_MONEY_WRITER_DISABLED'});
    }
+   if(pathname.startsWith('/api/checklist-c1/order-works/')){
+    const manualOrderId=await currentManualChecklistOrder();
+    if(!manualOrderId)throw new AppError(404,'Чек-лист без сметы пока не активирован.');
+    return json(res,200,await realChecklist.realPilotHttp({pool,manualOrderId,req,pathname,ownerLogin,readBody,AppError,originAllowed:financeStrictSameOrigin}));
+   }
    if(pathname.startsWith('/api/checklist-c1/estimate-orders/')){
     const leadId=await currentRealChecklistLead();
     if(!leadId)throw new AppError(404,'Чек-лист пока не активирован.');
@@ -829,6 +835,8 @@ async function handler(req,res){
     if(checklistTest&&(await ownerLogin())==='c1c-test-owner')result.checklistPilotOrderIds=checklistTest.pilotIds;
     const realLeadId=await currentRealChecklistLead();
     if(realLeadId)result.checklistRealPilotOrderIds=await realChecklist.realPilotOrders(pool,realLeadId);
+    const manualOrderId=await currentManualChecklistOrder();
+    if(manualOrderId)result.checklistManualPilotOrderIds=await realChecklist.manualPilotOrders(pool,manualOrderId);
     return json(res,200,result);
    }
    if(pathname==='/api/clients/portfolio'&&req.method==='GET')return json(res,200,await clientPortfolioRead({pool,url:new URL(req.url,'http://localhost'),uuid,AppError}));

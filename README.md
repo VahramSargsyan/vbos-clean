@@ -1777,3 +1777,11 @@ User-authorized bounded L2 implementation, exact working base acf0d3035d414cff81
 - L2 bounded planning record, isolated data-risk checks; existing schema and writers unchanged. Prior runtime ignores the new namespace; code-only rollback preserves stored plans. No real writes or working deploy by assistant. Owner manual release, exact SHA required.
 - Evidence: owner/CSRF, idempotency, revision, plan/fact real WorkLog, payment plan preserved and mobile Chromium 375/390 save/reload; full disposable PG17 E2E chain PASS. No external configuration or migration changes.
 - Unit/UI regression: 831/831 PASS; static source preflight PASS. One source-parity assertion was updated to require the added time panel while retaining finance and original work/contact actions; the full suite passed. The release candidate tree is byte-identical to the locally qualified tree.
+
+### CHECKLIST-C1 — order-work source (2026-12-27)
+Existing C1 Build Packet #60, bounded extension; owner approved local TEST and $0.
+Native orders without an approved estimate can use the existing daily checklist
+from explicitly chosen catalog work and area/quantity; no fabricated estimate or
+financial record. The separate private one-order activation remains off by default.
+See [migration and verification contract](migrations/checklist_c1_order_source_MIGRATION_PLAN.md).
+Working migration, activation and deployment are separate owner decisions.

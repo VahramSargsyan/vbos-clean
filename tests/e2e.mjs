@@ -4288,6 +4288,60 @@ try{
   assert.equal(closed.status,409);
   assert.deepEqual(await inventory(),closedInventory);
   console.log('C1_REAL_PILOT_ACCEPTED_ONLY_OWNER_HTTP_PRIVATE_SOP_MANUAL_SCOPE_ATOMIC_REPLAY_STALE_IMMUTABLE_PG_PASS');
+  // New source is additive: the exact existing accepted-estimate history is immutable.
+  const legacySnapshot=await database.query('SELECT * FROM public.mvp_checklist_c1_runs ORDER BY id');
+  const legacyRevisions=await database.query('SELECT * FROM public.mvp_checklist_c1_revisions ORDER BY request_key');
+  const migration=readFileSync(new URL('../migrations/checklist_c1_order_source_CANDIDATE.sql',import.meta.url),'utf8');
+  await database.query('BEGIN');await database.query(migration);await database.query('ROLLBACK');
+  assert.equal((await database.query("SELECT to_regclass('public.mvp_checklist_c1_one_order_work_run') IS NULL absent")).rows[0].absent,true);
+  await database.query('BEGIN');await database.query(migration);await database.query('COMMIT');
+  assert.deepEqual((await database.query('SELECT * FROM public.mvp_checklist_c1_runs ORDER BY id')).rows,legacySnapshot.rows);
+  assert.deepEqual((await database.query('SELECT * FROM public.mvp_checklist_c1_revisions ORDER BY request_key')).rows,legacyRevisions.rows);
+  const manualId=randomUUID(),manualLead=randomUUID(),serviceId='SRV-2026-9999',manualTarget='/api/checklist-c1/order-works/'+manualId;
+  await database.query("INSERT INTO public.mvp_leads(id,request_key,title,status) VALUES($1,$2,'TEST manual lead','won')",[manualLead,randomUUID()]);
+  await database.query("INSERT INTO public.mvp_crm_lead_client_links(lead_id,client_id,object_id,request_key) VALUES($1,$2,$3,$4)",[manualLead,client.id,object.id,randomUUID()]);
+  await database.query("INSERT INTO public.mvp_orders(id,request_key,object_id,lead_id,title) VALUES($1,$2,$3,$4,'TEST manual order')",[manualId,randomUUID(),object.id,manualLead]);
+  await database.query("INSERT INTO public.mvp_services_catalog(service_id,service_name,category,default_unit,status) VALUES($1,'TEST roof works','Крыша','item','active')",[serviceId]);
+  assert.equal((await request(manualTarget,undefined,cookie)).status,404);
+  await database.query("INSERT INTO public.mvp_settings(setting_key,setting_value) VALUES('checklist_order_work_pilot_v1:order_id',$1)",[manualId]);
+  assert.equal((await request(manualTarget)).status,401);
+  assert.equal((await request('/api/checklist-c1/order-works/'+i.workOrderId,undefined,cookie)).status,404);
+  assert.ok((await request('/api/state',undefined,cookie)).body.checklistManualPilotOrderIds.includes(manualId));
+  const snapshotManual=async()=>({orders:(await database.query('SELECT * FROM public.mvp_orders WHERE id=$1',[manualId])).rows,estimates:(await database.query('SELECT * FROM public.mvp_estimates WHERE work_order_id=$1',[manualId])).rows,logs:(await database.query('SELECT count(*)::int n FROM public.mvp_work_logs')).rows});
+  const beforeManual=await snapshotManual();
+  assert.equal(beforeManual.estimates.length,0);
+  const manualSelect=[{serviceId,area:'TEST участок 1',quantity:9},{serviceId,area:'TEST участок 2',quantity:15}];
+  const getManual=await request(manualTarget,undefined,cookie);
+  assert.equal(getManual.status,200,getManual.body.error);assert.ok(getManual.body.catalog.find(s=>s.serviceId===serviceId));
+  const forbidden=await fetch(base+manualTarget+'/generate',{method:'POST',headers:{Cookie:cookie,Origin:'https://invalid.example','Content-Type':'application/json'},body:JSON.stringify({key:randomUUID(),selection:manualSelect})});
+  assert.equal(forbidden.status,403);
+  const bad={key:randomUUID(),selection:[{...manualSelect[0],serviceId:'SRV-2026-9998'}]};
+  assert.equal((await request(manualTarget+'/generate',bad,cookie)).status,400);
+  const genManual={key:randomUUID(),selection:manualSelect};
+  // Browser exercises generation with the actual mobile workflow; otherwise use HTTP.
+  if(process.env.VBOS_REAL_PILOT_BROWSER==='1')await (await import('./fixtures/order-checklist-pilot-browser.mjs')).verifyOrderChecklistBrowser({base,cookie,orderId:manualId,serviceId,selection:manualSelect,generate:true});
+  else assert.equal((await request(manualTarget+'/generate',genManual,cookie)).status,200);
+  const readManual=(await request(manualTarget,undefined,cookie)).body.result;
+  assert.equal(readManual.run.estimateId,null);assert.equal(readManual.run.tasks.filter(t=>t.kind==='WORK').length,2);
+  assert.equal((await request(manualTarget+'/generate',genManual,cookie)).status,200);
+  assert.equal((await request(manualTarget+'/generate',genManual,cookie)).body.result.runId,readManual.runId);
+  assert.equal((await request(manualTarget+'/generate',{...genManual,key:randomUUID(),selection:[{...manualSelect[0],quantity:99}]},cookie)).status,409);
+  const mtask=readManual.run.tasks[0];
+  let mr=readManual;
+  const mp=async(event,key=randomUUID())=>{const payload={key,runId:mr.runId,event:{...event,expectedRevision:mr.revision}};const z=await request(manualTarget+'/command',payload,cookie);assert.equal(z.status,200,z.body.error);mr=z.body.result;return {payload,result:mr};};
+  await mp({type:'plan',ids:[mtask.id]});
+  for(const key of ['front','materials','tools','arrival'])await mp({type:'prepare',key,value:true});
+  await mp({type:'revisePoint',pointId:mtask.approvalIds[0],agreement:{mode:'SCOPE',note:'TEST согласовано'}});
+  const completed=await mp({type:'complete',taskId:mtask.id});
+  assert.deepEqual((await request(manualTarget+'/command',completed.payload,cookie)).body.result,completed.result);
+  assert.equal((await request(manualTarget+'/command',{...completed.payload,key:randomUUID()},cookie)).status,409);
+  assert.equal(mr.run.tasks[0].status,'DONE');assert.equal(mr.run.tasks[1].status,'PENDING');
+  if(process.env.VBOS_REAL_PILOT_BROWSER==='1')await (await import('./fixtures/order-checklist-pilot-browser.mjs')).verifyOrderChecklistBrowser({base,cookie,orderId:manualId,serviceId,selection:manualSelect,generate:false});
+  await assert.rejects(database.query('DELETE FROM public.mvp_checklist_c1_runs WHERE id=$1',[mr.runId]),/CHECKLIST_C1_APPEND_ONLY/);
+  assert.deepEqual(await snapshotManual(),beforeManual);
+  assert.deepEqual((await database.query('SELECT * FROM public.mvp_checklist_c1_revisions WHERE run_id=$1 ORDER BY request_key',[r.runId])).rows,legacyRevisions.rows.filter(x=>x.run_id===r.runId));
+  console.log('C1_ORDER_SOURCE_PG_MIGRATION_ROLLBACK_EXISTING_HISTORY_OWNER_AUTH_REPLAY_STALE_NO_ESTIMATE_OR_WORKLOG_PASS');
+
  }
  console.log('DISPOSABLE_REAL_POSTGRES_AUTH_HTTP_E2E_PASS');
 }finally{
