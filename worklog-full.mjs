@@ -142,7 +142,7 @@ async function referenceGateTx(client,f,taxonomy,p,existing,AppError){
  }
  await requireActiveWorkLogServiceTx(client,{...taxonomy,serviceId:f.serviceId},AppError);
 }
-async function lockWorkdayTx(client,f,AppError){
+async function lockWorkdayTx(client,f,AppError,updating=false){
  const order=await client.query('SELECT id,status FROM public.mvp_orders WHERE id=$1',[f.orderId]);
  if(!order.rowCount||!['open','active'].includes(order.rows[0].status))
   throw new AppError(409,'Заказ завершён, отменён или не найден.');
@@ -153,11 +153,11 @@ async function lockWorkdayTx(client,f,AppError){
  if(legacy.rowCount&&['completed','cancelled','archived'].includes(legacy.rows[0].status))
   throw new AppError(409,'Исходный Google-заказ завершён или закрыт для новых работ.');
  const day=await client.query('SELECT id,status FROM public.mvp_work_days WHERE day_date=$1::date FOR UPDATE',[f.dayDate]);
- if(!day.rowCount||day.rows[0].status!=='open')
+ if(!day.rowCount||(day.rows[0].status!=='open'&&!(updating&&day.rows[0].status==='closed')))
   throw new AppError(409,'Открой рабочий день нужной даты перед записью фактической работы.');
  const linked=await client.query('SELECT id FROM public.mvp_sessions WHERE day_id=$1 AND order_id=$2 LIMIT 1',[day.rows[0].id,f.orderId]);
  if(!linked.rowCount)throw new AppError(409,'Сначала выбери этот заказ в текущем рабочем дне («Начать работу»).');
- return day.rows[0].id;
+ return day.rows[0];
 }
 const DETAIL_COLUMNS=['work_log_id','payload_sha256','work_day_id','performer_mode','worker_id','start_clock',
  'end_clock','location','work_type','work_detail','service_id','points','nodes','meters','complexity',
@@ -170,6 +170,21 @@ function detailsValues(id,hash,day,f,reason){
 async function findSaved(client,id){
  const q=await client.query('SELECT l.*,l.day_date::text AS day_date,to_jsonb(d) AS detail FROM public.mvp_work_logs l LEFT JOIN public.mvp_work_log_details d ON d.work_log_id=l.id WHERE l.id=$1',[id]);
  return q.rows[0]||null;
+}
+function sameRecordedInterval(f,old,dayId){
+ const d=old?.detail;
+ return Boolean(d&&old.order_id===f.orderId&&String(old.day_date).slice(0,10)===f.dayDate&&
+  d.work_day_id===dayId&&clockText(d.start_clock)===f.startClock&&clockText(d.end_clock)===f.endClock&&
+  d.performer_mode===f.mode&&(d.worker_id||null)===(f.workerId||null));
+}
+function requireClosedDayMetadataOnly(f,old,dayId,AppError){
+ const d=old?.detail;
+ if(!sameRecordedInterval(f,old,dayId)||Number(old.minutes)!==f.elapsed||Number(d.loss_minutes)!==f.lossMinutes||
+    Number(d.clean_minutes)!==f.cleanMinutes||(d.loss_reason||'')!==f.lossReason||Number(d.complexity)!==f.complexity||
+    d.rework_status!==f.reworkStatus||(d.rework_reason||'')!==f.reworkReason||Number(d.rework_minutes)!==f.reworkMinutes||
+    (d.gap_reason||'')!==f.gapReason||f.successorGapReason||
+    (d.work_detail||'')!==f.workDetail||(d.comment||'')!==f.comment||(old.notes||'')!==f.notes)
+  throw new AppError(409,'Закрытый день: можно исправить только зону, услугу, название и объём. Время, исполнитель, потери, паузы, сложность и заметки сохранены.');
 }
 export async function workLogFullAction({pool,type,p,key,uuid,safeDate,safeRevision,AppError,assistantAppendOnly=false}){
  const updating=type==='work_log_full_update';
@@ -208,8 +223,9 @@ export async function workLogFullAction({pool,type,p,key,uuid,safeDate,safeRevis
     return {saved:true,item:old,deduplicated:true};
    }
   }
-  const day=await lockWorkdayTx(client,f,AppError);
-  await workerGateTx(client,f,AppError);
+  const dayRow=await lockWorkdayTx(client,f,AppError,updating),day=dayRow.id;
+  const historical=dayRow.status==='closed';
+  if(!historical)await workerGateTx(client,f,AppError);
   let existing=null;
   if(updating){
    existing=await findSaved(client,existingId);
@@ -218,8 +234,11 @@ export async function workLogFullAction({pool,type,p,key,uuid,safeDate,safeRevis
    if(existing.order_id!==f.orderId||String(existing.day_date).slice(0,10)!==f.dayDate)
     throw new AppError(409,'Перенос полного WorkLog в другой заказ/день требует отдельной проверки связей.');
   }
+  if(historical)requireClosedDayMetadataOnly(f,existing,day,AppError);
   await referenceGateTx(client,f,taxonomy,p,existing,AppError);
-  const gap=await gapsTx(client,f,day,existingId,AppError);
+  // Metadata-only corrections cannot change neighboring temporal facts.
+  const checkedGap=await gapsTx(client,f,day,existingId,AppError);
+  const gap=historical?{...checkedGap,reason:existing.detail.gap_reason,successorAction:null}:checkedGap;
   if(assistantAppendOnly&&gap.successorAction)throw new AppError(409,'AI_WORKLOG_APPEND_ONLY: историческая запись требует нативного редактирования.');
   let row;
   if(updating){
@@ -274,7 +293,11 @@ export async function workLogFullContextRead({pool,url,uuid,safeDate,AppError}){
   throw new AppError(400,'Время окончания должно быть позже начала.');
  // Advisory lookup may skip the currently edited WorkLog; the real writer still validates all links and overlaps.
  const exceptId=url.searchParams.get('recordId')?uuid(url.searchParams.get('recordId')):null;
- const day=await pool.query("SELECT id FROM public.mvp_work_days WHERE day_date=$1::date AND status='open'",[f.dayDate]);
+ let day=await pool.query("SELECT id FROM public.mvp_work_days WHERE day_date=$1::date AND status='open'",[f.dayDate]);
+ if(!day.rowCount&&exceptId&&f.endClock){
+  const historical=await pool.query("SELECT w.id FROM public.mvp_work_days w JOIN public.mvp_work_log_details d ON d.work_day_id=w.id JOIN public.mvp_work_logs l ON l.id=d.work_log_id WHERE w.status='closed' AND w.day_date=$1::date AND l.day_date=w.day_date AND l.id=$2 AND l.order_id=$3 AND d.start_clock=$4::time AND d.end_clock=$5::time AND d.performer_mode=$6 AND d.worker_id IS NOT DISTINCT FROM $7::uuid",[f.dayDate,exceptId,f.orderId,f.startClock,f.endClock,f.mode,f.workerId]);
+  day=historical;
+ }
  if(!day.rowCount)return {ready:false,reason:'WORK_DAY_NOT_OPEN',gapMinutes:0,overlap:false,source:'CANONICAL_WORKLOG_DETAIL_ONLY'};
  const rows=await pool.query(
   'SELECT work_log_id,performer_mode,worker_id,start_clock::text AS start_clock,end_clock::text AS end_clock,gap_reason '+

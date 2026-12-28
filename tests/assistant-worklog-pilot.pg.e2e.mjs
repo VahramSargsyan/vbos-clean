@@ -54,6 +54,19 @@ try{
  const native={...sample,startClock:'09:45',endClock:'10:00',lossMinutes:0,lossReason:'',workType:'Native synthetic',requestKey:randomUUID()};const logged=await req('/api/action',{type:'work_log_full_create',payload:native},{Origin:base,Cookie:cookie});assert.equal(logged.status,200,logged.body.error);assert.equal(await count(),3);
  const backdated=body({startClock:'08:45',endClock:'09:00',lossMinutes:0,lossReason:''});await restart(backdated);assert.equal((await req(route,backdated,auth)).status,409);assert.equal(await count(),3);
  await db.query("UPDATE public.mvp_work_days SET status='closed' WHERE id=$1",[dayId]);const closed=body({startClock:'10:00',endClock:'10:30',lossMinutes:0,lossReason:''});await restart(closed);assert.equal((await req(route,closed,auth)).status,409);assert.equal(await count(),3);
+ // Once closed, only metadata correction of existing native row is allowed.
+ const contextPath='/api/worklogs/full-context?'+new URLSearchParams({orderId,dayDate,startClock:b.work.startClock,endClock:b.work.endClock,performerMode:'OWNER',recordId:q.workLogId});
+ const closedContext=await req(contextPath,undefined,{Cookie:cookie},'GET');assert.equal(closedContext.status,200);assert.equal(closedContext.body.ready,true);
+ const badContext=await req(contextPath.replace('08%3A00','08%3A01'),undefined,{Cookie:cookie},'GET');assert.equal(badContext.body.ready,false);
+ const noRecord=await req(contextPath.replace('&recordId='+q.workLogId,''),undefined,{Cookie:cookie},'GET');assert.equal(noRecord.body.ready,false);
+ const patch={...sample,id:q.workLogId,revision:1,workType:'Synthetic canonical drain install',location:'AI TEST corrected address',quantity:15,unit:'м',requestKey:randomUUID()};
+ const amend=p=>req('/api/action',{type:'work_log_full_update',payload:p},{Origin:base,Cookie:cookie});
+ const untouched=await db.query('SELECT l.id,l.revision,d.updated_at,d.gap_reason FROM public.mvp_work_logs l JOIN public.mvp_work_log_details d ON d.work_log_id=l.id WHERE l.id<>$1 ORDER BY l.id',[q.workLogId]);
+ for(const wrong of [{startClock:'08:01'},{endClock:'08:46'},{complexity:2},{lossMinutes:4},{performerMode:'JOINT',workerId},{notes:'different notes'}]){const denied=await amend({...patch,...wrong,requestKey:randomUUID()});assert.equal(denied.status,409,JSON.stringify(wrong));}
+ const fixed=await amend(patch);assert.equal(fixed.status,200,fixed.body.error);assert.equal(fixed.body.item.revision,2);assert.equal(fixed.body.item.id,q.workLogId);assert.equal(fixed.body.item.detail.location,patch.location);assert.equal(Number(fixed.body.item.quantity),15);assert.equal(fixed.body.item.unit,'м');assert.equal(fixed.body.item.minutes,45);assert.equal(fixed.body.item.detail.clean_minutes,40);
+ assert.equal((await amend(patch)).body.deduplicated,true);
+ const after=await db.query('SELECT l.id,l.revision,d.updated_at,d.gap_reason FROM public.mvp_work_logs l JOIN public.mvp_work_log_details d ON d.work_log_id=l.id WHERE l.id<>$1 ORDER BY l.id',[q.workLogId]);assert.deepEqual(after.rows,untouched.rows);assert.equal(await count(),3);assert.equal(await scalar('SELECT status FROM public.mvp_work_days WHERE id=$1',[dayId]),'closed');
+ console.log('CLOSED_DAY_METADATA_ONLY_NATIVE_CORRECTION_NO_TIMELINE_OR_NEIGHBOR_MUTATION_PASS');
  console.log('WORKLOG_NATIVE_CATALOG_WORKDAY_WORKER_GAP_OVERLAP_APPEND_ONLY_PASS');
  for(const [extra,status] of [[{AI_WORKLOG_CREATE_PILOT_ENABLED:'false'},404],[{AI_WORKLOG_CREATE_PILOT_START_MS:String(Date.now()-60000),AI_WORKLOG_CREATE_PILOT_END_MS:String(Date.now()-1000)},404],[{AI_WORKLOG_CREATE_PILOT_OWNER_SHA256:hash('wrong')},403],[{AI_WORKLOG_CREATE_PILOT_TOKEN_SHA256:hash(randomBytes(32))},401]]){await restart(closed,extra);assert.equal((await req(route,closed,auth)).status,status);assert.equal(await count(),3);}
  assert.equal(await scalar('SELECT count(*) FROM public.mvp_work_log_details'),3+'');

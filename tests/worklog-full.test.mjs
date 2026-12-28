@@ -486,7 +486,7 @@ test('WorkDay start from My Work does not require daily A1 or write to its recor
  assert.match(mywork,/data-workflow-open="start">Открыть день без заказа/);
  assert.match(mywork,/data-act="work_start_order" data-my-work-quick-start="1"/);
  assert.match(mywork,/a1Card\(\)/,'Existing separate A1 editor must remain');
- assert.match(source,/type:'a1_complete'/,'Unrelated day-finish behavior must remain untouched');
+ assert.doesNotMatch(source,/type:'a1_complete'/,'WorkDay modal cannot modify A1');
  for(const item of [null,{id:'DA1-2026-11-19',goal:'Сохранённая цель',reason:'Отдельная запись'}]){
   const requests=[],notices=[],date='2026-11-19';
   const sandbox=vm.createContext({
@@ -522,6 +522,24 @@ test('WorkDay start from My Work does not require daily A1 or write to its recor
   assert.match(notices[0][0],/Рабочий день открыт\. A1 не изменена/);
   assert.equal(button.disabled,false);
   assert.equal(sandbox.dailyA1.item,item,'Existing A1 is neither created nor overwritten');
+ }
+});
+
+test('WorkDay finish and A1 outcome remain independent',async()=>{
+ const source=get('public/workday-legacy-ui.js');
+ for(const status of ['open','completed',null]){
+  const item=status?{id:'DA1-2026-11-19',status,goal:'A1 goal',revision:1}:null;
+  const requests=[],notices=[],date='2026-11-19';
+  const sandbox=vm.createContext({myWork:{snapshot:{today:date,day:{status:'open'},todayTotals:{logCount:1,workMinutes:25},todayLogs:[]}},data:{today:date},dailyA1:{item},ids:()=>null,esc:x=>String(x??''),editText:name=>'<input name="'+name+'">',crypto:{randomUUID:()=> 'c33b5cdf-5000-4000-8000-000000000002'},api:async(path,request)=>{requests.push({path,request});return {saved:true,item:{status:'closed'}};},refresh:async()=>{},loadMyWork:async()=>{},message:(...args)=>notices.push(args),tab:'myWork'});
+  vm.runInContext(source,sandbox);sandbox.workFlowModalClose=()=>true;
+  vm.runInContext("workFlowModalState.kind='finish'",sandbox);
+  const html=vm.runInContext('workFlowModalHtml()',sandbox);
+  assert.match(html,/data-workflow-day-finish/);assert.doesNotMatch(html,/name="(?:outcome|outcomeNote)"/);
+  const button={textContent:'Завершить день',disabled:false,isConnected:true};
+  sandbox.testForm={dataset:{},elements:[],querySelector:s=>s==='button[type="submit"]'?button:null};
+  await vm.runInContext("workFlowModalSubmitDay(testForm,'finish')",sandbox);
+  assert.equal(requests.length,1);assert.equal(requests[0].request.type,'day_close');assert.equal(sandbox.dailyA1.item,item);assert.match(notices[0][0],/Рабочий день закрыт/);
+  assert.equal(button.disabled,false);
  }
 });
 

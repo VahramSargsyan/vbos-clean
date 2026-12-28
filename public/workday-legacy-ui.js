@@ -116,12 +116,7 @@ function workFlowModalHtml(){
    (Array.isArray(w.todayLogs)?w.todayLogs.slice(0,4).map(x=>'<p class="muted small">'+esc(x.title||'Работа')+' · '+esc(x.minutes||0)+' мин</p>').join(''):'')+'</div>'+
    (live||visit?'<p role="alert">Сначала заверши рабочий интервал и отметь уход с объекта. После этого закрой день.</p>'+steps:
     '<form class="grid" data-workflow-day-finish novalidate>'+
-    (a1?.status==='open'?'<p class="muted"><strong>A1:</strong> '+esc(a1.goal)+'</p>'+
-     '<label>Итог A1<select name="outcome" required><option value="">Выбери результат</option>'+
-     '<option value="COMPLETED">Выполнено</option><option value="PARTIAL">Частично</option>'+
-     '<option value="NOT_COMPLETED">Не выполнено</option></select></label>'+
-     editText('outcomeNote','Комментарий к итогу',undefined,'textarea','maxlength="3000"'):
-     '<p class="muted small">A1 не задана или завершена — других полей нет.</p>')+
+    '<p class="muted small">A1 завершается отдельно в своей карточке. Закрытие дня не меняет её результат.</p>'+
     (n===0?'<label class="workflow-check"><input type="checkbox" name="confirmNoWork" required>'+
      'Подтверждаю: за день нет записей работ. День закроется, но останется в истории.</label>':'')+
     '<button type="submit" class="primary wide">'+(n===0?'Завершить без работ':'Завершить день')+'</button>'+
@@ -147,7 +142,6 @@ async function workFlowModalSubmitDay(form,kind){
  if(btn){btn.disabled=true;btn.textContent=kind==='start'?'Открываю день…':'Закрываю день…';}
  if(status)status.textContent='Сохраняю в PostgreSQL…';
  try{
-  const date=myWork.snapshot?.today||data.today,a1=dailyA1?.item;
   if(kind==='start'){
    const day=await api('/api/action',{type:'day_open',payload:{
     requestKey:form.dataset.dayRequestKey||(form.dataset.dayRequestKey=crypto.randomUUID())
@@ -160,27 +154,14 @@ async function workFlowModalSubmitDay(form,kind){
    }});
    if(!out.saved||out.item?.status!=='closed')throw Error('WorkDay не подтвердил закрытие.');
    workFlowLastNotice='✓ Рабочий день закрыт.';
-   if(a1?.status==='open'){
-    try{
-     const result=await api('/api/action',{type:'a1_complete',payload:{
-      id:a1.id,date,revision:a1.revision,
-      outcome:form.elements.outcome?.value,outcomeNote:form.elements.outcomeNote?.value||'',
-      requestKey:form.dataset.a1RequestKey||(form.dataset.a1RequestKey=crypto.randomUUID())
-     }});
-     if(!result.saved)throw Error('A1 не подтвердила результат.');
-     workFlowLastNotice='✓ Рабочий день закрыт. Результат A1 сохранён.';
-    }catch(err){
-     workFlowLastNotice='Рабочий день закрыт, но итог A1 не сохранён: '+err.message+
-      '. Открой A1 в разделе ниже и сохрани результат отдельно.';
-    }
-   }
+
   }
   workFlowModalClose({force:true});
   await refresh();if(tab==='myWork')await loadMyWork();
-  message(workFlowLastNotice,workFlowLastNotice.startsWith('Рабочий день закрыт, но'));
+  message(workFlowLastNotice,false);
  }catch(err){
   if(status)status.textContent='Не завершено: '+err.message+
-   '. Проверь состояние A1 и WorkDay перед повторным нажатием.';
+   '. Проверь состояние рабочего дня перед повторным нажатием.';
   message('Операция не завершена: '+err.message,true);
  }finally{
   form.dataset.saving='';
