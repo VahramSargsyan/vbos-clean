@@ -244,3 +244,18 @@ test('suspended magistrals retain route type, pipe, bends and price; hangers are
  validateCombinedSnapshot(s,combinedSnapshotDigest(s));
  assert.ok(s.plumbingInputs.magistrals.every(r=>r.mount==='suspended'));
 });
+
+test('saved combined quote validates purchase quantity separately from installation and keeps section inputs',()=>{
+ const tariff='ECONOM',sewerSections=['0.22','0.42','2.4'],magistrals=[{...m('SEWER',sewer.material_id,'3.04','100'),sewerSections}];
+ const input={tariff,includeMaterials:true,cards:[],magistrals,materialSnapshot:snapshot,materialQuotePrices:snapshot.prices};
+ const p=calculatePlumbingEstimateBatch(input),heat=emptyHeatingProjection(tariff,null);
+ const {snapshot:s}=buildCombinedSnapshot({heat,plumbing:p,plumbingInput:input,tariff,heatingSelection:{},heatingConfig:{},includeMaterials:true,materialSnapshot:{...snapshot,items:snapshot.items.filter(x=>x.status==='active')}});
+ assert.deepEqual(s.plumbingInputs.magistrals[0].sewerSections,sewerSections);
+ const work=s.rows.find(x=>x.sourceAction==='MAGISTRAL_INSTALL'),material=s.rows.find(x=>x.materialId===sewer.material_id);
+ assert.equal(work.quantity,'3.040');assert.equal(material.quantity,'3.300');assert.equal(material.unitPriceAMD,null);
+ validateCombinedSnapshot(s,combinedSnapshotDigest(s));
+ const bad=structuredClone(s),r=bad.rows.find(x=>x.materialId===sewer.material_id);r.quantity=r.plumbingQuantity='3.040';
+ assert.throws(()=>validateCombinedSnapshot(bad,combinedSnapshotDigest(bad)),/MAGISTRAL_MATERIAL/);
+ const template=normalizeTemplate({cards:{},config:{},tariff,includeMaterials:true,magistrals});
+ assert.deepEqual(instantiateTemplate(template).magistrals[0].sewerSections,sewerSections);
+});

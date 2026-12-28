@@ -860,7 +860,7 @@ async function plumbingRouteAction(button){
   }
   if(!button.hasAttribute('data-route-transfer')){root.querySelector('[data-route-result]').innerHTML=mod.routeTotalsMarkup(w.routeSketch);return;}
   if(w.magistralEdit!=null||w.routeTransferPending)throw Error('Сначала сохрани или отмени текущую магистраль.');
-  const system=button.dataset.routeTransfer,target=mod.routeTransferTarget(w.magistrals??[],system,mod.routeLengths(w.routeSketch)[system]);
+  const system=button.dataset.routeTransfer,target=mod.routeTransferTarget(w.magistrals??[],system,mod.routeLengths(w.routeSketch)[system],w.routeSketch);
   if(target.edit!==null&&!confirm('Обновить длину существующей магистрали «'+mod.MAGISTRAL_SYSTEMS[system]+'»? Остальные параметры можно проверить до сохранения.'))return;
   button.disabled=true;w.routeLoading=true;
   try{if(!w.magistralCatalog){const snapshot=await loadMagistralCatalog();if(w!==plumbingWizard||!root.isConnected)return;w.magistralCatalog=snapshot;}}finally{button.disabled=false;w.routeLoading=false;}
@@ -879,7 +879,9 @@ async function magistralAction(button){
    button.disabled=true;
    try{const snapshot=await loadMagistralCatalog();if(w!==plumbingWizard||!root.isConnected)return;w.magistralCatalog=snapshot;}finally{button.disabled=false;}
   }else if(button.hasAttribute('data-mag-add')){
-   const row=mod.normalizeMagistrals([{system:root.querySelector('[data-mag-system]').value,materialId:root.querySelector('[data-mag-material]').value,length:root.querySelector('[data-mag-length]').value,installPrice:root.querySelector('[data-mag-price]').value,mount:root.querySelector('[data-mag-mount]').value,corners90:root.querySelector('[data-mag-90]').value,corners45:root.querySelector('[data-mag-45]').value,beams:root.querySelector('[data-mag-beams]').value,...(root.querySelector('[data-mag-insulate]').checked?{insulationMode:root.querySelector('[data-mag-ins-mode]').value,insulationLength:root.querySelector('[data-mag-ins-length]').value||root.querySelector('[data-mag-length]').value,insulationPrice:root.querySelector('[data-mag-ins-price]').value,insulationMaterialId:root.querySelector('[data-mag-ins-material]').value}:{})}])[0];
+   const source=w.routeTransferPending??(w.magistralEdit==null?null:w.magistrals[w.magistralEdit]);
+   const sections=source?.sewerSections;
+   const row=mod.normalizeMagistrals([{...(sections?{sewerSections:sections}:{}),system:root.querySelector('[data-mag-system]').value,materialId:root.querySelector('[data-mag-material]').value,length:root.querySelector('[data-mag-length]').value,installPrice:root.querySelector('[data-mag-price]').value,mount:root.querySelector('[data-mag-mount]').value,corners90:root.querySelector('[data-mag-90]').value,corners45:root.querySelector('[data-mag-45]').value,beams:root.querySelector('[data-mag-beams]').value,...(root.querySelector('[data-mag-insulate]').checked?{insulationMode:root.querySelector('[data-mag-ins-mode]').value,insulationLength:root.querySelector('[data-mag-ins-length]').value||root.querySelector('[data-mag-length]').value,insulationPrice:root.querySelector('[data-mag-ins-price]').value,insulationMaterialId:root.querySelector('[data-mag-ins-material]').value}:{})}])[0];
    if(mod.unavailableMagistrals([row],w.magistralCatalog?.items).length)throw Error('Труба или необходимые фитинги/крепления недоступны в каталоге.');
    const next=[...(w.magistrals??[])];if(w.magistralEdit==null)next.push(row);else next[w.magistralEdit]=row;
    w.magistrals=mod.normalizeMagistrals(next);w.magistralEdit=null;w.routeTransferPending=null;
@@ -1034,7 +1036,8 @@ function plumbingWizardMarkup(){
  const result=w.preview,heat=w.heatPreview;
  const missingInsulation=(w.roomResult?.magistrals??w.magistrals??[]).filter(m=>m.insulationMode&&!m.insulationMaterialId).length;
  const suspended=(w.roomResult?.magistrals??w.magistrals??[]).filter(m=>m.mount==='suspended').length;
- const roomDetails=(w.roomResult&&plumbingUI.roomModule?plumbingUI.roomModule.roomDetailsMarkup(w.roomResult,heat?w.combinedQuotePrices:w.quotePrices):'')+(w.includeMaterials&&missingInsulation?'<p class="error">Материал изоляции не выбран для '+missingInsulation+' магистрал(ей). Добавь отдельно; в итог материала не включён.</p>':'')+(w.includeMaterials&&suspended?'<p class="error">Крепления подвесного монтажа не рассчитаны для '+suspended+' магистрал(ей). Добавь отдельно.</p>':'');
+ const purchaseDetails=w.includeMaterials?mod.sewerPurchaseSummaryMarkup(w.roomResult?.magistrals??w.magistrals??[],w.heatMaterialSnapshot??w.magistralCatalog):'';
+ const roomDetails=purchaseDetails+(w.roomResult&&plumbingUI.roomModule?plumbingUI.roomModule.roomDetailsMarkup(w.roomResult,heat?w.combinedQuotePrices:w.quotePrices):'')+(w.includeMaterials&&missingInsulation?'<p class="error">Материал изоляции не выбран для '+missingInsulation+' магистрал(ей). Добавь отдельно; в итог материала не включён.</p>':'')+(w.includeMaterials&&suspended?'<p class="error">Крепления подвесного монтажа не рассчитаны для '+suspended+' магистрал(ей). Добавь отдельно.</p>':'');
  if(heat&&typeof mod.combinedQuoteEditorMarkup==='function'){
   const existing=estimateUI.editor?.lines?.length||0,rows=mod.combinedQuoteRows(heat,result?.lines??[],w.heatMaterialSnapshot??null);
   const cap=existing+rows.works.length+rows.materials.length>500;

@@ -2,7 +2,7 @@
 // A quote is owner-entered, not a procurement fact or a server attestation of historical prices.
 import {createHash} from 'node:crypto';
 import {calculateCombinedHeating,isPendingBaxiMaterial,emptyHeatingProjection} from './public/estimate-heating-view.mjs';
-import {normalizeMagistrals,magistralSystems,magistralWorkDescription,permittedMagistralDiameter,magistralAccessories,insulationRate,insulationWorkDescription,MAGISTRAL_WORK_ACTIONS} from './public/estimate-magistrals.mjs';
+import {normalizeMagistrals,magistralMaterialLength,magistralSystems,magistralWorkDescription,permittedMagistralDiameter,magistralAccessories,insulationRate,insulationWorkDescription,MAGISTRAL_WORK_ACTIONS} from './public/estimate-magistrals.mjs';
 import {calculatePlumbingEstimateBatch} from './public/estimate-material-pricing.mjs';
 
 import {COMBINED_ESTIMATE_VERSION,id,mat,heatingServices,fail,object,stable,milli,decimal,validateLine,buildCombinedSnapshot} from './public/estimate-combined-projection.mjs';
@@ -94,7 +94,7 @@ export function validateCombinedSnapshot(snapshot,hash){
  }
  if(mainRows.size!==mains.length||insulationRows.size!==mains.filter(m=>m.insulationMode).length)fail('MAGISTRAL_ORIGIN');
  if(snapshot.includeMaterials)for(const materialId of new Set(mains.map(x=>x.materialId))){
-  const quantity=mains.filter(x=>x.materialId===materialId).reduce((n,x)=>n+milli(x.length),0n);
+  const quantity=mains.filter(x=>x.materialId===materialId).reduce((n,x)=>n+milli(magistralMaterialLength(x)),0n);
   const row=snapshot.rows.find(x=>x.kind==='MATERIAL'&&x.materialId===materialId);
   if(!row||milli(row.plumbingQuantity)<quantity||row.unit!=='м')fail('MAGISTRAL_MATERIAL');
  }
