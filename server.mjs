@@ -12,6 +12,7 @@ import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction} from './crm-client-duplicates.mjs';
+import {assistantCrmRoutes,runCrmCreate} from './assistant-crm-create-pilot.mjs';
 import {assistantClientPath,pilotPermit,authorizePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
 import {assistantWorkLogPath,workLogPilotPermit,authorizeWorkLogPilot,runWorkLogPilot} from './assistant-worklog-pilot.mjs';
 import {leadVisitRecordAction} from './crm-visit-result.mjs';
@@ -599,6 +600,12 @@ async function handler(req,res){
    const permit=pilotPermit(process.env);authorizePilotClient(req,permit,AppError);
    const body=await readBody(req,12000);authorizePilotClient(req,permit,AppError);
    return json(res,200,await runPilotClient({body,permit,AppError,pool,createClient:p=>action('client_create',p)}));
+  }
+  if(Object.hasOwn(assistantCrmRoutes,pathname)){
+   const scope=assistantCrmRoutes[pathname],permit=pilotPermit(process.env,Date.now(),scope);
+   authorizePilotClient(req,permit,AppError);
+   const body=await readBody(req,12000);authorizePilotClient(req,permit,AppError);
+   return json(res,200,await runCrmCreate({scope,body,permit,AppError,pool,create:p=>action(scope+'_create',p)}));
   }
   if(pathname===assistantWorkLogPath){
    const permit=workLogPilotPermit(process.env);authorizeWorkLogPilot(req,permit,AppError);

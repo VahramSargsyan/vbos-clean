@@ -8,13 +8,13 @@ const hex64=/^[0-9a-f]{64}$/;
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 export function pilotPermit(env,now=Date.now(),scope='client'){
- if(!['client','worklog'].includes(scope))return null;
- const prefix=scope==='client'?'AI_CLIENT_CREATE_PILOT_':'AI_WORKLOG_CREATE_PILOT_';
+ if(!['client','worklog','lead','object','order'].includes(scope))return null;
+ const prefix='AI_'+scope.toUpperCase()+'_CREATE_PILOT_';
  const p=k=>env[prefix+k];
  if(p('ENABLED')!=='true')return null;
  let db;try{db=new URL(env.DATABASE_URL);}catch{return null;}
  if(!['postgres:','postgresql:'].includes(db.protocol))return null;
- const local=env.NODE_ENV==='test'&&env.MVP_DATABASE_SSL==='disable'&&db.hostname==='127.0.0.1'&&db.pathname===(scope==='client'?'/vbos_ai_client_prod_ci':'/vbos_ai_worklog_prod_ci')&&env.ALLOWED_ORIGIN?.startsWith('http://127.0.0.1:');
+ const local=env.NODE_ENV==='test'&&env.MVP_DATABASE_SSL==='disable'&&db.hostname==='127.0.0.1'&&db.pathname===(['client','worklog'].includes(scope)?'/vbos_ai_'+scope+'_prod_ci':'/vbos_ai_crm_create_ci')&&env.ALLOWED_ORIGIN?.startsWith('http://127.0.0.1:');
  const production=env.NODE_ENV!=='test'&&env.MVP_DATABASE_SSL!=='disable'&&env.RENDER_EXTERNAL_URL==='https://vbos-clean-mvp-2026.onrender.com'&&env.ALLOWED_ORIGIN===env.RENDER_EXTERNAL_URL&&db.pathname==='/vbos_mvp_clean'&&db.hostname.endsWith('.neon.tech');
  if(!local&&!production)return null;
  if(!hex64.test(p('DB_HOST_SHA256')||'')||!equal(hash(db.hostname),p('DB_HOST_SHA256')))return null;

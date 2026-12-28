@@ -9,7 +9,8 @@
     "test:e2e": "node tests/e2e.mjs && node tests/business-monthly-gains.db.e2e.mjs && node --test tests/finance-native-posting-pg.e2e.mjs && node --test tests/finance-linked-investment-pg.e2e.mjs && node --test tests/finance-native-cutover-pg.e2e.mjs && node --test tests/finance-native-writer-pg.e2e.mjs && node --test tests/finance-owner-gateway-pg.e2e.mjs && node --test tests/finance-b14-crud-pg.e2e.mjs && node tests/estimator-cards.pg.e2e.mjs && node tests/estimator-pricebook.pg.e2e.mjs && node --test tests/finance-b23-order-result-pg.e2e.mjs && node --test tests/finance-p1-native-summary-pg.e2e.mjs && node --test tests/capital-p2-native-overview-pg.e2e.mjs && node --test tests/finance-p3-transaction-parity-pg.e2e.mjs && node --test tests/finance-p4-native-entity-results-pg.e2e.mjs && node tests/knowledge-sop.pg.e2e.mjs && node tests/knowledge-sop-import.pg.e2e.mjs",
     "verify:source": "node scripts/verify-source.mjs",
     "test:assistant-client-prod-pilot": "node tests/assistant-client-prod-pilot.pg.e2e.mjs",
-    "test:assistant-worklog-pilot": "node tests/assistant-worklog-pilot.pg.e2e.mjs"
+    "test:assistant-worklog-pilot": "node tests/assistant-worklog-pilot.pg.e2e.mjs",
+    "test:assistant-crm-create-pilot": "node tests/assistant-crm-create.pg.e2e.mjs"
   },
   "dependencies": {
     "pg": "^8.13.3"
