@@ -186,19 +186,84 @@ export function magistralGroups(rows,snapshot,includeMaterials,{provenance=false
  return groups;
 }
 export function magistralsMarkup(w,{roomAssignment=null}={}){
- const snapshot=w.magistralCatalog, rows=w.magistrals??[],edit=w.magistralEdit??null,r=edit===null?{system:'SEWER',materialId:'',mount:'external',length:'',corners90:'0',corners45:'0',beams:'0',installPrice:'0'}:rows[edit];
+ const snapshot=w.magistralCatalog, rows=w.magistrals??[],edit=w.magistralEdit??null,base=edit===null?{system:'SEWER',materialId:'',mount:'external',length:'',corners90:'0',corners45:'0',beams:'0',installPrice:'0'}:rows[edit],r=w.routeTransferPending?{...base,system:w.routeTransferPending.system,length:w.routeTransferPending.length}:base;
  const bySystem=Object.fromEntries(Object.keys(MAGISTRAL_SYSTEMS).map(system=>[system,magistralDisplayOptions(snapshot?.items,system,{unified:true,materialId:r.materialId})]));
  const options=bySystem[r.system]??[];
  const opts=options.map(x=>'<option value="'+esc(x.material_id)+'"'+(r.materialId===x.material_id?' selected':'')+'>'+esc(x.label)+'</option>').join('');
  const insOptions=insulationOptions(snapshot?.items).map(x=>'<option value="'+esc(x.material_id)+'"'+(r.insulationMaterialId===x.material_id?' selected':'')+'>'+esc(x.name)+'</option>').join('');
  const field=(attr,label,value,mode='numeric')=>'<label>'+label+'<input data-mag-'+attr+' type="text" inputmode="'+mode+'" value="'+esc(value)+'"></label>';
  return '<details class="plumbing-special-fields" data-magistrals'+(snapshot||rows.length?' open':'')+'><summary><strong>Магистрали</strong>'+(rows.length?' · '+rows.length+' поз.':'')+'</summary>'+
- (snapshot?'<div class="plumbing-pick-grid"><label>Система<select data-mag-system>'+Object.entries(MAGISTRAL_SYSTEMS).map(([k,label])=>'<option value="'+k+'"'+(r.system===k?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Диаметр / труба<select data-mag-material><option value="">Выбрать</option>'+opts+'</select></label><label>Тип монтажа<select data-mag-mount>'+Object.entries(MAGISTRAL_MOUNTS).map(([key,label])=>'<option value="'+key+'"'+((r.mount??'external')===key?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
- field('length','Фактическая длина, м',r.length,'decimal')+field('90','Повороты 90°',r.corners90??'0')+field('45','Повороты 45°',r.corners45??'0')+field('beams','Обходы балок',r.beams??'0')+field('price','Монтаж, AMD/м',r.installPrice??'0')+'</div><label class="plumbing-choice"><input type="checkbox" data-mag-insulate'+(r.insulationMode?' checked':'')+'> Изоляция</label><div data-mag-insulation-fields'+(r.insulationMode?'':' hidden')+'><div class="plumbing-pick-grid"><label>Способ изоляции<select data-mag-ins-mode><option value="during"'+(r.insulationMode==='during'?' selected':'')+'>При монтаже</option><option value="after"'+(r.insulationMode!=='during'?' selected':'')+'>После монтажа</option></select></label>'+field('ins-length','Длина изоляции, м (пусто — вся магистраль)',r.insulationLength??'','decimal')+field('ins-price','Изоляция, AMD/м (пусто — по тарифу)',r.insulationPrice??'')+'<label>Материал изоляции<select data-mag-ins-material><option value="">Добавить отдельно / материал не выбран</option>'+insOptions+'</select></label></div><p class="muted small">Вода и отопление: при монтаже 500/625/750, после 1000/1250/1500 AMD/м по тарифу. Канализация — от 1000 AMD/м. Материал учитывается отдельно, проверь размер.</p></div><p class="muted small">Указывай только дополнительную длину труб без рецептов приборов и коллекторов. Повороты обхода повторно не вводи. Крепления канализации и подвесного монтажа автоматически не рассчитываются: добавь их отдельно.</p><div class="actions"><button type="button" data-mag-add>'+ (edit===null?'Добавить':'Сохранить позицию')+'</button>'+(edit!==null?'<button type="button" data-mag-cancel>Отмена</button>':'')+'<button type="button" data-mag-load>Обновить каталог</button></div><p class="muted small" data-mag-empty'+(options.length?' hidden':'')+'>Нет доступных труб этой системы в каталоге.</p>':'<button type="button" data-mag-load>Загрузить трубы из каталога</button>')+
+ (snapshot?'<div class="plumbing-pick-grid"><label>Система<select data-mag-system'+(w.routeTransferPending?' disabled':'')+'>'+Object.entries(MAGISTRAL_SYSTEMS).map(([k,label])=>'<option value="'+k+'"'+(r.system===k?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Диаметр / труба<select data-mag-material><option value="">Выбрать</option>'+opts+'</select></label><label>Тип монтажа<select data-mag-mount>'+Object.entries(MAGISTRAL_MOUNTS).map(([key,label])=>'<option value="'+key+'"'+((r.mount??'external')===key?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+ field('length','Фактическая длина, м',r.length,'decimal')+field('90','Повороты 90°',r.corners90??'0')+field('45','Повороты 45°',r.corners45??'0')+field('beams','Обходы балок',r.beams??'0')+field('price','Монтаж, AMD/м',r.installPrice??'0')+'</div><label class="plumbing-choice"><input type="checkbox" data-mag-insulate'+(r.insulationMode?' checked':'')+'> Изоляция</label><div data-mag-insulation-fields'+(r.insulationMode?'':' hidden')+'><div class="plumbing-pick-grid"><label>Способ изоляции<select data-mag-ins-mode><option value="during"'+(r.insulationMode==='during'?' selected':'')+'>При монтаже</option><option value="after"'+(r.insulationMode!=='during'?' selected':'')+'>После монтажа</option></select></label>'+field('ins-length','Длина изоляции, м (пусто — вся магистраль)',r.insulationLength??'','decimal')+field('ins-price','Изоляция, AMD/м (пусто — по тарифу)',r.insulationPrice??'')+'<label>Материал изоляции<select data-mag-ins-material><option value="">Добавить отдельно / материал не выбран</option>'+insOptions+'</select></label></div><p class="muted small">Вода и отопление: при монтаже 500/625/750, после 1000/1250/1500 AMD/м по тарифу. Канализация — от 1000 AMD/м. Материал учитывается отдельно, проверь размер.</p></div><p class="muted small">Указывай только дополнительную длину труб без рецептов приборов и коллекторов. Повороты обхода повторно не вводи. Крепления канализации и подвесного монтажа автоматически не рассчитываются: добавь их отдельно.</p><div class="actions"><button type="button" data-mag-add>'+ (edit===null?'Добавить':'Сохранить позицию')+'</button>'+(edit!==null||w.routeTransferPending?'<button type="button" data-mag-cancel>Отмена</button>':'')+'<button type="button" data-mag-load>Обновить каталог</button></div><p class="muted small" data-mag-empty'+(options.length?' hidden':'')+'>Нет доступных труб этой системы в каталоге.</p>':'<button type="button" data-mag-load>Загрузить трубы из каталога</button>')+
  rows.map((x,i)=>'<article class="plumbing-pick"><strong>'+esc(MAGISTRAL_SYSTEMS[x.system])+' · '+esc(bySystem[x.system]?.find(y=>y.material_id===x.materialId)?.label??snapshot?.items?.find(y=>y.material_id===x.materialId)?.name??x.materialId)+'</strong><p>'+esc(x.length)+' м · '+esc(x.installPrice??'0')+' AMD/м'+(x.mount?' · '+esc(MAGISTRAL_MOUNTS[x.mount].toLowerCase())+' · 90°: '+esc(x.corners90)+' · 45°: '+esc(x.corners45)+' · балки: '+esc(x.beams):' · прежняя комплектация')+(x.insulationMode?' · изоляция '+esc(x.insulationLength)+' м × '+esc(insulationRate(x,w.tariff))+' AMD/м'+(!x.insulationMaterialId?' (материал отдельно)':''):'')+'</p>'+(roomAssignment?roomAssignment(i):'')+'<div class="actions"><button type="button" data-mag-edit="'+i+'">Редактировать</button><button type="button" data-mag-remove="'+i+'">Удалить</button></div></article>').join('')+'<p class="error" data-mag-error role="alert" hidden></p></details>';
 }
 export function refreshMagistralOptions(root,snapshot){
  const system=root.querySelector('[data-mag-system]').value,select=root.querySelector('[data-mag-material]'),items=magistralDisplayOptions(snapshot?.items,system,{unified:true});
  select.innerHTML='<option value="">Выбрать</option>'+items.map(x=>'<option value="'+esc(x.material_id)+'">'+esc(x.label)+'</option>').join('');
  root.querySelector('[data-mag-empty]').hidden=items.length>0;
+}
+
+// A route sketch is an optional input helper, not a second estimator. Only
+// confirmed canonical magistral rows reach the existing calculation/writer.
+export const PLUMBING_ROUTE_SYSTEMS=Object.freeze(['COLD_WATER','HOT_WATER','SEWER']);
+const ROUTE_START='@start';
+const routeKey=(from,to)=>JSON.stringify([from,to]);
+export function routeFixtures(cards,catalog){
+ const fixtures=[];
+ for(const [cardKey,row] of Object.entries(cards??{})){
+  const item=catalog.find(x=>x.cardKey===cardKey),n=Number(row.quantity);
+  if(!item||!Number.isInteger(n)||n<1||n>100||fixtures.length+n>100)return [];
+  for(let i=0;i<n;i++)fixtures.push({id:JSON.stringify([cardKey,i]),name:item.displayName+(n>1?' №'+(i+1):'')});
+ }
+ return fixtures;
+}
+export function reconcileRoute(fixtures,previous={}){
+ const ids=new Set(fixtures.map(f=>f.id));
+ const retained=[...(previous.order??[])].filter((id,i,a)=>ids.has(id)&&a.indexOf(id)===i);
+ const order=[...retained,...fixtures.map(f=>f.id).filter(id=>!retained.includes(id))];
+ const edges=order.map((to,i)=>{const from=order[i-1]??ROUTE_START,key=routeKey(from,to),old=previous.edges?.find(x=>x.key===key);return {key,from,to,length:old?.length??'',systems:Object.fromEntries(PLUMBING_ROUTE_SYSTEMS.map(s=>[s,{on:old?.systems?.[s]?.on===true,length:old?.systems?.[s]?.length??''}]))};});
+ return {order,edges};
+}
+export function moveRoute(fixtures,route,id,delta){
+ if(![-1,1].includes(delta))throw Error('Недопустимая перестановка.');
+ const order=[...route.order],i=order.indexOf(id),j=i+delta;
+ if(i<0||j<0||j>=order.length)return reconcileRoute(fixtures,route);
+ [order[i],order[j]]=[order[j],order[i]];
+ return reconcileRoute(fixtures,{...route,order});
+}
+const routeMM=value=>{
+ const s=String(value??'').trim().replace(',','.');
+ if(!/^\d{1,5}(?:\.\d{1,3})?$/.test(s)||Number(s)<0||Number(s)>10000)throw Error('Введи длину от 0 до 10 000 м (до трёх знаков после запятой).');
+ return Math.round(Number(s)*1000);
+};
+export function routeLengths(route){
+ const totals=Object.fromEntries(PLUMBING_ROUTE_SYSTEMS.map(s=>[s,0]));
+ for(const edge of route.edges){
+  // Empty and unselected sections are not an accidental estimate.
+  const active=PLUMBING_ROUTE_SYSTEMS.filter(s=>edge.systems[s].on);
+  if(!active.length){if(String(edge.length).trim()!==''&&routeMM(edge.length)>0)throw Error('Выбери хотя бы одну систему для участка с длиной.');continue;}
+  for(const system of active){const v=String(edge.systems[system].length??'').trim();totals[system]+=routeMM(v===''?edge.length:v);if(totals[system]>10000000)throw Error('Общая длина системы превышает 10 000 м.');}
+ }
+ return Object.fromEntries(PLUMBING_ROUTE_SYSTEMS.map(s=>[s,String(totals[s]/1000)]));
+}
+export function routeTransferTarget(rows,system,length){
+ if(!PLUMBING_ROUTE_SYSTEMS.includes(system)||routeMM(length)<=0)throw Error('Нет положительной длины этой системы.');
+ const matches=rows.map((r,i)=>r.system===system?i:-1).filter(i=>i>=0);
+ if(matches.length>1)throw Error('Есть несколько магистралей этой системы. Раздели длину между ними вручную: '+length+' м.');
+ return {edit:matches[0]??null,system,length:String(routeMM(length)/1000)};
+}
+export function captureRoute(root,route){
+ const edges=route.edges.map((edge,i)=>{const node=root.querySelector('[data-route-edge="'+i+'"]');if(!node)throw Error('Схема изменилась.');return {...edge,length:node.querySelector('[data-route-length]').value,systems:Object.fromEntries(PLUMBING_ROUTE_SYSTEMS.map(s=>[s,{on:node.querySelector('[data-route-system="'+s+'"]').checked,length:node.querySelector('[data-route-override="'+s+'"]').value}]))};});
+ return {...route,edges};
+}
+export function routeTotalsMarkup(route){
+ try {const totals=routeLengths(route);return '<div class="actions">'+PLUMBING_ROUTE_SYSTEMS.map(s=>'<div><strong>'+esc(MAGISTRAL_SYSTEMS[s])+': '+esc(totals[s])+' м</strong> '+(Number(totals[s])>0?'<button type="button" data-route-transfer="'+s+'">В магистрали</button>':'')+'</div>').join('')+'</div>';}
+ catch(error){return '<p class="error" role="alert">'+esc(error.message)+'</p>';}
+}
+export function plumbingRouteMarkup(w,catalog,{open=false}={}){
+ const fixtures=routeFixtures(w.cards,catalog);
+ if(!fixtures.length)return '';
+ const route=reconcileRoute(fixtures,w.routeSketch);w.routeSketch=route;
+ const names=new Map(fixtures.map(f=>[f.id,f.name]));names.set(ROUTE_START,'Стояк / начало');
+ return '<details class="plumbing-special-fields" data-plumbing-route'+(open?' open':'')+'><summary><strong>Магистрали по расстояниям между приборами</strong></summary><p class="muted small">Расстояние от стояка до первого прибора и между приборами. Включи только реально проходящие системы. Поправка — фактическая длина отдельной трубы вместо общей. Укажи только дополнительную магистраль, без труб из рецептов приборов. После переноса выбери трубу и сохрани позицию. При перестановке заполни изменившиеся участки заново.</p>'+route.edges.map((edge,i)=>'<article class="plumbing-pick route-segment" data-route-edge="'+i+'"><div class="route-fixture-head"><strong>'+esc(names.get(edge.to))+'</strong><button type="button" data-route-move="'+i+'" data-route-delta="-1"'+(i===0?' disabled':'')+' aria-label="Выше">↑</button><button type="button" data-route-move="'+i+'" data-route-delta="1"'+(i===route.order.length-1?' disabled':'')+' aria-label="Ниже">↓</button></div><p class="muted small">От: '+esc(names.get(edge.from))+'</p><label>Общая длина, м<input data-route-length type="text" inputmode="decimal" value="'+esc(edge.length)+'" placeholder="0,0"></label><div class="route-system-choices">'+PLUMBING_ROUTE_SYSTEMS.map(s=>'<label class="plumbing-choice"><input type="checkbox" data-route-system="'+s+'"'+(edge.systems[s].on?' checked':'')+'> '+esc(({COLD_WATER:'ХВС',HOT_WATER:'ГВС',SEWER:'Канализация'})[s])+'</label>').join('')+'</div><details'+(PLUMBING_ROUTE_SYSTEMS.some(s=>String(edge.systems[s].length).trim()!=='')?' open':'')+'><summary>Поправки по системам</summary>'+PLUMBING_ROUTE_SYSTEMS.map(s=>'<label>'+esc(MAGISTRAL_SYSTEMS[s])+' · длина трубы, м<input data-route-override="'+s+'" type="text" inputmode="decimal" value="'+esc(edge.systems[s].length)+'" placeholder="Как общая длина"></label>').join('')+'</details></article>').join('')+'<button type="button" data-route-total>Посчитать длины</button><div data-route-result>'+routeTotalsMarkup(route)+'</div><p class="error" data-route-error role="alert" hidden></p><p class="muted small">В сохранённую смету входят подтверждённые магистрали. Схема — черновик ввода, не чертёж.</p></details>';
 }

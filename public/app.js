@@ -848,6 +848,29 @@ async function loadMagistralCatalog(){
  if(snapshot.authority!=='CLEAN')throw Error('Каталог материалов не подтверждён.');
  return snapshot;
 }
+async function plumbingRouteAction(button){
+ const w=plumbingWizard,mod=plumbingUI.module,root=button.closest('[data-plumbing-route]');if(w.routeLoading)return;
+ const error=root.querySelector('[data-route-error]');error.hidden=true;
+ try{
+  w.routeSketch=mod.captureRoute(root,w.routeSketch);
+  if(button.hasAttribute('data-route-move')){
+   const fixtures=mod.routeFixtures(w.cards,mod.listPlumbingItems(estimatorCardCatalog()));
+   w.routeSketch=mod.moveRoute(fixtures,w.routeSketch,w.routeSketch.order[Number(button.dataset.routeMove)],Number(button.dataset.routeDelta));
+   root.outerHTML=mod.plumbingRouteMarkup(w,mod.listPlumbingItems(estimatorCardCatalog()),{open:true});return;
+  }
+  if(!button.hasAttribute('data-route-transfer')){root.querySelector('[data-route-result]').innerHTML=mod.routeTotalsMarkup(w.routeSketch);return;}
+  if(w.magistralEdit!=null||w.routeTransferPending)throw Error('Сначала сохрани или отмени текущую магистраль.');
+  const system=button.dataset.routeTransfer,target=mod.routeTransferTarget(w.magistrals??[],system,mod.routeLengths(w.routeSketch)[system]);
+  if(target.edit!==null&&!confirm('Обновить длину существующей магистрали «'+mod.MAGISTRAL_SYSTEMS[system]+'»? Остальные параметры можно проверить до сохранения.'))return;
+  button.disabled=true;w.routeLoading=true;
+  try{if(!w.magistralCatalog){const snapshot=await loadMagistralCatalog();if(w!==plumbingWizard||!root.isConnected)return;w.magistralCatalog=snapshot;}}finally{button.disabled=false;w.routeLoading=false;}
+  if(w!==plumbingWizard||!root.isConnected)return;
+  roomAssignmentCapture(w);
+  w.routeTransferPending=target;w.magistralEdit=target.edit;
+  const section=$('#pwConfig [data-magistrals]');section.outerHTML=plumbingUI.roomModule?roomMagistralsMarkup(w):mod.magistralsMarkup(w);
+  const updated=$('#pwConfig [data-magistrals]');updated.open=true;updated.scrollIntoView({block:'start'});
+ }catch(e){error.hidden=false;error.textContent=String(e.message??e);}
+}
 async function magistralAction(button){
  const w=plumbingWizard,root=button.closest('[data-magistrals]'),mod=plumbingUI.module;
  const show=error=>{const el=root.querySelector('[data-mag-error]');if(el){el.hidden=false;el.textContent=String(error.message??error);}};
@@ -859,12 +882,12 @@ async function magistralAction(button){
    const row=mod.normalizeMagistrals([{system:root.querySelector('[data-mag-system]').value,materialId:root.querySelector('[data-mag-material]').value,length:root.querySelector('[data-mag-length]').value,installPrice:root.querySelector('[data-mag-price]').value,mount:root.querySelector('[data-mag-mount]').value,corners90:root.querySelector('[data-mag-90]').value,corners45:root.querySelector('[data-mag-45]').value,beams:root.querySelector('[data-mag-beams]').value,...(root.querySelector('[data-mag-insulate]').checked?{insulationMode:root.querySelector('[data-mag-ins-mode]').value,insulationLength:root.querySelector('[data-mag-ins-length]').value||root.querySelector('[data-mag-length]').value,insulationPrice:root.querySelector('[data-mag-ins-price]').value,insulationMaterialId:root.querySelector('[data-mag-ins-material]').value}:{})}])[0];
    if(mod.unavailableMagistrals([row],w.magistralCatalog?.items).length)throw Error('Труба или необходимые фитинги/крепления недоступны в каталоге.');
    const next=[...(w.magistrals??[])];if(w.magistralEdit==null)next.push(row);else next[w.magistralEdit]=row;
-   w.magistrals=mod.normalizeMagistrals(next);w.magistralEdit=null;
-  }else if(button.hasAttribute('data-mag-edit'))w.magistralEdit=Number(button.dataset.magEdit);
-  else if(button.hasAttribute('data-mag-remove')){const removed=Number(button.dataset.magRemove);w.magistrals=w.magistrals.filter((_,i)=>i!==removed);w.magistralEdit=null;
+   w.magistrals=mod.normalizeMagistrals(next);w.magistralEdit=null;w.routeTransferPending=null;
+  }else if(button.hasAttribute('data-mag-edit')){if(w.routeTransferPending)throw Error('Сначала сохрани или отмени магистраль из схемы.');w.magistralEdit=Number(button.dataset.magEdit);}
+  else if(button.hasAttribute('data-mag-remove')){if(w.routeTransferPending)throw Error('Сначала сохрани или отмени магистраль из схемы.');const removed=Number(button.dataset.magRemove);w.magistrals=w.magistrals.filter((_,i)=>i!==removed);w.magistralEdit=null;
    if(w.roomAssignments){const previous={...w.roomAssignments};for(const k of Object.keys(w.roomAssignments))if(k.startsWith('mains:'))delete w.roomAssignments[k];for(let i=0;i<w.magistrals.length;i++)w.roomAssignments['mains:'+i]=previous['mains:'+(i<removed?i:i+1)]??'';}
   }
-  else if(button.hasAttribute('data-mag-cancel'))w.magistralEdit=null;
+  else if(button.hasAttribute('data-mag-cancel')){w.magistralEdit=null;w.routeTransferPending=null;}
   root.outerHTML=plumbingUI.roomModule?roomMagistralsMarkup(w):mod.magistralsMarkup(w);
  }catch(error){show(error);}
 }
@@ -1000,6 +1023,7 @@ function plumbingWizardMarkup(){
    (w.extraMaterials?'<div class="plumbing-special-fields"><h3>Доп. материалы</h3>'+(plumbingUI.roomModule?roomAssignmentField(w,'extra'):'')+'<label>Сумма, AMD<input name="pwExtraAmount" type="text" inputmode="numeric" value="'+esc(w.extraMaterialsAmount)+'" required></label>'+
     '<label>Что входит (необязательно)<textarea name="pwExtraNote" maxlength="180">'+esc(w.extraMaterialsNote)+'</textarea></label></div>':'')+
    (combined?mod.combinedHeatingConfigMarkup(w.heatSelection,w.heatConfig,{unified:true,roomAssignment:plumbingUI.roomModule&&roomUsesAssignment(w)?(k=>roomAssignmentField(w,k)):null}):'')+
+   (mod.plumbingRouteMarkup?.(w,items)??'')+
    (plumbingUI.roomModule?roomMagistralsMarkup(w):(mod.magistralsMarkup?.(w)??''))+
    check('pwMaterials','Добавить материалы по карточкам и магистралям',w.includeMaterials)+
    check('pwFixed','Подставить действующий прайс и фиксированные справочные цены (цены «от» требуют подтверждения)',w.useFixedPrices)+
@@ -1102,6 +1126,8 @@ function plumbingCaptureSelection(){
 }
 function plumbingCaptureConfig(){
  const f=$('#pwConfig');if(!f)throw Error('Экран действий недоступен.');
+ if(plumbingWizard.routeTransferPending||plumbingWizard.routeLoading)throw Error('Сначала сохрани или отмени магистраль из схемы.');
+ const routeRoot=f.querySelector('[data-plumbing-route]');if(routeRoot&&plumbingUI.module?.captureRoute)plumbingWizard.routeSketch=plumbingUI.module.captureRoute(routeRoot,plumbingWizard.routeSketch);
  const next={};
  for(const key of Object.keys(plumbingWizard.cards)){
   next[key]={water:f.querySelector('[name="pwWater_'+key+'"]')?.checked===true,
@@ -4974,6 +5000,7 @@ $('#content').addEventListener('click',async e=>{
   window.scrollTo(0,0);
   return;
  }
+ const routeButton=e.target.closest('button[data-route-move],button[data-route-total],button[data-route-transfer]');if(routeButton){await plumbingRouteAction(routeButton);return;}
  const magistralButton=e.target.closest('button[data-mag-load],button[data-mag-add],button[data-mag-edit],button[data-mag-remove],button[data-mag-cancel]');
  if(magistralButton){await magistralAction(magistralButton);return;}
  if(e.target.closest('button[data-room-add]')){try{roomPlanStartOrAdd();}catch(err){plumbingShowStepError(err);}return;}

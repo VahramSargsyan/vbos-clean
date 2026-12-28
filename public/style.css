@@ -877,3 +877,11 @@ html[data-theme] .order-plan-form label{margin:0;min-width:0}
 html[data-theme] .order-plan-form button{min-height:44px}
 html[data-theme] .order-time-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 html[data-theme] .order-time-fields input{min-width:0;width:100%}
+/* Compact touch-friendly route cards, scoped exclusively to the new sketch. */
+[data-plumbing-route] .route-fixture-head{display:grid;grid-template-columns:minmax(0,1fr) 44px 44px;align-items:center;gap:6px}
+[data-plumbing-route] .route-fixture-head button{width:44px;min-width:44px;padding:5px;min-height:44px}
+[data-plumbing-route] .route-fixture-head strong{overflow-wrap:anywhere}
+[data-plumbing-route] .route-system-choices{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;margin:5px 0}
+[data-plumbing-route] .route-system-choices label.plumbing-choice{width:auto;flex:0 0 auto;min-height:36px;margin:0;padding:0}
+[data-plumbing-route] .route-segment>p{margin:3px 0}
+[data-plumbing-route] .route-segment{margin:8px 0}
