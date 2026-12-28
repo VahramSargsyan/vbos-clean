@@ -11,6 +11,7 @@ import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction,guardedClientActionInTransaction} from './crm-client-duplicates.mjs';
 import {normalizeCard} from './ai01-crm.mjs';
 import {assertAi01Config,createAi01PgStore} from './ai01-crm-pg.mjs';
+import {assistantClientPath,testPermit,authorizeTestClient,runTestClient} from './assistant-client-create-test.mjs';
 import {queueConnection,receiptSigner,createIsolatedProcessor,startIsolatedProcessor} from './isolated-command-engine.mjs';
 import {createIceOwnerBatch} from './ice-owner-batch.mjs';
 import {leadVisitRecordAction} from './crm-visit-result.mjs';
@@ -559,6 +560,14 @@ async function handler(req,res){
       typeof body.password==='string'&&body.password.length<=200&&savedHash&&verifyPassword(body.password,savedHash);
     if(!good){check.rec.fail++;attempts.set(check.key,check.rec);throw new AppError(401,'Неправильный пароль.');}
     attempts.delete(check.key);cookie(res,req);return json(res,200,{ok:true});
+  }
+  // Narrow TEST-only server-to-server path. Native owner auth unchanged.
+  if(pathname===assistantClientPath){
+   const permit=testPermit(process.env,ai01Config);
+   authorizeTestClient(req,permit,AppError);
+   const body=await readBody(req,12000);
+   authorizeTestClient(req,permit,AppError);
+   return json(res,200,await runTestClient({body,AppError,permit,config:ai01Config,pool,writer:guardedClientActionInTransaction,writerContext:{uuid,safeRevision,requireText,optText,allow,AppError}}));
   }
   if(pathname.startsWith('/api/')){
    if(!sessionValid(req))throw new AppError(401,'Войди в приложение.');
