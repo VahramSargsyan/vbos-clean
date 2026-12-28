@@ -10,7 +10,8 @@
     "verify:source": "node scripts/verify-source.mjs",
     "test:assistant-client-prod-pilot": "node tests/assistant-client-prod-pilot.pg.e2e.mjs",
     "test:assistant-worklog-pilot": "node tests/assistant-worklog-pilot.pg.e2e.mjs",
-    "test:assistant-crm-create-pilot": "node tests/assistant-crm-create.pg.e2e.mjs"
+    "test:assistant-crm-create-pilot": "node tests/assistant-crm-create.pg.e2e.mjs",
+    "test:assistant-runtime": "node tests/assistant-runtime.pg.e2e.mjs"
   },
   "dependencies": {
     "pg": "^8.13.3"

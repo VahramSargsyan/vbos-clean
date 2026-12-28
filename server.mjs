@@ -12,6 +12,7 @@ import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction} from './crm-client-duplicates.mjs';
+import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup} from './assistant-runtime.mjs';
 import {assistantCrmRoutes,runCrmCreate} from './assistant-crm-create-pilot.mjs';
 import {assistantClientPath,pilotPermit,authorizePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
 import {assistantWorkLogPath,workLogPilotPermit,authorizeWorkLogPilot,runWorkLogPilot} from './assistant-worklog-pilot.mjs';
@@ -107,6 +108,8 @@ if(!process.env.DATABASE_URL || COOKIE_KEY.length<40 || !/^[0-9a-f]{64}$/.test(C
 const attempts = new Map();
 const originPolicy = process.env.ALLOWED_ORIGIN || '';
 const files = {
+ '/assistant-access.js':['text/javascript; charset=utf-8',readFileSync(new URL('./public/assistant-access.js',import.meta.url))],
+ '/assistant-access.css':['text/css; charset=utf-8',readFileSync(new URL('./public/assistant-access.css',import.meta.url))],
  '/goals-v1-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/goals-v1-view.mjs',import.meta.url))],
  '/goals-v1.css': ['text/css; charset=utf-8',readFileSync(new URL('./public/goals-v1.css',import.meta.url))],
  '/': ['text/html; charset=utf-8',readFileSync(new URL('./public/index.html',import.meta.url))],
@@ -596,6 +599,20 @@ async function handler(req,res){
     attempts.delete(check.key);cookie(res,req);return json(res,200,{ok:true});
   }
   // AI01: one payload-bound command, separate from and incapable of using native session routes.
+  if(pathname==='/assistant-access'){
+   if(req.method!=='GET'||!sessionValid(req))throw new AppError(401,'Войди в приложение.');
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./public/assistant-access.html',import.meta.url)));return;
+  }
+  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'){
+   const config=runtimeConfig(process.env);
+   if(!config)throw new AppError(404,'AI_RUNTIME_DISABLED');
+   if(req.method!=='POST')throw new AppError(405,'AI_RUNTIME_POST_ONLY');
+   const body=await readBody(req,30000);
+   if(pathname.endsWith('/lookup'))return json(res,200,await runtimeLookup({req,body,config,E:AppError,pool}));
+   if(pathname.endsWith('/receipt'))return json(res,200,await runtimeReceipt({req,body,config,E:AppError,pool}));
+   const scope=runtimePaths[pathname];
+   return json(res,200,await runtimeCommand({req,scope,body,config,E:AppError,pool,write:(s,p)=>s==='worklog'?workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true}):action(s+'_create',p)}));
+  }
   if(pathname===assistantClientPath){
    const permit=pilotPermit(process.env);authorizePilotClient(req,permit,AppError);
    const body=await readBody(req,12000);authorizePilotClient(req,permit,AppError);
@@ -620,6 +637,14 @@ async function handler(req,res){
     throw new AppError(403,'FINANCE_B12_ORIGIN_REJECTED');
    if(req.method==='POST')originCheck(req);
    if(pathname==='/api/logout'&&req.method==='POST'){cookie(res,req,true);return json(res,200,{ok:true});}
+   if(pathname==='/api/assistant-runtime-policy'){
+    if(req.method==='GET')return json(res,200,await runtimePolicy({pool,config:runtimeConfig(process.env),E:AppError}));
+    if(req.method!=='POST'||!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    const b=await readBody(req,4000);
+    if(b.action==='enable'&&(typeof b.password!=='string'||b.password.length>200||!verifyPassword(b.password,await authHash())))throw new AppError(403,'Неверный текущий пароль.');
+    if(Object.keys(b).some(k=>!['action','password','scopes','days'].includes(k)))throw new AppError(400,'Некорректные данные.');
+    return json(res,200,await runtimePolicy({pool,config:runtimeConfig(process.env),body:b,E:AppError}));
+   }
    if(pathname==='/api/business-goals'&&['GET','POST'].includes(req.method)){
     try{if(req.method==='POST'&&!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
      return json(res,200,req.method==='GET'?await readGoals(pool):await writeGoals(pool,await readBody(req,120000)));
