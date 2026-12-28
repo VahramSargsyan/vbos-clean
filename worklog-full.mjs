@@ -171,8 +171,9 @@ async function findSaved(client,id){
  const q=await client.query('SELECT l.*,l.day_date::text AS day_date,to_jsonb(d) AS detail FROM public.mvp_work_logs l LEFT JOIN public.mvp_work_log_details d ON d.work_log_id=l.id WHERE l.id=$1',[id]);
  return q.rows[0]||null;
 }
-export async function workLogFullAction({pool,type,p,key,uuid,safeDate,safeRevision,AppError}){
+export async function workLogFullAction({pool,type,p,key,uuid,safeDate,safeRevision,AppError,assistantAppendOnly=false}){
  const updating=type==='work_log_full_update';
+ if(assistantAppendOnly&&type!=='work_log_full_create')throw new AppError(403,'AI_WORKLOG_CREATE_SCOPE');
  const existingId=updating?uuid(p.id):null;
  const f=normalize(p,{safeDate,uuid,AppError});
  const revision=updating?safeRevision(p.revision):0;
@@ -184,6 +185,7 @@ export async function workLogFullAction({pool,type,p,key,uuid,safeDate,safeRevis
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
+  if(assistantAppendOnly)await client.query('SELECT pg_advisory_xact_lock(151109,hashtext($1::text))',[key]);
   if(updating){
    const prior=await client.query('SELECT * FROM public.mvp_work_log_full_requests WHERE request_key=$1',[key]);
    if(prior.rowCount){
@@ -218,6 +220,7 @@ export async function workLogFullAction({pool,type,p,key,uuid,safeDate,safeRevis
   }
   await referenceGateTx(client,f,taxonomy,p,existing,AppError);
   const gap=await gapsTx(client,f,day,existingId,AppError);
+  if(assistantAppendOnly&&gap.successorAction)throw new AppError(409,'AI_WORKLOG_APPEND_ONLY: историческая запись требует нативного редактирования.');
   let row;
   if(updating){
    const updated=await client.query(

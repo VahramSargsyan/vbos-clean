@@ -7,13 +7,14 @@ const uuid4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12
 const hex64=/^[0-9a-f]{64}$/;
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
-const prefix='AI_CLIENT_CREATE_PILOT_';
-export function pilotPermit(env,now=Date.now()){
+export function pilotPermit(env,now=Date.now(),scope='client'){
+ if(!['client','worklog'].includes(scope))return null;
+ const prefix=scope==='client'?'AI_CLIENT_CREATE_PILOT_':'AI_WORKLOG_CREATE_PILOT_';
  const p=k=>env[prefix+k];
  if(p('ENABLED')!=='true')return null;
  let db;try{db=new URL(env.DATABASE_URL);}catch{return null;}
  if(!['postgres:','postgresql:'].includes(db.protocol))return null;
- const local=env.NODE_ENV==='test'&&env.MVP_DATABASE_SSL==='disable'&&db.hostname==='127.0.0.1'&&db.pathname==='/vbos_ai_client_prod_ci'&&env.ALLOWED_ORIGIN?.startsWith('http://127.0.0.1:');
+ const local=env.NODE_ENV==='test'&&env.MVP_DATABASE_SSL==='disable'&&db.hostname==='127.0.0.1'&&db.pathname===(scope==='client'?'/vbos_ai_client_prod_ci':'/vbos_ai_worklog_prod_ci')&&env.ALLOWED_ORIGIN?.startsWith('http://127.0.0.1:');
  const production=env.NODE_ENV!=='test'&&env.MVP_DATABASE_SSL!=='disable'&&env.RENDER_EXTERNAL_URL==='https://vbos-clean-mvp-2026.onrender.com'&&env.ALLOWED_ORIGIN===env.RENDER_EXTERNAL_URL&&db.pathname==='/vbos_mvp_clean'&&db.hostname.endsWith('.neon.tech');
  if(!local&&!production)return null;
  if(!hex64.test(p('DB_HOST_SHA256')||'')||!equal(hash(db.hostname),p('DB_HOST_SHA256')))return null;
@@ -21,7 +22,7 @@ export function pilotPermit(env,now=Date.now()){
  if(!/^[0-9a-f]{40}$/.test(release??'')||env.RENDER_GIT_COMMIT!==release||!uuid4.test(requestId??'')||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>1800000||now<start||now>=end)return null;
  for(const k of ['TOKEN_SHA256','PAYLOAD_SHA256','OWNER_SHA256','DB_ROLE_SHA256'])if(!hex64.test(p(k)||''))return null;
  let privateKey,publicKey;try{privateKey=createPrivateKey({key:Buffer.from(p('SIGNING_PKCS8_B64')||'','base64'),format:'der',type:'pkcs8'});if(privateKey.asymmetricKeyType!=='ed25519')return null;publicKey=createPublicKey(privateKey).export({type:'spki',format:'der'});}catch{return null;}
- return {local,database:db.pathname.slice(1),release,requestId:requestId.toLowerCase(),start,end,tokenDigest:p('TOKEN_SHA256'),payloadDigest:p('PAYLOAD_SHA256'),ownerDigest:p('OWNER_SHA256'),roleDigest:p('DB_ROLE_SHA256'),privateKey,keyId:hash(publicKey)};
+ return {scope,local,database:db.pathname.slice(1),release,requestId:requestId.toLowerCase(),start,end,tokenDigest:p('TOKEN_SHA256'),payloadDigest:p('PAYLOAD_SHA256'),ownerDigest:p('OWNER_SHA256'),roleDigest:p('DB_ROLE_SHA256'),privateKey,keyId:hash(publicKey)};
 }
 export function authorizePilotClient(req,permit,AppError,now=Date.now()){
  if(!permit||now<permit.start||now>=permit.end)throw new AppError(404,'AI_CLIENT_CREATE_DISABLED');
@@ -46,6 +47,7 @@ export function parsePilotClient(body,AppError){
  return {requestId,p,requestKey,payloadDigest:hash(JSON.stringify(p))};
 }
 export async function runPilotClient({body,permit,AppError,pool,createClient}){
+ if(permit.scope!=='client')throw new AppError(403,'AI_CLIENT_CREATE_SCOPE');
  const {requestId,p,requestKey,payloadDigest}=parsePilotClient(body,AppError);
  if(requestId!==permit.requestId||!equal(payloadDigest,permit.payloadDigest))throw new AppError(403,'AI_CLIENT_CREATE_REQUEST_NOT_AUTHORIZED');
  // Synthetic local test never admits actual customer fields; production is explicitly bound to an approved payload.

@@ -13,6 +13,7 @@ import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historic
 import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction} from './crm-client-duplicates.mjs';
 import {assistantClientPath,pilotPermit,authorizePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
+import {assistantWorkLogPath,workLogPilotPermit,authorizeWorkLogPilot,runWorkLogPilot} from './assistant-worklog-pilot.mjs';
 import {leadVisitRecordAction} from './crm-visit-result.mjs';
 import {crmInteractionAction,crmInteractionsPage} from './crm-interactions.mjs';
 import {crmLegacyInteractionsForClient} from './crm-legacy-interactions.mjs';
@@ -598,6 +599,11 @@ async function handler(req,res){
    const permit=pilotPermit(process.env);authorizePilotClient(req,permit,AppError);
    const body=await readBody(req,12000);authorizePilotClient(req,permit,AppError);
    return json(res,200,await runPilotClient({body,permit,AppError,pool,createClient:p=>action('client_create',p)}));
+  }
+  if(pathname===assistantWorkLogPath){
+   const permit=workLogPilotPermit(process.env);authorizeWorkLogPilot(req,permit,AppError);
+   const body=await readBody(req,30000);authorizeWorkLogPilot(req,permit,AppError);
+   return json(res,200,await runWorkLogPilot({body,permit,AppError,pool,createWorkLog:p=>workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true})}));
   }
   if(pathname.startsWith('/api/')){
    if(!sessionValid(req))throw new AppError(401,'Войди в приложение.');
