@@ -12,6 +12,7 @@ import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction} from './crm-client-duplicates.mjs';
+import {assistantClientPath,pilotPermit,authorizePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
 import {leadVisitRecordAction} from './crm-visit-result.mjs';
 import {crmInteractionAction,crmInteractionsPage} from './crm-interactions.mjs';
 import {crmLegacyInteractionsForClient} from './crm-legacy-interactions.mjs';
@@ -591,6 +592,12 @@ async function handler(req,res){
       typeof body.password==='string'&&body.password.length<=200&&savedHash&&verifyPassword(body.password,savedHash);
     if(!good){check.rec.fail++;attempts.set(check.key,check.rec);throw new AppError(401,'Неправильный пароль.');}
     attempts.delete(check.key);cookie(res,req);return json(res,200,{ok:true});
+  }
+  // AI01: one payload-bound command, separate from and incapable of using native session routes.
+  if(pathname===assistantClientPath){
+   const permit=pilotPermit(process.env);authorizePilotClient(req,permit,AppError);
+   const body=await readBody(req,12000);authorizePilotClient(req,permit,AppError);
+   return json(res,200,await runPilotClient({body,permit,AppError,pool,createClient:p=>action('client_create',p)}));
   }
   if(pathname.startsWith('/api/')){
    if(!sessionValid(req))throw new AppError(401,'Войди в приложение.');
