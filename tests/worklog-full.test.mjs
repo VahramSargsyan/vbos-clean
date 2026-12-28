@@ -190,7 +190,7 @@ test('WorkLog legacy taxonomy Category → Action → Service preserves canonica
  assert.match(serviceSelect.innerHTML,/Радиатор/);
  assert.match(ui,/name="category" data-full-worklog-tax-category/);
  assert.match(ui,/name="actionCode" data-full-worklog-tax-action/);
- assert.match(ui,/name="serviceId" disabled/);
+ assert.match(ui,/name="serviceId"'\+\(edit\|\|!suggested\.action\?' disabled'/);
  assert.equal(vm.runInContext("fullWorkLogTaxPreselect(sampleForm,'s4')",context),false);
  assert.equal(vm.runInContext("fullWorkLogTaxPreselect(sampleForm,'s5')",context),false);
  categorySelect.value='Электрика';
@@ -579,4 +579,25 @@ test('UI02 polish derives title from selected catalog row without changing unit 
  assert.match(f.elements.workType.value,/…$/);
  assert.match(ui,/type="hidden" name="workType"/);
  assert.equal((ui.match(/editText\('workDetail',/g)||[]).length,1);
+});
+
+
+test('Checklist prefill uses exact active service IDs: single tuple, common category only, ambiguous blank',()=>{
+ const sandbox=vm.createContext({esc:x=>String(x??''),data:{workLogServiceReferences:[
+  {service_id:'s1',category:'Крыша',action_code:'MOUNT',service_name:'Водосток',status:'active'},
+  {service_id:'s2',category:'Сантехника',action_code:'INSTALL',service_name:'Мойка',status:'active'},
+  {service_id:'s3',category:'Сантехника',action_code:'CONNECT',service_name:'Вода',status:'active'},
+  {service_id:'s4',category:'Отопление',action_code:'MOUNT',service_name:'Радиатор',status:'active'},
+  {service_id:'old',category:'Крыша',action_code:'MOUNT',service_name:'Архив',status:'archived'},
+  {service_id:'untagged',category:'Сантехника',action_code:null,status:'active'}]}});
+ vm.runInContext(ui,sandbox);const check=(ids,expected)=>{sandbox.hint={area:'Кухня',serviceIds:ids};const got=JSON.parse(vm.runInContext('JSON.stringify(fullWorkLogChecklistPrefill(hint,fullWorkLogTaxRows()))',sandbox));assert.deepEqual(got,{location:'Кухня',...expected});};
+ check(['s1'],{category:'Крыша',action:'MOUNT',serviceId:'s1'});
+ check(['s1','s1'],{category:'Крыша',action:'MOUNT',serviceId:'s1'});
+ check(['s2','s3'],{category:'Сантехника',action:'',serviceId:''});
+ check(['s2','s4'],{category:'',action:'',serviceId:''});
+ check(['s1','old'],{category:'',action:'',serviceId:''});
+ check(['untagged'],{category:'',action:'',serviceId:''});
+ check(['s1',null],{category:'',action:'',serviceId:''});
+ assert.match(get('public/checklist-estimate-execution-view.mjs'),/onWorkLog\(\{orderId:run\.orderId,area:area\.name,serviceIds:tasks\.map/);
+ assert.match(app,/checklistHint:\{area,serviceIds\}/);
 });

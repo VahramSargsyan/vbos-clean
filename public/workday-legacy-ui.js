@@ -6,7 +6,7 @@
  * Presentation uses an isolated dialog; canonical PostgreSQL A1, WorkDay,
  * Session, Presence and WorkLog remain independent.
  */
-const workFlowModalState={kind:null,orderId:'',item:null,trigger:null};
+const workFlowModalState={kind:null,orderId:'',item:null,trigger:null,checklistHint:null};
 let workFlowLastNotice='';
 function workFlowModalClose({force=false}={}){
  if(!workFlowModalState.kind)return true;
@@ -15,7 +15,7 @@ function workFlowModalClose({force=false}={}){
   if(!confirm('Черновик защищён только после подтверждения сохранения на телефоне. Закрыть окно?'))return false;
  }
  const trigger=workFlowModalState.trigger;
- workFlowModalState.kind=null;workFlowModalState.item=null;workFlowModalState.trigger=null;
+ workFlowModalState.kind=null;workFlowModalState.item=null;workFlowModalState.trigger=null;workFlowModalState.checklistHint=null;
  root?.remove();
  document.body.classList.remove('work-flow-modal-open');
  trigger?.focus?.({preventScroll:true});
@@ -33,6 +33,7 @@ function workFlowModalOpen(kind,opts={}){
  workFlowModalState.orderId=opts.orderId||opts.item?.order_id||w.contextOrder?.id||'';
  workFlowModalState.item=opts.item||null;
  workFlowModalState.trigger=opts.trigger||null;
+ workFlowModalState.checklistHint=kind==='log'&&!opts.item?opts.checklistHint||null:null;
  const host=document.getElementById('content');
  host?.insertAdjacentHTML('beforeend',workFlowModalHtml());
  document.body.classList.add('work-flow-modal-open');
@@ -69,7 +70,7 @@ function workFlowModalHtml(){
   const id=workFlowModalState.orderId;
   body='<p class="muted">Заказ: <strong>'+esc(order?.title||item?.order_title||'Заказ')+
    '</strong></p><p class="muted small">Выбери исполнителя; подробные показатели доступны в разделе «Дополнительно».</p>'+
-   fullWorkLogForm(id,item?.day_date||date,item);
+   fullWorkLogForm(id,item?.day_date||date,item,workFlowModalState.checklistHint);
  }else if(kind==='start'){
   heading='Открыть рабочий день';
   body='<p>Сегодня: <strong>'+esc(date)+'</strong></p>'+

@@ -117,7 +117,7 @@ export function resolveNewHeatingServiceBindings(services){
  const out={};
  for(const key of ['UNDERFLOOR','RISER']){
   const rule=heatingServices[key];
-  const hits=services.filter(x=>x.status==='active'&&x.category==='Сантехника'&&x.service_name===rule.name);
+  const hits=services.filter(x=>x.status==='active'&&['Сантехника','Отопление'].includes(x.category)&&x.service_name===rule.name);
   if(hits.length===1&&hits[0].action_code===rule.action&&hits[0].default_unit===rule.unit&&id.test(hits[0].service_id)&&hits[0].service_id!=='SRV-2026-0083')out[key]=hits[0].service_id;
  }
  return out;

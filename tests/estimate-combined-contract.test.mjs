@@ -101,6 +101,9 @@ test('new floor and riser services bind only after exact unique catalog creation
  assert.deepEqual(resolveNewHeatingServiceBindings(services),{});
  const newServiceBindings=resolveNewHeatingServiceBindings(all);
  assert.deepEqual(newServiceBindings,{UNDERFLOOR:floor.service_id,RISER:riser.service_id});
+ const moved=[...services,{...floor,category:'Отопление'},{...riser,category:'Отопление'}];
+ assert.deepEqual(resolveNewHeatingServiceBindings(moved),newServiceBindings);
+ assert.equal(resolveNewHeatingServiceBindings([...moved,floor]).UNDERFLOOR,undefined,'duplicate exact name across old/new categories stays ambiguous');
  for(const change of [{default_unit:'square_meter'},{status:'archived'},{category:'Другая'},{action_code:'INSTALL'},{service_id:'SRV-2026-0083'}]){
   assert.equal(resolveNewHeatingServiceBindings([...services,{...floor,...change},riser]).UNDERFLOOR,undefined);
  }
@@ -112,9 +115,10 @@ test('new floor and riser services bind only after exact unique catalog creation
  validateCombinedSnapshot(out.batch.inputSnapshot,out.batch.snapshotSha256);
  class E extends Error{constructor(status,message){super(message);this.status=status;}}
  const row=out.batch.inputSnapshot.rows[0],line=out.lines[0];
- let matches=[{service_id:floor.service_id}];
- const db={query:async sql=>({rows:sql.includes('WHERE service_id=$1')?[floor]:matches})};
+ let matches=[{service_id:floor.service_id}],activeFloor=floor;
+ const db={query:async (sql,args)=>{if(sql.includes('WHERE service_id=$1'))return {rows:[activeFloor]};assert.deepEqual(args[0],['Сантехника','Отопление']);return {rows:matches};}};
  assert.equal((await verifyCombinedNewLineTx(db,row,line,E,async()=>'CLEAN')).serviceId,floor.service_id);
+ activeFloor={...floor,category:'Отопление'};assert.equal((await verifyCombinedNewLineTx(db,row,line,E,async()=>'CLEAN')).serviceSnapshot.category,'Отопление');
  matches.push({service_id:'SRV-2099-9003'});
  await assert.rejects(()=>verifyCombinedNewLineTx(db,row,line,E,async()=>'CLEAN'),e=>e.status===409);
 });

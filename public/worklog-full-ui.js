@@ -304,13 +304,27 @@ function fullWorkLogSaveConfirmed(form,result,type){
  fullWorkLogStatus(form,text,'success');
  return text;
 }
-function fullWorkLogForm(orderId,date,record){
+// Checklist is a source of suggestions, not measured work or permission to write.
+function fullWorkLogChecklistPrefill(hint,rows){
+ const none={category:'',action:'',serviceId:'',location:''};
+ if(!hint||!Array.isArray(hint.serviceIds)||!hint.serviceIds.length||hint.serviceIds.length>500)return none;
+ const area=typeof hint.area==='string'?hint.area.trim().slice(0,300):'';
+ const location=/^Весь (объект|заказ)(?:\s|$)/i.test(area)?'':area;
+ const ids=[...new Set(hint.serviceIds)];
+ const mapped=ids.map(id=>typeof id==='string'&&rows.find(row=>String(row.service_id)===id));
+ if(mapped.some(row=>!row))return {...none,location};
+ const categories=[...new Set(mapped.map(row=>String(row.category).trim()))];
+ if(categories.length!==1)return {...none,location};
+ return {location,category:categories[0],action:ids.length===1?fullWorkLogTaxCode(mapped[0]):'',serviceId:ids.length===1?ids[0]:''};
+}
+function fullWorkLogForm(orderId,date,record,checklistHint=null){
  const d=record?.detail||null,edit=Boolean(d&&record?.id);
  const value=(k,fallback='')=>d?.[k]??fallback;
  const time=v=>String(v||'').slice(0,5);
  const workers=(data?.workers||[]).filter(w=>w.status==='active'||w.id===d?.worker_id)
   .map(w=>[w.id,w.name||w.id]);
  const references=fullWorkLogTaxRows();
+ const suggested=fullWorkLogChecklistPrefill(edit?null:checklistHint,references);
  const originalService=String(value('service_id')||'');
  const originalServiceName=(data?.workLogServiceReferences||[]).find(row=>String(row.service_id)===originalService)?.service_name;
  const mode=value('performer_mode','OWNER');
@@ -341,12 +355,12 @@ function fullWorkLogForm(orderId,date,record){
    '<label><input type="checkbox" data-full-worklog-tax-replace> Изменить связь с каталогом</label>':'')+
   '<div class="grid" data-full-worklog-tax-fields'+(edit?' hidden':'')+'>'+
   '<label>Категория<select name="category" data-full-worklog-tax-category'+(edit?' disabled':' required')+'>'+
-   fullWorkLogOptions(fullWorkLogTaxCategories(references),'','Выбери категорию')+'</select></label>'+
-  '<label>Вид работ<select name="actionCode" data-full-worklog-tax-action disabled'+(edit?'':' required')+'>'+
-   fullWorkLogOptions([],'','Сначала выбери категорию')+'</select></label>'+
-  '<label>Услуга<select name="serviceId" disabled'+(edit?'':' required')+'>'+
-   fullWorkLogTaxServices(references,'','','')+'</select></label></div>'+
-  editText('location','Зона / помещение',value('location'),'text','required maxlength="300" placeholder="Кухня, подвал, ванная…"')+
+   fullWorkLogOptions(fullWorkLogTaxCategories(references),suggested.category,'Выбери категорию')+'</select></label>'+
+  '<label>Вид работ<select name="actionCode" data-full-worklog-tax-action'+(edit||!suggested.category?' disabled':'')+(edit?'':' required')+'>'+
+   fullWorkLogOptions(fullWorkLogTaxActions(references,suggested.category),suggested.action,suggested.category?'Выбери вид работ':'Сначала выбери категорию')+'</select></label>'+
+  '<label>Услуга<select name="serviceId"'+(edit||!suggested.action?' disabled':'')+(edit?'':' required')+'>'+
+   fullWorkLogTaxServices(references,suggested.category,suggested.action,suggested.serviceId)+'</select></label></div>'+
+  editText('location','Зона / помещение',value('location',suggested.location),'text','required maxlength="300" placeholder="Кухня, подвал, ванная…"')+
   (edit?editText('workType','Фактическая работа',value('work_type',record?.title||''),'text','required maxlength="180"'):
    '<input type="hidden" name="workType" value="">')+
   editText('workDetail','Уточнение работы (необязательно)',value('work_detail'),'textarea','maxlength="2000" placeholder="Дополнительные подробности"')+

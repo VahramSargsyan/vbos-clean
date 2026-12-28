@@ -22,7 +22,7 @@ function agreementCard(a,live=false){
  input('offsetCm','Расстояние, см')+(a.requiredFields.water?input('waterHeightCm','Высота воды, см'):'')+(a.requiredFields.sewer?input('sewerHeightCm','Высота канализации, см'):'')+'<p class="c1-note">Высоты от чистового пола. Смотрим на стену монтажа.</p></div>')+
  '<button type="submit" class="primary c1-wide">Согласовать</button></form>';
 }
-export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials,live=false,manual=false}){
+export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials,live=false,manual=false,onWorkLog=null}){
  const base='/api/checklist-c1/'+(manual?'order-works/'+root.dataset.c1ManualOrder:'estimate-orders/'+root.dataset.c1EstimateOrder);
  const defaultArea=root.dataset.c1OrderArea||'Весь заказ';
  const newRow=()=>({serviceId:'',area:defaultArea,areaMode:'order',quantity:''});
@@ -74,13 +74,14 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials,l
     (s.state==='DONE'?'<p class="c1-success">✓ Выполнено</p>':s.blockers.length?'<p class="c1-note">'+esc(s.blockers[0])+'</p>':'<p class="c1-success">Готово к выполнению</p>')+
     (t.kind==='WORK'&&!day.taskIds.includes(t.id)&&t.status!=='DONE'?btn('add-task',t.id,'Добавить на сегодня','c1-wide'):'')+
     (t.code==='evidence'?(live?'<label>Ссылка или идентификатор фактического подтверждения<input name="taskEvidence" maxlength="500" placeholder="Фото/видео, акт или запись"></label>':'<label>Тестовая фотофиксация<input name="taskEvidence" placeholder="Тестовая ссылка"></label>'):'')+
+    (live&&onWorkLog&&t.kind==='WORK'&&t.status!=='CANCELLED'?btn('record-work',t.id,'Записать фактическую работу','c1-wide'):'')+
     (ready(s)?btn('complete-button',t.id,'Отметить выполнено','primary c1-wide'):'')+
     (s.state==='BLOCKED'&&t.kind==='WORK'?btn('screen','prep','К подготовке','c1-wide'):''));
   }else if(detail?.kind==='agreement'){
    content=btn('back','','← К согласованию','c1-back')+agreementCard(run.approvals[detail.id],live);
   }else if(screen==='works'){
    content='<div class="c1-context"><button type="button" data-execution-action="screen" data-execution-id="prep" class="c1-link">Сегодня: '+day.taskIds.length+' работ · '+(day.checks.arrival?'готово':'подготовка')+'</button></div>'+
-    phasesHtml()+Object.keys(sectionNames).map(k=>{const ts=roomTasks.filter(t=>t.kind==='WORK'&&t.stage===k);return ts.length?section(sectionNames[k],ts.map(makeWork).join('')):'';}).join('')+
+    phasesHtml()+(live&&onWorkLog&&roomTasks.some(t=>t.kind==='WORK'&&t.status!=='CANCELLED')?btn('record-area',a.id,'Записать работу по участку','c1-wide'):'')+Object.keys(sectionNames).map(k=>{const ts=roomTasks.filter(t=>t.kind==='WORK'&&t.stage===k);return ts.length?section(sectionNames[k],ts.map(makeWork).join('')):'';}).join('')+
     (!roomTasks.some(t=>t.kind==='WORK')?'<p class="c1-note">Для этой фазы работ нет.</p>':'')+(manual?'':materials(a));
   }else if(screen==='agreement'&&live){
    content=section('Согласование · '+(allApprovals.length-pendingApprovals)+'/'+allApprovals.length,
@@ -141,6 +142,12 @@ export function mountEstimateChecklist(root,api,{dailyTaskState,dailyMaterials,l
   if(manual&&!result&&k==='remove-row'&&draft.length>1){draft.splice(Number(id),1);draw();return;}
   if(k==='generate'){busy=true;try{await request('/generate',{});}catch(err){error=err.message;}finally{busy=false;draw();}return;}
   if(!result)return;
+  if(['record-work','record-area'].includes(k)&&live&&typeof onWorkLog==='function'){
+   const run=result.run,area=run.areas.find(a=>a.id===(k==='record-area'?id:run.tasks.find(t=>t.id===id)?.pointId));
+   const tasks=run.tasks.filter(t=>t.kind==='WORK'&&t.pointId===area?.id&&t.phase===phase&&(k==='record-area'||t.id===id)&&t.status!=='CANCELLED');
+   if(area&&tasks.length)await onWorkLog({orderId:run.orderId,area:area.name,serviceIds:tasks.map(t=>t.serviceId??null),trigger:x});
+   return;
+  }
   if(k==='agree'){navigate('agreement',id);return;}
   if(['screen','room','phase','back','task'].includes(k)){navigate(k,id);return;}
   if(k==='group'){const [a,p]=id.split('|'),ts=result.run.tasks.filter(t=>t.kind==='WORK'&&t.pointId===a&&t.phase===p&&t.status!=='DONE').map(t=>t.id);toggle(ts,ts.some(id=>!result.run.day.taskIds.includes(id)));return;}

@@ -3973,6 +3973,16 @@ function renderContentWithChecklist(html){
   old.before(...preceding);old.after(...following);
  }
 }
+async function openChecklistWorkLog({orderId,area,serviceIds,trigger}){
+ if(!orderId||!Array.isArray(serviceIds)||!ids('orders',orderId))return;
+ if(workFlowModalState.kind&&!workFlowModalClose())return;
+ // Authoritative owner context for the exact order. No implicit day, interval, or WorkLog creation.
+ tab='myWork';myWork.selectedOrderId=orderId;myWork.snapshot=null;myWork.loaded=false;
+ render();await loadMyWork();
+ if(myWork.selectedOrderId!==orderId||myWork.snapshot?.contextOrder?.id!==orderId){message('Не удалось проверить заказ. Выбери его в «Моя работа».',true);return;}
+ if(myWork.snapshot?.day?.status!=='open'){message('Сначала открой рабочий день и начни работу по заказу.',true);return;}
+ workFlowModalOpen('log',{orderId,checklistHint:{area,serviceIds},trigger});
+}
 function render(){
  if(ms3Panel){ms3Panel.unmount();ms3Panel=null;}
  if(analyticsA1Panel){analyticsA1Panel.unmount();analyticsA1Panel=null;}
@@ -4007,7 +4017,7 @@ function render(){
  if(realChecklistMount&&!realChecklistMount.dataset.c1Mounted){
   realChecklistMount.dataset.c1Mounted='1';
   if(!document.querySelector('link[data-c1-pilot-css]')){const css=document.createElement('link');css.rel='stylesheet';css.href='/checklist-c1c.css';css.dataset.c1PilotCss='';document.head.appendChild(css);}
-  void Promise.all([import('./checklist-estimate-execution-view.mjs'),import('./checklist-c1-daily-model.mjs')]).then(([view,model])=>{if(realChecklistMount.isConnected)view.mountEstimateChecklist(realChecklistMount,api,{dailyTaskState:model.dailyTaskState,dailyMaterials:model.dailyMaterials,live:true,manual:!!realChecklistMount.dataset.c1ManualOrder});}).catch(()=>{if(realChecklistMount.isConnected)realChecklistMount.textContent='Чек-лист не загружен. Открой заказ повторно.';});
+  void Promise.all([import('./checklist-estimate-execution-view.mjs'),import('./checklist-c1-daily-model.mjs')]).then(([view,model])=>{if(realChecklistMount.isConnected)view.mountEstimateChecklist(realChecklistMount,api,{dailyTaskState:model.dailyTaskState,dailyMaterials:model.dailyMaterials,live:true,manual:!!realChecklistMount.dataset.c1ManualOrder,onWorkLog:openChecklistWorkLog});}).catch(()=>{if(realChecklistMount.isConnected)realChecklistMount.textContent='Чек-лист не загружен. Открой заказ повторно.';});
  }
  const checklistMount=document.querySelector('#content [data-c1-order]');
  if(checklistMount)void import('./checklist-c1c-view.mjs').then(m=>{checklistModule=m;if(checklistMount.isConnected)m.mount(checklistMount,api);}).catch(()=>{if(checklistMount.isConnected)checklistMount.textContent='Ход работ не загружен. Открой заказ повторно.';});
