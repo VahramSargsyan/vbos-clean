@@ -66,6 +66,23 @@ try{await db.connect();const i=(await q("SELECT current_database() db,current_us
  assert.equal(await count('mvp_orders'),1);assert.equal(await count('mvp_work_logs'),3);assert.equal(await count('mvp_legacy_finance_report'),0);
  assert.equal((await policy({action:'revoke'})).status,200);assert.equal((await calRead({operation:'order',orderId})).status,403);assert.equal((await calWrite(cbody(cv.revision+1,'pause'))).status,403);
  console.log('CALENDAR_NATIVE_DAYS_AI_DISCONTIGUOUS_MOVE_PAUSE_RESUME_WORKLOG_FACT_SIGNED_GRANT_REVOKE_PASS');
- if(process.env.AI_RUNTIME_BROWSER==='1'){const {checkRuntimeMobile}=await import('./assistant-runtime.browser.mjs');await checkRuntimeMobile({base,owner,password});const {checkCalendarMobile}=await import('./order-calendar-browser.mjs');await checkCalendarMobile({base,owner,password,orderId,date});}
+ // A won lead with native conversion linkage, no actual order and no import marker.
+ const completedLead=await scalar("INSERT INTO public.mvp_leads(request_key,title,status) VALUES($1,'Synthetic historical handoff','won') RETURNING id",[randomUUID()]);
+ await q('INSERT INTO public.mvp_crm_lead_client_links(lead_id,client_id,object_id,request_key) VALUES($1,$2,$3,$4)',[completedLead,cid,oid,randomUUID()]);
+ const leadMark=(type,leadId=completedLead,revision=1,headers={Origin:base,Cookie:cookie})=>request('/api/action',{type,payload:{leadId,revision,requestKey:randomUUID()}},headers);
+ assert.equal((await leadMark('legacy_lead_complete',completedLead,1,{})).status,401);
+ assert.equal((await leadMark('legacy_lead_complete',lid)).status,409);
+ const beforeOrders=await count('mvp_orders'),beforeLead=await count('mvp_leads');
+ const mark=await leadMark('legacy_lead_complete');assert.equal(mark.status,200,JSON.stringify(mark));assert.equal(mark.body.completed,true);
+ assert.equal((await leadMark('legacy_lead_complete')).status,200);
+ assert.equal(await scalar('SELECT status FROM public.mvp_leads WHERE id=$1',[completedLead]),'won');
+ let state=await request('/api/state',undefined,{Cookie:cookie},'GET');assert.equal(state.status,200,JSON.stringify(state));assert.ok(state.body.legacyLeadCompletion.completedIds.includes(completedLead));
+ const nativeNew=await request('/api/action',{type:'order_create',payload:{objectId:oid,leadId:completedLead,title:'Synthetic duplicate',requestKey:randomUUID()}},{Origin:base,Cookie:cookie});assert.equal(nativeNew.status,409,JSON.stringify(nativeNew));assert.match(nativeNew.body.error,/завершена/);
+ const restore=await leadMark('legacy_lead_reopen');assert.equal(restore.status,200,JSON.stringify(restore));assert.equal(restore.body.completed,false);
+ state=await request('/api/state',undefined,{Cookie:cookie},'GET');assert.ok(!state.body.legacyLeadCompletion.completedIds.includes(completedLead));assert.ok(state.body.legacyLeadCompletion.eligibleIds.includes(completedLead));
+ assert.equal(await count('mvp_leads'),beforeLead);assert.equal(await count('mvp_orders'),beforeOrders);
+ console.log('LEGACY_LEAD_OWNER_COMPLETION_HISTORY_RESTORE_AND_ORDER_DUPLICATE_GUARD_PASS');
+
+ if(process.env.AI_RUNTIME_BROWSER==='1'){const {checkRuntimeMobile}=await import('./assistant-runtime.browser.mjs');await checkRuntimeMobile({base,owner,password});const {checkCalendarMobile}=await import('./order-calendar-browser.mjs');await checkCalendarMobile({base,owner,password,orderId,date,completedLead});}
 
 }finally{if(server&&server.exitCode===null)await new Promise(r=>{server.once('exit',r);server.kill();});await db.end();}

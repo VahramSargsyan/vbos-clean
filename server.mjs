@@ -53,6 +53,7 @@ import {scheduleConflictSourceRead} from './schedule-conflicts.mjs';
 import {capacityRead} from './capacity.mjs';
 import {orderScheduleAction,syncWorkOrderScheduleTx} from './order-schedule.mjs';
 import {readLegacyOrderArchive,legacyOrderArchiveAction} from './legacy-order-archive.mjs';
+import {readLegacyLeadCompletion,legacyLeadCompletionAction} from './legacy-lead-completion.mjs';
 import {objectCardOrdersRead} from './object-card-orders.mjs';
 import {clientPortfolioRead} from './client-portfolio.mjs';
 import {orderCardWorklogsRead} from './order-card-worklogs.mjs';
@@ -344,8 +345,9 @@ async function state(){
  const legacyOrders=await pool.query(
   "SELECT target_id,source_payload->>'status' AS source_status FROM public.mvp_legacy_import_map WHERE source_system='Working IP APP / M8C cutover baseline' AND source_entity='WorkOrders' ORDER BY source_id LIMIT 501");
  const archivedLegacyOrderIds=await readLegacyOrderArchive(pool);
+ const legacyLeadCompletion=await readLegacyLeadCompletion(pool,rows[0].rows.slice(0,500).map(x=>x.id));
  const result={today:dayYerevan(),
-  archivedLegacyOrderIds,
+  archivedLegacyOrderIds,legacyLeadCompletion,
   draftOwnerScope:createHash('sha256').update('vbos-clean:worklog-draft:v1:'+(await ownerLogin())).digest('hex'),
   legacyReport:q.rows[0]||null,
   workLogServiceReferences:workLogReferences.rows.slice(0,200),
@@ -488,6 +490,7 @@ async function action(type,p){
  if(['owner_activity_start','owner_activity_stop','owner_activity_update','owner_activity_archive'].includes(type))return ownerActivityAction({pool,type,p,key,dayYerevan,safeDate,uuid,AppError});
  if(['schedule_save','schedule_archive'].includes(type))return scheduleAction({pool,type,p,key,uuid,safeDate,AppError});
  if(['order_create','order_update','order_status'].includes(type))return orderScheduleAction({pool,type,p,key,uuid,maybeUuid,requireText,optText,safeDate,safeRevision,allow,AppError});
+ if(['legacy_lead_complete','legacy_lead_reopen'].includes(type))return legacyLeadCompletionAction({pool,type,p,uuid,safeRevision,AppError});
  if(['legacy_orders_archive','legacy_orders_restore'].includes(type))return legacyOrderArchiveAction({pool,type,p,uuid,AppError});
  if(type==='close_work_order')return nativeOrderCloseAction({pool,p,key,uuid,safeDate,safeRevision,AppError});
  if(['worker_create','worker_update','worker_assign_order','worker_remove_order'].includes(type))return workerAction({pool,type,p,key,uuid,AppError});

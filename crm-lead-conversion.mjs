@@ -6,6 +6,7 @@
  */
 import {createHash} from 'node:crypto';
 import {archiveLeadReminderTx} from './crm-reminders.mjs';
+import {assertLegacyLeadNotCompleted} from './legacy-lead-completion.mjs';
 
 const digest=(type,p)=>createHash('sha256').update(JSON.stringify({
  type,entries:Object.keys(p).filter(k=>k!=='requestKey').sort().map(k=>[k,p[k]])
@@ -121,10 +122,11 @@ export async function leadConversionAction({pool,p,key,uuid,safeRevision,AppErro
 export async function validateOrderLeadContext(client,leadId,objectId,AppError){
  if(!leadId)throw new AppError(400,'Новый заказ требует связанного лида. Сначала зарегистрируй и согласуй обращение в CRM.');
  const q=await client.query(
-  'SELECT l.client_id,l.object_id,lead.status,o.client_id AS order_client_id FROM public.mvp_crm_lead_client_links l JOIN public.mvp_leads lead ON lead.id=l.lead_id JOIN public.mvp_objects o ON o.id=$2 WHERE l.lead_id=$1',
+  'SELECT l.client_id,l.object_id,lead.status,o.client_id AS order_client_id FROM public.mvp_crm_lead_client_links l JOIN public.mvp_leads lead ON lead.id=l.lead_id JOIN public.mvp_objects o ON o.id=$2 WHERE l.lead_id=$1 FOR SHARE OF lead',
   [leadId,objectId]);
  const match=q.rows[0];
  if(!match||match.status!=='won'||match.client_id!==match.order_client_id||
     (match.object_id!==null&&match.object_id!==objectId))
   throw new AppError(409,'Связь лида, клиента и объекта не подтверждена. Создай заказ из правильной цепочки CRM.');
+ await assertLegacyLeadNotCompleted(client,leadId,AppError);
 }

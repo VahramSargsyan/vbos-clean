@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';import {chromium} from 'playwright';
-export async function checkCalendarMobile({base,owner,password,orderId,date}){
+export async function checkCalendarMobile({base,owner,password,orderId,date,completedLead}){
  const b=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--disable-dev-shm-usage']});
  try{for(const width of [375,390]){
   const c=await b.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
@@ -28,6 +28,11 @@ export async function checkCalendarMobile({base,owner,password,orderId,date}){
   await toolbar.getByRole('button',{name:'Вернуться к сегодняшней дате'}).click();await p.locator('[data-schedule-day]').first().waitFor();
   const geom=await toolbar.evaluate(e=>{const b=[...e.querySelectorAll('button')].map(x=>({text:x.textContent,w:x.clientWidth,scroll:x.scrollWidth,y:x.getBoundingClientRect().y}));return {b,inside:e.scrollWidth<=e.clientWidth+1};});assert.equal(geom.inside,true,JSON.stringify(geom));assert.ok(geom.b.every(x=>x.scroll<=x.w+1),JSON.stringify(geom));assert.ok(geom.b.every(x=>Math.abs(x.y-geom.b[0].y)<2),JSON.stringify(geom));
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);assert.deepEqual(errors,[]);
-  console.log('CALENDAR_NAV_MOBILE_'+width+'_MONTH_WEEK_TODAY_SINGLE_ROW_PASS');await c.close();
+  console.log('CALENDAR_NAV_MOBILE_'+width+'_MONTH_WEEK_TODAY_SINGLE_ROW_PASS');
+  await p.click('#menuToggle');const crm=p.locator('[data-tab="crm"]'),cg=crm.locator('xpath=ancestor::details[1]');if(await cg.count()&&!await cg.evaluate(e=>e.open))await cg.locator('summary').click();await crm.click();
+  const pending=p.locator('[data-lead-order-recovery]');await pending.locator('summary').click();await pending.getByText('Synthetic historical handoff',{exact:false}).first().click();
+  const complete=p.locator('[data-legacy-lead-complete="'+completedLead+'"]');await complete.waitFor();p.once('dialog',d=>d.accept());await complete.click();await p.locator('[data-legacy-lead-reopen="'+completedLead+'"]').waitFor();assert.equal(await p.locator('[data-crm-won-order-open="'+completedLead+'"]').count(),0);
+  await p.locator('[data-crm-back]').first().click();const done=p.locator('[data-legacy-lead-history]');await done.locator('summary').click();await done.getByText('Synthetic historical handoff',{exact:false}).first().click();p.once('dialog',d=>d.accept());await p.locator('[data-legacy-lead-reopen="'+completedLead+'"]').click();await complete.waitFor();
+  console.log('LEGACY_LEAD_COMPLETION_MOBILE_'+width+'_MARK_HISTORY_RESTORE_PASS');await c.close();
  }}finally{await b.close();}
 }

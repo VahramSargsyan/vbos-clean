@@ -237,6 +237,10 @@ function crmLeadConversion(x){
  if(link){
   const client=ids('clients',link.client_id);
   const connectedOrders=(data.orders||[]).filter(o=>o.lead_id===x.id);
+  const completedLegacy=(data.legacyLeadCompletion?.completedIds||[]).includes(x.id);
+  const eligibleLegacy=(data.legacyLeadCompletion?.eligibleIds||[]).includes(x.id);
+  if(completedLegacy)return '<section class="card"><h3>✓ Работа выполнена ранее</h3><p class="muted">Владелец подтвердил, что работа завершена вне текущего VBOS. Выигранный лид и история сохранены.</p><button type="button" data-legacy-lead-reopen="'+esc(x.id)+'">Вернуть в очередь оформления</button><button type="button" class="compact" data-crm-open-client="'+esc(link.client_id)+'">Открыть клиента</button></section>';
+
   const orderList=connectedOrders.length?
    '<p class="muted small">Заказы по обращению:</p>'+connectedOrders.map(o=>
     '<button type="button" class="compact" data-crm-open-order="'+esc(o.id)+'">'+
@@ -248,7 +252,7 @@ function crmLeadConversion(x){
     '<button type="button" class="primary wide" data-crm-won-order-open="'+esc(x.id)+'">+ Создать заказ</button>'+
     '<p class="muted small">В этом окне выберешь существующий объект или создашь новый вместе с заказом.</p>'+
     '<button type="button" class="compact" data-crm-open-client="'+esc(link.client_id)+'">Открыть клиента</button>'+
-    orderList+'</section>';
+    orderList+(eligibleLegacy&&!connectedOrders.length?'<button type="button" class="compact" data-legacy-lead-complete="'+esc(x.id)+'">Работа выполнена ранее (вне VBOS)</button>':'')+'</section>';
  }
  if(x.status==='won')return '<p class="muted">Лид помечен успешным без подтверждённой связи с клиентом. Автоматически менять связи нельзя.</p>';
  if(x.status==='lost'||x.status==='transferred')return '';
@@ -2733,8 +2737,11 @@ function crmView(){
  // Only unfinished, confirmed CRM handoffs need a deliberate recovery entry.
  const linkedOrderLeads=new Set((data.orders||[]).map(order=>order.lead_id).filter(Boolean));
  const linkedClientLeads=new Set((data.leadClientLinks||[]).map(link=>link.lead_id));
- const pendingOrders=data.listsTruncated?[]:data.leads.filter(lead=>lead.status==='won'&&linkedClientLeads.has(lead.id)&&!linkedOrderLeads.has(lead.id));
+ const completedLegacyLeads=new Set(data.legacyLeadCompletion?.completedIds||[]);
+ const pendingOrders=data.listsTruncated?[]:data.leads.filter(lead=>lead.status==='won'&&linkedClientLeads.has(lead.id)&&!linkedOrderLeads.has(lead.id)&&!completedLegacyLeads.has(lead.id));
  if(pendingOrders.length)s+='<details class="card" data-lead-order-recovery'+(crmLeadGroupOpen.recovery?' open':'')+'><summary>Нужно оформить заказ ('+pendingOrders.length+')</summary><div class="crm-compact-list">'+pendingOrders.map(crmLeadEntry).join('')+'</div></details>';
+ const completedLegacyRows=data.leads.filter(lead=>lead.status==='won'&&completedLegacyLeads.has(lead.id));
+ if(completedLegacyRows.length)s+='<details class="card" data-legacy-lead-history><summary>Работы выполнены ранее ('+completedLegacyRows.length+')</summary><div class="crm-compact-list">'+completedLegacyRows.map(crmLeadEntry).join('')+'</div></details>';
  const leadGroups=[['new','Новые'],['contacted','Связались'],['qualified','На согласовании'],['lost','Отказы'],['transferred','Переданные']];
  for(const [status,title] of leadGroups){
   const rows=data.leads.filter(lead=>lead.status===status);
@@ -5797,6 +5804,11 @@ $('#content').addEventListener('click',async e=>{
  if(e.target.closest('button[data-owner-more]')){await loadOwnerActivity(true);return;}
  const more=e.target.closest('button[data-history-more]');if(more){await loadHistory(true);return;}
   if(e.target.closest('button[data-catalog-more]')){await loadCatalog(true);return;}
+ const legacyLead=e.target.closest('button[data-legacy-lead-complete],button[data-legacy-lead-reopen]');
+ if(legacyLead){if(busy||!data)return;const reopening=legacyLead.hasAttribute('data-legacy-lead-reopen'),id=reopening?legacyLead.dataset.legacyLeadReopen:legacyLead.dataset.legacyLeadComplete,lead=ids('leads',id);if(!lead)return;
+  if(!confirm(reopening?'Вернуть выигранный лид в очередь оформления заказа?':'Подтверди: работа по этому лиду уже выполнена вне текущего VBOS. Лид останется выигранным; заказ и финансовые записи не создаются.'))return;
+  await sendAction(reopening?'legacy_lead_reopen':'legacy_lead_complete',{leadId:id,revision:lead.revision},legacyLead);return;
+ }
  const legacyArchive=e.target.closest('button[data-legacy-order-archive-all],button[data-legacy-order-archive],button[data-legacy-order-restore]');
  if(legacyArchive){
   if(busy||!data)return;
