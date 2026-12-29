@@ -197,10 +197,16 @@ function scheduleView(){
  let s='<h1>План работ</h1><p class="muted">Ручные задачи, планы заказов и управляемые напоминания CRM показываются в одном календаре. Изменения заказа синхронизируются с его планом. Назначения сотрудников отображаются по выбранным заказам и ручным задачам.</p>';
  if(scheduleCapacityDraft)s+=scheduleNewEditorView(); // active order draft before long calendar
  if(capacityWorkOrderContext)s+=capacityPanelView(); // linked finder above calendar
- s+='<section class="card"><div class="schedule-toolbar"><button type="button" data-schedule-move="-1" aria-label="Предыдущий период">←</button>'+
-  '<button type="button" data-schedule-today>Сегодня</button><button type="button" data-schedule-move="1" aria-label="Следующий период">→</button></div>'+
-  '<div class="schedule-toolbar"><button type="button" data-schedule-mode="week" class="'+(p.viewMode==='week'?'primary':'')+'">Неделя</button>'+
-  '<button type="button" data-schedule-mode="month" class="'+(p.viewMode==='month'?'primary':'')+'">Месяц</button></div>'+
+ const month=p.viewMode==='month',dateLabel=new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(anchor+'T00:00:00Z'));
+ const weekStart=scheduleShiftDay(anchor,-((new Date(anchor+'T00:00:00Z').getUTCDay()+6)%7));
+ const weekEnd=scheduleShiftDay(weekStart,6),shortDay=d=>d.slice(8,10)+'.'+d.slice(5,7);
+ s+='<section class="card"><div class="schedule-period-heading" role="status">'+esc(month?dateLabel:'Неделя '+shortDay(weekStart)+' — '+shortDay(weekEnd))+'</div>'+
+  '<div class="schedule-toolbar schedule-period-toolbar"><div class="schedule-period-controls" role="group" aria-label="Переключение периода">'+
+  '<button type="button" data-schedule-move="-1" aria-label="'+(month?'Предыдущий месяц':'Предыдущая неделя')+'">←</button>'+
+  '<button type="button" data-schedule-mode="week" aria-pressed="'+(!month)+'" class="'+(!month?'primary':'')+'">Неделя</button>'+
+  '<button type="button" data-schedule-mode="month" aria-pressed="'+month+'" class="'+(month?'primary':'')+'">Месяц</button>'+
+  '<button type="button" data-schedule-move="1" aria-label="'+(month?'Следующий месяц':'Следующая неделя')+'">→</button></div>'+
+  '<button type="button" data-schedule-today aria-label="Вернуться к сегодняшней дате">Сегодня</button></div>'+
   '<form id="scheduleAnchor" class="grid">'+editText('anchorDate','Показать дату',anchor,'date','required')+
   '<button type="submit" class="wide-button">Открыть период</button></form>';
  if(!p.loaded)return s+(p.error?'<p role="alert" class="muted schedule-load-error">Не удалось загрузить план: '+esc(p.error)+

@@ -15,6 +15,19 @@ export async function checkCalendarMobile({base,owner,password,orderId,date}){
   const actual=await c.request.get(base+'/api/orders/calendar-plan?orderId='+orderId);assert.equal(actual.status(),200);const data=await actual.json();assert.equal(data.plannedDays,n);assert.ok(data.items.some(x=>x.date===date(width===375?14:20)));
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);assert.deepEqual(errors,[]);
   await p.reload();await p.click('#menuToggle');const group2=p.locator('[data-tab="orders"]').locator('xpath=ancestor::details[1]');if(await group2.count()&&!await group2.evaluate(e=>e.open))await group2.locator('summary').click();await p.locator('[data-tab="orders"]').click();await p.getByText('AI TEST Runtime order',{exact:true}).first().click();await panel.locator('input[name="plannedDays"]').waitFor();assert.equal(await panel.locator('input[name="plannedDays"]').inputValue(),String(n));
-  console.log('ORDER_CALENDAR_MOBILE_'+width+'_DISCONTIGUOUS_DATES_PERSIST_REOPEN_PASS');await c.close();
+  console.log('ORDER_CALENDAR_MOBILE_'+width+'_DISCONTIGUOUS_DATES_PERSIST_REOPEN_PASS');
+  await p.click('#menuToggle');const sb=p.locator('[data-tab="schedule"]'),sg=sb.locator('xpath=ancestor::details[1]');if(await sg.count()&&!await sg.evaluate(e=>e.open))await sg.locator('summary').click();await sb.click();
+  const toolbar=p.locator('.schedule-period-toolbar');await toolbar.waitFor();await p.locator('[data-schedule-day]').first().waitFor();await toolbar.locator('[data-schedule-mode="month"]').click();await p.locator('[data-schedule-day]').first().waitFor();
+  const anchor=p.locator('#scheduleAnchor');await anchor.locator('input[name="anchorDate"]').fill('2026-12-29');await anchor.locator('button[type="submit"]').click();
+  await p.locator('[data-schedule-day="2026-12-01"]').waitFor();
+  assert.match(await p.locator('.schedule-period-heading').innerText(),/декабрь 2026/i);
+  await toolbar.getByRole('button',{name:'Следующий месяц'}).click();await p.locator('[data-schedule-day="2027-01-04"]').waitFor();assert.match(await p.locator('.schedule-period-heading').innerText(),/январь 2027/i);
+  await toolbar.getByRole('button',{name:'Предыдущий месяц'}).click();await p.locator('[data-schedule-day="2026-12-01"]').waitFor();
+  await toolbar.locator('[data-schedule-mode="week"]').click();await p.locator('[data-schedule-day]').first().waitFor();assert.equal(await toolbar.locator('[data-schedule-mode="week"]').getAttribute('aria-pressed'),'true');
+  const before=await anchor.locator('input[name="anchorDate"]').inputValue();await toolbar.getByRole('button',{name:'Следующая неделя'}).click();await p.locator('[data-schedule-day]').first().waitFor();assert.notEqual(await anchor.locator('input[name="anchorDate"]').inputValue(),before);
+  await toolbar.getByRole('button',{name:'Вернуться к сегодняшней дате'}).click();await p.locator('[data-schedule-day]').first().waitFor();
+  const geom=await toolbar.evaluate(e=>{const b=[...e.querySelectorAll('button')].map(x=>({text:x.textContent,w:x.clientWidth,scroll:x.scrollWidth,y:x.getBoundingClientRect().y}));return {b,inside:e.scrollWidth<=e.clientWidth+1};});assert.equal(geom.inside,true,JSON.stringify(geom));assert.ok(geom.b.every(x=>x.scroll<=x.w+1),JSON.stringify(geom));assert.ok(geom.b.every(x=>Math.abs(x.y-geom.b[0].y)<2),JSON.stringify(geom));
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);assert.deepEqual(errors,[]);
+  console.log('CALENDAR_NAV_MOBILE_'+width+'_MONTH_WEEK_TODAY_SINGLE_ROW_PASS');await c.close();
  }}finally{await b.close();}
 }

@@ -277,6 +277,13 @@ html[data-theme] .client-hub .client-detail-card .summary strong{font-size:20px}
 /* V9A manual ScheduleItems — responsive week/month calendar */
 .schedule-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
 .schedule-toolbar button{min-height:44px;min-width:52px}
+.schedule-period-heading{font-size:1.2rem;font-weight:700;text-transform:capitalize;margin:4px 0 8px}
+.schedule-period-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
+.schedule-period-controls{display:grid;grid-template-columns:36px minmax(0,1fr) minmax(0,1fr) 36px;gap:4px;min-width:0}
+.schedule-period-toolbar button{min-width:0;min-height:44px;padding:6px 5px;font-size:.84rem;white-space:nowrap}
+.schedule-period-toolbar [data-schedule-today]{padding-inline:8px}
+@media(max-width:340px){.schedule-period-toolbar{grid-template-columns:minmax(0,1fr);gap:6px}.schedule-period-toolbar [data-schedule-today]{justify-self:end}}
+
 .schedule-day-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin:12px 0}
 .schedule-day{min-height:48px;padding:5px 1px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:8px;font-weight:600;border:1px solid var(--border,#d3dde7);background:var(--surface,#fff)}
 .schedule-day small{font-size:11px;color:var(--accent,#2268a8)}
