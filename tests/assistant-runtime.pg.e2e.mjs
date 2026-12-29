@@ -149,10 +149,37 @@ try{await db.connect();const i=(await q("SELECT current_database() db,current_us
  const stopNow=timerBody('stop',{id:fixed.activityId,revision:fixed.revision});
  const nowStopped=signedTimer(await timerWrite(stopNow),stopNow);assert.equal(nowStopped.status,'completed');assert.ok(nowStopped.durationMinutes>=2);assert.ok(Math.abs(Date.now()-Date.parse(nowStopped.endAt))<120000);
  assert.equal((await getTimer()).active,null);
+ // Link the existing single timer to a real lead; persist history across midnight and lead status.
+ assert.equal((await timerWrite(timerBody('start',{activityClass:'ORGANIZATION',leadId:randomUUID(),startTime:timerDate+'T20:00'}))).status,400);
+ assert.equal((await getTimer()).active,null);
+ const leadStart=timerBody('start',{activityClass:'ORGANIZATION',leadId:lid,summary:'Synthetic inspection',startTime:timerDate+'T21:50'});
+ const leadStarted=signedTimer(await timerWrite(leadStart),leadStart);
+ assert.equal((await getTimer({leadId:lid})).active.related_entity_id,lid);
+ assert.equal((await getTimer({leadId:lid})).leadSummary.minutes,0);
+ const leadStop=timerBody('stop',{id:leadStarted.activityId,revision:1,endTime:today+'T00:10'});
+ const leadStopped=signedTimer(await timerWrite(leadStop),leadStop);assert.equal(leadStopped.totalDurationMinutes,140);assert.equal(leadStopped.splitCount,1);
+ const leadSum=(await getTimer({leadId:lid})).leadSummary;
+ assert.equal(leadSum.minutes,140);assert.equal(leadSum.records,2);
+ assert.ok(leadSum.items.every(x=>x.related_entity_type==='Lead'&&x.related_entity_id===lid));
+ const correctionLinked=timerBody('update',{id:leadStarted.activityId,revision:2,activityClass:'ORGANIZATION',summary:'Synthetic measurement',notes:'',startTime:timerDate+'T22:00',endTime:today+'T00:00'});
+ signedTimer(await timerWrite(correctionLinked),correctionLinked);
+ assert.equal((await getTimer({leadId:lid})).leadSummary.minutes,130);
+ await q("UPDATE public.mvp_leads SET status='lost' WHERE id=$1",[lid]);
+ assert.equal((await getTimer({leadId:lid})).leadSummary.minutes,130);
+ const native=(await request('/api/owner-activity?leadId='+lid,undefined,{Cookie:cookie},'GET')).body;
+ assert.equal(native.leadSummary.minutes,130);
+ assert.equal((await timerRead({leadId:randomUUID()})).status,404);
+ const otherLeadTimeId=await scalar("SELECT id FROM public.mvp_leads WHERE id<>$1 ORDER BY id LIMIT 1",[lid]);
+ const reassign=timerBody('update',{...correctionLinked.owner_activity,revision:3,leadId:otherLeadTimeId});
+ signedTimer(await timerWrite(reassign),reassign);
+ assert.equal((await getTimer({leadId:lid})).leadSummary.minutes,10);
+ assert.equal((await getTimer({leadId:otherLeadTimeId})).leadSummary.minutes,120);
  assert.equal(await count('mvp_work_logs'),logsBefore);assert.equal(await count('mvp_legacy_finance_report'),financeBefore);
+ console.log('LEAD_TIME_SINGLE_COUNTER_MIDNIGHT_TOTAL_LOST_AND_CORRECTION_PASS');
  assert.equal((await policy({action:'revoke'})).status,200);assert.equal((await timerRead({})).status,403);assert.equal((await timerWrite(timerBody('start',{activityClass:'ORGANIZATION'}))).status,403);
  console.log('BUSINESS_TIMER_SCOPE_NATIVE_START_STOP_MIDNIGHT_EDIT_RECEIPT_DUPLICATE_REVOKE_PASS');
 
+ if(process.env.AI_LEAD_TIME_BROWSER==='1'){const {checkLeadOwnerActivityMobile}=await import('./lead-owner-activity.browser.mjs');const browserLead=await scalar("SELECT id FROM public.mvp_leads WHERE title='AI TEST Another need' LIMIT 1");await checkLeadOwnerActivityMobile({base,owner,password,leadId:browserLead});}
  if(process.env.AI_RUNTIME_BROWSER==='1'){const {checkOwnerActivityMobile}=await import('./owner-activity-runtime.browser.mjs');await checkOwnerActivityMobile({base,owner,password});const {checkRuntimeMobile}=await import('./assistant-runtime.browser.mjs');await checkRuntimeMobile({base,owner,password});const {checkCalendarMobile}=await import('./order-calendar-browser.mjs');await checkCalendarMobile({base,owner,password,orderId,date,completedLead});}
 
 }finally{if(server&&server.exitCode===null)await new Promise(r=>{server.once('exit',r);server.kill();});await db.end();}

@@ -21,6 +21,12 @@ function ownerRelationOptions(){
  }
  return s;
 }
+function ownerLeadCorrectionField(x){
+ if(x.related_entity_type&&x.related_entity_type!=='Lead')return '';
+ const list=data?.leads||[];
+ if(x.related_entity_type==='Lead'&&!list.some(l=>l.id===x.related_entity_id))return '<p class="muted small">Связь с лидом сохранена. Для изменения выбери его через поиск ассистентом.</p>';
+ return '<label>Лид (необязательно)<select name="leadId"><option value="">Без лида</option>'+list.map(l=>'<option value="'+esc(l.id)+'" '+(l.id===x.related_entity_id?'selected':'')+'>'+esc(l.title)+'</option>').join('')+'</select></label>';
+}
 function ownerActivityPane({quick=false}={}){
  const a=ownerActivity;
  let s='<section class="card owner-activity-card"><h2>⏱ Бизнес-время владельца</h2>'+
@@ -33,6 +39,7 @@ function ownerActivityPane({quick=false}={}){
   const x=a.active;
   s+='<div class="presence-active"><strong>Сейчас: '+esc(ownerClassTitle[x.activity_class]||x.activity_class)+'</strong>'+
    (x.summary?'<p>'+esc(x.summary)+'</p>':'')+
+   (x.related_entity_type==='Lead'?'<p class="muted small">Лид: '+esc(ids('leads',x.related_entity_id)?.title||'Связанный лид')+'</p>':'')+
    '<p class="muted">Начало: '+esc(ownerLocalTime(x.start_at).replace('T',' '))+' · <strong data-owner-elapsed="'+esc(x.start_at)+'">'+esc(ownerElapsed(x.start_at))+'</strong></p>'+
    '<p class="muted small">Можно завершить после полуночи: сервер разделит время по календарным датам Еревана.</p></div>';
   s+='<form data-act="owner_activity_stop" '+(quick?'data-owner-now="endTime" ':'')+'class="grid">'+
@@ -43,7 +50,7 @@ function ownerActivityPane({quick=false}={}){
   if(!quick)s+='<details class="edit-panel"><summary>Исправить начало активного таймера</summary><form data-act="owner_activity_update" class="grid">'+
    '<input type="hidden" name="id" value="'+esc(x.id)+'"><input type="hidden" name="revision" value="'+esc(x.revision)+'">'+
    '<label>Тип<select name="activityClass" required>'+['ORGANIZATION','BUSINESS_SYSTEM'].map(t=>'<option value="'+t+'" '+(t===x.activity_class?'selected':'')+'>'+esc(ownerClassTitle[t])+'</option>').join('')+'</select></label>'+
-   editText('startTime','Начало',ownerLocalTime(x.start_at),'datetime-local','required')+
+   editText('startTime','Начало',ownerLocalTime(x.start_at),'datetime-local','required')+ownerLeadCorrectionField(x)+
    editText('summary','Что делал',x.summary||'','text','maxlength="1000"')+editText('notes','Примечание',x.notes||'','textarea','maxlength="5000"')+
    '<button type="submit" class="primary wide">Сохранить исправление</button></form></details>';
  }else{
@@ -67,7 +74,7 @@ function ownerActivityPane({quick=false}={}){
     '<label>Тип<select name="activityClass" required>'+
     ['ORGANIZATION','BUSINESS_SYSTEM'].map(t=>'<option value="'+t+'" '+(t===x.activity_class?'selected':'')+'>'+esc(ownerClassTitle[t])+'</option>').join('')+'</select></label>'+
     editText('startTime','Начало',ownerLocalTime(x.start_at),'datetime-local','required')+
-    editText('endTime','Окончание',ownerLocalTime(x.end_at),'datetime-local','required')+
+    editText('endTime','Окончание',ownerLocalTime(x.end_at),'datetime-local','required')+ownerLeadCorrectionField(x)+
     editText('summary','Что делал',x.summary||'','text','maxlength="1000"')+
     editText('notes','Примечание',x.notes||'','textarea','maxlength="5000"')+
     '<button type="submit" class="primary wide">Сохранить исправление</button></form></details>'+
@@ -75,6 +82,7 @@ function ownerActivityPane({quick=false}={}){
    return record(ownerClassTitle[x.activity_class]||x.activity_class,
      ownerLocalTime(x.start_at).replace('T',' ')+' — '+ownerLocalTime(x.end_at).replace('T',' ')+' · '+fmt(x.duration_minutes)+' мин',
      (x.summary?'<p>'+esc(x.summary)+'</p>':'')+
+     (x.related_entity_type==='Lead'?'<p class="muted small">Лид: '+esc(ids('leads',x.related_entity_id)?.title||'Связанный лид')+'</p>':'')+
      (x.notes?'<p class="muted small">'+esc(x.notes)+'</p>':'')+form);
   }).join('');
   if(a.active && a.items.some(x=>x.id===a.active.id))s+='<p class="muted small">Активная запись показана выше.</p>';
@@ -104,3 +112,35 @@ async function loadOwnerActivity(append=false,date){
 
 function ownerElapsed(iso){const mins=Math.max(0,Math.floor((Date.now()-Date.parse(iso))/60000));return Number.isFinite(mins)?Math.floor(mins/60)+' ч '+String(mins%60).padStart(2,'0')+' мин':'—';}
 if(typeof setInterval==='function')setInterval(()=>{document.querySelectorAll('[data-owner-elapsed]').forEach(x=>{x.textContent=ownerElapsed(x.dataset.ownerElapsed);});},1000);
+
+
+// Lead acquisition time is the same business timer, never a second counter.
+let leadOwnerActivityView={leadId:null,snapshot:null,loading:false,error:''};
+function leadOwnerActivityPane(lead){
+ const a=leadOwnerActivityView.leadId===lead.id?leadOwnerActivityView:null;
+ let html='<section class="card" data-lead-owner-activity><h2>⏱ Время привлечения заказа</h2><p class="muted small">Часть бизнес-времени, не выполненная работа. Сохраняется независимо от результата лида.</p>';
+ if(!a?.snapshot)return html+'<p class="muted">'+esc(a?.error||'Загружаю время лида…')+'</p></section>';
+ const x=a.snapshot,summary=x.leadSummary;
+ html+='<p><strong>'+fmt(summary.minutes)+' мин</strong> · '+fmt(summary.records)+' завершённых записей за всё время.</p>';
+ if(x.active){
+  const t=x.active;
+  if(t.related_entity_type==='Lead'&&t.related_entity_id===lead.id){
+   html+='<p>Сейчас: '+esc(t.summary||'Время лида')+' · <strong data-owner-elapsed="'+esc(t.start_at)+'">'+esc(ownerElapsed(t.start_at))+'</strong></p>'+
+    '<form data-act="owner_activity_stop" data-owner-now="endTime" class="grid"><input type="hidden" name="id" value="'+esc(t.id)+'"><input type="hidden" name="revision" value="'+esc(t.revision)+'"><input type="hidden" name="endTime" value="'+esc(ownerNow())+'"><button type="submit" class="primary wide">Стоп · сохранить время лида</button></form>';
+  }else html+='<p class="muted">Уже идёт другой бизнес-таймер. Останови его перед запуском нового.</p>';
+ }else{
+  html+='<form data-act="owner_activity_start" data-owner-now="startTime" class="grid"><input type="hidden" name="activityClass" value="ORGANIZATION"><input type="hidden" name="relation" value="'+esc('Lead|'+lead.id)+'"><input type="hidden" name="startTime" value="'+esc(ownerNow())+'"><label>Действие<select name="summary" required><option>Выезд и осмотр</option><option>Замеры</option><option>Смета и предложение</option><option>Переговоры</option><option>Другое</option></select></label><button type="submit" class="primary wide">Начать время лида</button></form>';
+ }
+ if(summary.items?.length)html+='<details><summary>Последние интервалы</summary>'+summary.items.map(t=>'<p>'+esc(ownerLocalTime(t.start_at).replace('T',' '))+' · '+esc(t.summary||'Время лида')+' · '+fmt(t.duration_minutes)+' мин</p>').join('')+'</details>';
+ return html+'</section>';
+}
+async function loadLeadOwnerActivity(leadId){
+ const requestData=data;const state={leadId,snapshot:null,loading:true,error:''};leadOwnerActivityView=state;
+ try{
+  const response=await api('/api/owner-activity?'+new URLSearchParams({leadId}));
+  if(data!==requestData||tab!=='crm'||crmDetailId!==leadId||leadOwnerActivityView!==state)return;
+  if(response?.leadSummary?.leadId!==leadId)throw Error('Время лида не подтверждено.');
+  state.snapshot=response;
+ }catch(e){state.error=e.message||'Не удалось загрузить время лида.';}
+ finally{state.loading=false;if(data===requestData&&tab==='crm'&&crmDetailId===leadId&&leadOwnerActivityView===state)render();}
+}

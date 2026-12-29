@@ -14,7 +14,7 @@ export async function runOwnerActivityCommand({parsed,config,E,write}){
  if([p.startTime,p.endTime].some(t=>t&&t>now))throw new E(400,'OWNER_ACTIVITY_FUTURE_TIME');
  // Preserve native idempotency, revision and midnight split; no archive command.
  const result=await write({...p,requestKey:parsed.requestKey}),r=result?.item;
- if(!result?.saved||!r?.id||!Number.isInteger(r.revision)||(p.id&&(r.id!==p.id||r.revision!==p.revision+1))||(p.operation==='start'&&(r.status!=='active'||r.revision!==1))||(p.operation==='stop'&&r.status!=='completed'))throw new E(503,'AI_RUNTIME_RESULT_UNKNOWN_DO_NOT_RETRY');
+ if((p.leadId!==undefined&&(p.leadId===null?(r?.related_entity_id!==null||r?.related_entity_type!==''):(r?.related_entity_id!==p.leadId||r?.related_entity_type!=='Lead')))||!result?.saved||!r?.id||!Number.isInteger(r.revision)||(p.id&&(r.id!==p.id||r.revision!==p.revision+1))||(p.operation==='start'&&(r.status!=='active'||r.revision!==1))||(p.operation==='stop'&&r.status!=='completed'))throw new E(503,'AI_RUNTIME_RESULT_UNKNOWN_DO_NOT_RETRY');
  const receipt={version:1,contract:'AI_OWNER_ACTIVITY_RUNTIME_V1',committed:true,operation:'owner_activity_update',requestId:parsed.requestId,requestKey:parsed.requestKey,activityId:r.id,revision:r.revision,action:p.operation,status:r.status,startAt:new Date(r.start_at).toISOString(),endAt:r.end_at?new Date(r.end_at).toISOString():null,durationMinutes:r.duration_minutes??null,totalDurationMinutes:result.totalDurationMinutes??r.duration_minutes??null,splitCount:result.splitCount??0,createdAt:new Date().toISOString(),release:config.release,payloadDigest:parsed.payloadDigest,keyId:config.keyId};
  return {receipt,signature:sign(null,Buffer.from(JSON.stringify(receipt)),config.privateKey).toString('base64')};
 }

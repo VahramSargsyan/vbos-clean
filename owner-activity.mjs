@@ -65,7 +65,15 @@ export async function ownerActivityRead(pool,url,{dayYerevan,safeDate,uuid,AppEr
   pool.query('SELECT min(day_date)::text AS tracking_since FROM public.mvp_owner_activities')
  ]);
  const items=today.rows.slice(0,25),last=items.at(-1),hasMore=today.rows.length>25;
- return {date,active:active.rows[0]||null,items,hasMore,
+ const leadId=url.searchParams.get('leadId');let leadSummary;
+ if(leadId!==null){
+  const id=uuid(leadId);const found=await pool.query('SELECT 1 FROM public.mvp_leads WHERE id=$1',[id]);
+  if(!found.rows.length)throw new AppError(404,'Лид не найден.');
+  const x=(await pool.query("SELECT COALESCE(sum(duration_minutes),0)::int AS minutes,count(*)::int AS records FROM public.mvp_owner_activities WHERE related_entity_type='Lead' AND related_entity_id=$1 AND status='completed'",[id])).rows[0];
+  const sessions=await pool.query(select+" WHERE related_entity_type='Lead' AND related_entity_id=$1 AND status='completed' ORDER BY start_at DESC,id DESC LIMIT 25",[id]);
+  leadSummary={leadId:id,minutes:x.minutes,records:x.records,items:sessions.rows};
+ }
+ return {date,active:active.rows[0]||null,items,hasMore,...(leadSummary?{leadSummary}:{}),
   nextCursor:hasMore&&last?Buffer.from(JSON.stringify([new Date(last.start_at).toISOString(),last.id])).toString('base64url'):null,
   totals:Object.fromEntries(classes.map(c=>[c,totals.rows.find(x=>x.activity_class===c)?.minutes||0])),
   completedCount:totals.rows.reduce((n,x)=>n+x.records,0),
@@ -81,8 +89,9 @@ export async function ownerActivityAction({pool,type,p,key,dayYerevan,safeDate,u
   v.activityClass=requiredClass(p.activityClass,AppError);
   v.summary=trim(p.summary,1000,AppError);
   v.notes=trim(p.notes,5000,AppError);
-  v.relatedEntityType=String(p.relatedEntityType||'');
-  v.relatedEntityId=p.relatedEntityId?uuid(p.relatedEntityId):null;
+  v.relatedEntityType=p.leadId!==undefined?'Lead':String(p.relatedEntityType||'');
+  v.relatedEntityId=p.leadId!==undefined?uuid(p.leadId):(p.relatedEntityId?uuid(p.relatedEntityId):null);
+  if(p.leadId!==undefined&&(p.relatedEntityType!==undefined||p.relatedEntityId!==undefined))throw new AppError(400,'Укажи только одну связь с лидом.');
  }else{
   v.id=uuid(p.id);
   v.revision=goodRevision(p.revision,AppError);
@@ -96,6 +105,7 @@ export async function ownerActivityAction({pool,type,p,key,dayYerevan,safeDate,u
    v.activityClass=requiredClass(p.activityClass,AppError);
    v.summary=trim(p.summary,1000,AppError);
    v.notes=trim(p.notes,5000,AppError);
+   if(p.leadId!==undefined)v.leadId=p.leadId===null?null:uuid(p.leadId);
   }
  }
  const digest=createHash('sha256').update(JSON.stringify({type,...v})).digest('hex');
@@ -139,15 +149,17 @@ export async function ownerActivityAction({pool,type,p,key,dayYerevan,safeDate,u
     extra={splitCount:ids.length,splitIds:ids,totalDurationMinutes:seg.reduce((n,x)=>n+x.minutes,0)};
    }else if(type==='owner_activity_update'){
     if(row.status==='archived')throw new AppError(409,'Архив нельзя изменять.');
+    const relation=v.leadId===undefined?{type:row.related_entity_type,id:row.related_entity_id}:await optionalRelation(client,v.leadId===null?'':'Lead',v.leadId,uuid,AppError);
+    if(v.leadId!==undefined&&row.related_entity_type&&!['Lead'].includes(row.related_entity_type))throw new AppError(409,'Изменение связи разрешено только для времени лида или записи без связи.');
     if(dayFor(v.startAt)!==dayFor(new Date(row.start_at).toISOString()))throw new AppError(400,'Дата начала записи не меняется при исправлении времени.');
     if(row.status==='active'){
      if(v.endAt)throw new AppError(400,'Для активного таймера используй «Стоп».');
-     await client.query("UPDATE public.mvp_owner_activities SET start_at=$2,activity_class=$3,summary=$4,notes=$5,revision=revision+1,updated_at=now() WHERE id=$1",[id,v.startAt,v.activityClass,v.summary,v.notes]);
+     await client.query("UPDATE public.mvp_owner_activities SET start_at=$2,activity_class=$3,summary=$4,notes=$5,related_entity_type=$6,related_entity_id=$7,revision=revision+1,updated_at=now() WHERE id=$1",[id,v.startAt,v.activityClass,v.summary,v.notes,relation.type,relation.id]);
     }else{
      if(!v.endAt)throw new AppError(400,'Для завершённой записи необходимо время окончания.');
      const split=boundaries(v.startAt,v.endAt,AppError);
      if(split.length!==1)throw new AppError(400,'Исправляй время каждого календарного сегмента отдельно.');
-     await client.query("UPDATE public.mvp_owner_activities SET start_at=$2,end_at=$3,duration_minutes=$4,activity_class=$5,summary=$6,notes=$7,revision=revision+1,updated_at=now() WHERE id=$1",[id,v.startAt,v.endAt,split[0].minutes,v.activityClass,v.summary,v.notes]);
+     await client.query("UPDATE public.mvp_owner_activities SET start_at=$2,end_at=$3,duration_minutes=$4,activity_class=$5,summary=$6,notes=$7,related_entity_type=$8,related_entity_id=$9,revision=revision+1,updated_at=now() WHERE id=$1",[id,v.startAt,v.endAt,split[0].minutes,v.activityClass,v.summary,v.notes,relation.type,relation.id]);
     }
    }else if(type==='owner_activity_archive'){
     if(row.status!=='completed')throw new AppError(409,'Архивировать можно только завершённую запись.');

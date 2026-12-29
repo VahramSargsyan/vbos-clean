@@ -86,7 +86,7 @@ export async function runtimeScheduleRead({req,body,config,E,pool,read}){
 // OwnerActivity read is limited to a selected date and current timer, and the same scoped owner grant.
 export async function runtimeOwnerActivityRead({req,body,config,E,pool,read}){
  serverAuth(req,config,E);
- if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['date','cursor'].includes(k))||body.date!==undefined&&typeof body.date!=='string'||body.cursor!==undefined&&typeof body.cursor!=='string')throw new E(400,'OWNER_ACTIVITY_INVALID_READ');
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['date','cursor','leadId'].includes(k))||body.date!==undefined&&typeof body.date!=='string'||body.cursor!==undefined&&typeof body.cursor!=='string'||body.leadId!==undefined&&typeof body.leadId!=='string')throw new E(400,'OWNER_ACTIVITY_INVALID_READ');
  await identity(pool,config,E);const g=(await pool.query('SELECT scopes FROM public.mvp_ai_runtime_grants WHERE revoked_at IS NULL AND expires_at>clock_timestamp()')).rows[0];
  if(!g?.scopes.includes('owner_activity'))throw new E(403,'AI_RUNTIME_GRANT_REQUIRED');
  return read(body);

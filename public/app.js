@@ -2414,8 +2414,10 @@ function openCrmLeadDetail(id,{reminder=false}={}){
  }else window.scrollTo(0,0);
  // Use the existing authorized one-Lead GET: score and history remain factual.
  if(crmSignalView.leadId!==id||!crmSignalView.signal)void loadCrmLeadSignals(id);
+ if(typeof loadLeadOwnerActivity==='function')void loadLeadOwnerActivity(id);
 }
 function backToCrmLeads(){
+ if(typeof leadOwnerActivityView!=='undefined')leadOwnerActivityView={leadId:null,snapshot:null,loading:false,error:''};
  crmDetailId=null;
  crmReminderEditorLeadId=null;
  crmQuickAction={leadId:null,context:null,kind:null};
@@ -2669,6 +2671,7 @@ function crmLeadDetails(x){
    '<span class="tag" data-status="'+esc(x.status)+'">'+esc(label[x.status]||x.status)+'</span>'+
    '<p class="muted small">'+esc(x.contact_name||'Контакт не указан')+
    (x.phone?' · '+esc(x.phone):'')+'</p><button type="button" class="primary wide" data-estimate-view="'+esc(x.id)+'">Открыть смету</button></header>'+
+  (typeof leadOwnerActivityPane==='function'?leadOwnerActivityPane(x):'')+
   '<section class="card" aria-label="Основные данные лида"><h2>Основные данные</h2>'+
    '<p class="muted small">Изменения имени, контакта и заметок сохраняются отдельно от этапа сделки и напоминания.</p>'+
    (x.status==='transferred'?'<p class="muted small">Лид передан и закрыт для редактирования.</p>':leadFields)+'</section>'+
@@ -4213,7 +4216,7 @@ async function sendAction(type,payload,form){
    await refresh();
    if(fromClientLead&&out.item?.id){
     const exact=(data?.leads||[]).some(lead=>lead.id===out.item.id);
-    if(exact){crmDetailId=out.item.id;render();}
+    if(exact){crmDetailId=out.item.id;render();if(typeof loadLeadOwnerActivity==='function')void loadLeadOwnerActivity(crmDetailId);}
     else message('Обращение сохранено. Для открытия используй поиск по ID: '+out.item.id);
    }
    if(['log_update','work_log_full_update','work_log_full_create'].includes(type)){
@@ -4238,6 +4241,7 @@ async function sendAction(type,payload,form){
    }
    if(tab==='myWork'){await loadMyWork();await loadPresence(false);await loadOwnerActivity(false);}
    if(tab==='today'&&type.startsWith('owner_activity_'))await loadOwnerActivity(false,data.today);
+   if(tab==='crm'&&crmDetailId&&type.startsWith('owner_activity_')&&typeof loadLeadOwnerActivity==='function')await loadLeadOwnerActivity(crmDetailId);
    if(['session_stop','close_work_order'].includes(type)){
     if(tab!=='myWork')await loadMyWork();
     workFlowContinuationPrompt({
@@ -4410,7 +4414,7 @@ $('#content').addEventListener('submit',async e=>{
   return;
  }
  if(f.id==='passwordForm'){
-  const o=Object.fromEntries(new FormData(f));try{await api('/api/password',o);ms1ResetSession();clientDetailId=null;objectDetailId=null;orderDetailId=null;clientReturn=null;crmClientLeadContext=null;data=null;worklogDraftSetOwner('');crmFollowupState={loaded:false,loading:false,result:null,error:''};dailyA1=null;workerBenchmarkCache={};benchmarkProposalState={loaded:false,loading:false,error:'',payload:null};schedule.loaded=false;schedule.items=[];schedule.dayFilter='all';schedule.error='';capacity={startDate:'',durationWorkingDays:3,result:null,loading:false,loaded:false,error:''};capacityWorkOrderContext=null;workOrderCapacityOpenSeq++;scheduleCapacityDraft=null;resetHourlyManual();ownerActivity.loaded=false;ownerActivity.active=null;ownerActivity.items=[];presence.loaded=false;presence.active=null;presence.items=[];myWork.snapshot=null;myWork.loaded=false;myWork.selectedOrderId='';myWork.error='';clearDrawingSession();setMenuOpen(false,{restoreFocus:false});$('#menuToggle').hidden=true;$('#loginPanel').hidden=false;$('#appPanel').hidden=true;$('#logout').hidden=true;alert('Пароль изменён. Войди с новым.');}catch(err){message(err.message,true);}return;
+  const o=Object.fromEntries(new FormData(f));try{await api('/api/password',o);ms1ResetSession();clientDetailId=null;objectDetailId=null;orderDetailId=null;clientReturn=null;crmClientLeadContext=null;data=null;worklogDraftSetOwner('');crmFollowupState={loaded:false,loading:false,result:null,error:''};dailyA1=null;workerBenchmarkCache={};benchmarkProposalState={loaded:false,loading:false,error:'',payload:null};schedule.loaded=false;schedule.items=[];schedule.dayFilter='all';schedule.error='';capacity={startDate:'',durationWorkingDays:3,result:null,loading:false,loaded:false,error:''};capacityWorkOrderContext=null;workOrderCapacityOpenSeq++;scheduleCapacityDraft=null;resetHourlyManual();ownerActivity.loaded=false;ownerActivity.active=null;ownerActivity.items=[];if(typeof leadOwnerActivityView!=='undefined')leadOwnerActivityView={leadId:null,snapshot:null,loading:false,error:''};presence.loaded=false;presence.active=null;presence.items=[];myWork.snapshot=null;myWork.loaded=false;myWork.selectedOrderId='';myWork.error='';clearDrawingSession();setMenuOpen(false,{restoreFocus:false});$('#menuToggle').hidden=true;$('#loginPanel').hidden=false;$('#appPanel').hidden=true;$('#logout').hidden=true;alert('Пароль изменён. Войди с новым.');}catch(err){message(err.message,true);}return;
  }
  if(f.id==='ms1Filters'){
   const fields=Object.fromEntries(new FormData(f));ms1.q=String(fields.q||'').trim();ms1.status=fields.status||'';ms1.category=fields.category||'';ms1.serviceId=fields.serviceId||'';await loadMs1(false);return;
@@ -4510,6 +4514,7 @@ if(f.id==='presenceFilters'){
    if(!confirm('Закрыть этот заказ Clean? Сохранятся оценка и ручная проверка. Полная оплата останется неподтверждённой.'))return;
  }
   if(['owner_activity_start','owner_activity_stop'].includes(type)&&f.dataset.ownerNow)payload[f.dataset.ownerNow]=ownerNow();
+  if(type==='owner_activity_update'&&payload.leadId==='')payload.leadId=null;
   if(type==='owner_activity_start'){
   const relation=String(payload.relation||'');delete payload.relation;
   if(relation){const separator=relation.indexOf('|');if(separator<1){message('Некорректная связь CRM.',true);return;}
@@ -5844,7 +5849,7 @@ $('#loginForm').addEventListener('submit',async e=>{
  catch(err){const el=e.target.querySelector('p');if(el)el.remove();const p=document.createElement('p');p.textContent=err.message;p.className='muted';e.target.append(p);}
  finally{btn.disabled=false;}
 });
-$('#logout').addEventListener('click',async()=>{try{await api('/api/logout',{});}finally{knowledgeResetSession();ms1ResetSession();templateReset();if(analyticsA1Panel){analyticsA1Panel.unmount();analyticsA1Panel=null;}analyticsA1State={monthKey:''};crmWonOrderClose(true);if(historicalOrdersPanel){historicalOrdersPanel.unmount();historicalOrdersPanel=null;}if(financeAuditPanel){financeAuditPanel.unmount();financeAuditPanel=null;}if(financeCorrectionPanel){financeCorrectionPanel.unmount();financeCorrectionPanel=null;}if(financeReviewPanel){financeReviewPanel.unmount();financeReviewPanel=null;}if(financeReviewAuditPanel){financeReviewAuditPanel.unmount();financeReviewAuditPanel=null;}if(financeWorkerPanel){financeWorkerPanel.unmount();financeWorkerPanel=null;}if(financeArchivePanel){financeArchivePanel.unmount();financeArchivePanel=null;}if(financeHistoryPanel){financeHistoryPanel.unmount();financeHistoryPanel=null;}if(referencePanel){referencePanel.unmount();referencePanel=null;}closePreviewSeq++;closePreviewState={id:null,loading:false,result:null,error:''};nativeCloseReceiptSeq++;nativeCloseReceipt={id:null,busy:false,result:null,error:''};tab='today';crmDetailId=null;crmReminderEditorLeadId=null;crmListScrollY=0;clientDetailId=null;objectDetailId=null;orderDetailId=null;clientReturn=null;crmInteractionState={entityType:'',entityId:'',items:[],hasMore:false,nextCursor:null,loaded:false,loading:false,error:''};crmFollowupState={loaded:false,loading:false,result:null,error:''};todayDashboard={date:'',loaded:false,loading:false,work:null,crm:null,plan:null,errors:{}};checklistModule?.reset();data=null;worklogDraftSetOwner('');dailyA1=null;workerBenchmarkCache={};benchmarkProposalState={loaded:false,loading:false,error:'',payload:null};schedule.loaded=false;schedule.items=[];schedule.dayFilter='all';schedule.error='';capacity={startDate:'',durationWorkingDays:3,result:null,loading:false,loaded:false,error:''};capacityWorkOrderContext=null;workOrderCapacityOpenSeq++;scheduleCapacityDraft=null;resetHourlyManual();ownerActivity.loaded=false;ownerActivity.active=null;ownerActivity.items=[];presence.loaded=false;presence.active=null;presence.items=[];myWork.snapshot=null;myWork.loaded=false;myWork.selectedOrderId='';myWork.error='';clearDrawingSession();setMenuOpen(false,{restoreFocus:false});$('#menuToggle').hidden=true;$('#loginPanel').hidden=false;$('#appPanel').hidden=true;$('#logout').hidden=true;}});
+$('#logout').addEventListener('click',async()=>{try{await api('/api/logout',{});}finally{knowledgeResetSession();ms1ResetSession();templateReset();if(analyticsA1Panel){analyticsA1Panel.unmount();analyticsA1Panel=null;}analyticsA1State={monthKey:''};crmWonOrderClose(true);if(historicalOrdersPanel){historicalOrdersPanel.unmount();historicalOrdersPanel=null;}if(financeAuditPanel){financeAuditPanel.unmount();financeAuditPanel=null;}if(financeCorrectionPanel){financeCorrectionPanel.unmount();financeCorrectionPanel=null;}if(financeReviewPanel){financeReviewPanel.unmount();financeReviewPanel=null;}if(financeReviewAuditPanel){financeReviewAuditPanel.unmount();financeReviewAuditPanel=null;}if(financeWorkerPanel){financeWorkerPanel.unmount();financeWorkerPanel=null;}if(financeArchivePanel){financeArchivePanel.unmount();financeArchivePanel=null;}if(financeHistoryPanel){financeHistoryPanel.unmount();financeHistoryPanel=null;}if(referencePanel){referencePanel.unmount();referencePanel=null;}closePreviewSeq++;closePreviewState={id:null,loading:false,result:null,error:''};nativeCloseReceiptSeq++;nativeCloseReceipt={id:null,busy:false,result:null,error:''};tab='today';crmDetailId=null;crmReminderEditorLeadId=null;crmListScrollY=0;clientDetailId=null;objectDetailId=null;orderDetailId=null;clientReturn=null;crmInteractionState={entityType:'',entityId:'',items:[],hasMore:false,nextCursor:null,loaded:false,loading:false,error:''};crmFollowupState={loaded:false,loading:false,result:null,error:''};todayDashboard={date:'',loaded:false,loading:false,work:null,crm:null,plan:null,errors:{}};checklistModule?.reset();data=null;worklogDraftSetOwner('');dailyA1=null;workerBenchmarkCache={};benchmarkProposalState={loaded:false,loading:false,error:'',payload:null};schedule.loaded=false;schedule.items=[];schedule.dayFilter='all';schedule.error='';capacity={startDate:'',durationWorkingDays:3,result:null,loading:false,loaded:false,error:''};capacityWorkOrderContext=null;workOrderCapacityOpenSeq++;scheduleCapacityDraft=null;resetHourlyManual();ownerActivity.loaded=false;ownerActivity.active=null;ownerActivity.items=[];if(typeof leadOwnerActivityView!=='undefined')leadOwnerActivityView={leadId:null,snapshot:null,loading:false,error:''};presence.loaded=false;presence.active=null;presence.items=[];myWork.snapshot=null;myWork.loaded=false;myWork.selectedOrderId='';myWork.error='';clearDrawingSession();setMenuOpen(false,{restoreFocus:false});$('#menuToggle').hidden=true;$('#loginPanel').hidden=false;$('#appPanel').hidden=true;$('#logout').hidden=true;}});
 $('#setupForm').addEventListener('submit',async e=>{
  e.preventDefault();const f=e.target,btn=f.querySelector('button');if(!f.reportValidity())return;
  if(f.elements.password.value!==f.elements.confirmPassword.value){message('Пароли не совпадают.',true);return;}

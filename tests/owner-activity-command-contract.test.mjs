@@ -8,3 +8,13 @@ test('owner activity supports now start, now stop and explicit update only',()=>
 test('archive, extra fields, invalid local date, guessed or missing revision blocked',()=>{
  for(const value of [{operation:'archive',id,revision:1},{operation:'stop',id},{operation:'start',activityClass:'ORGANIZATION',startTime:'2026-02-30T09:00'},{operation:'start',activityClass:'ORGANIZATION',orderId:id},{operation:'update',id,revision:1,activityClass:'ORGANIZATION',startTime:'2026-12-29T09:00'}])assert.throws(()=>normalizeOwnerActivityCommand(value));
 });
+
+test('lead linkage is explicit, canonical and limited to start/update',()=>{
+ assert.equal(normalizeOwnerActivityCommand({operation:'start',activityClass:'ORGANIZATION',leadId:id,summary:'Осмотр'}).leadId,id);
+ const correction={operation:'update',id,revision:2,activityClass:'ORGANIZATION',summary:'Замеры',notes:'',startTime:'2026-12-29T09:00'};
+ assert.equal(normalizeOwnerActivityCommand({...correction,leadId:null}).leadId,null);
+ assert.equal(normalizeOwnerActivityCommand({...correction,leadId:id}).leadId,id);
+ assert.throws(()=>normalizeOwnerActivityCommand({operation:'stop',id,revision:1,leadId:id}));
+ assert.throws(()=>normalizeOwnerActivityCommand({operation:'start',activityClass:'ORGANIZATION',leadId:'guessed'}));
+ assert.throws(()=>normalizeOwnerActivityCommand({operation:'start',activityClass:'ORGANIZATION',leadId:null}));
+});

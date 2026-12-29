@@ -615,7 +615,7 @@ async function handler(req,res){
    if(req.method!=='POST')throw new AppError(405,'AI_RUNTIME_POST_ONLY');
    const body=await readBody(req,30000);
    if(pathname.endsWith('/owner-activity-read'))return json(res,200,await runtimeOwnerActivityRead({req,body,config,E:AppError,pool,read:async p=>{
-    const u=new URL('http://localhost');for(const k of ['date','cursor'])if(p[k]!==undefined)u.searchParams.set(k,p[k]);
+    const u=new URL('http://localhost');for(const k of ['date','cursor','leadId'])if(p[k]!==undefined)u.searchParams.set(k,p[k]);
     return ownerActivityRead(pool,u,{dayYerevan,safeDate,uuid,AppError});
    }}));
    if(pathname.endsWith('/schedule-read'))return json(res,200,await runtimeScheduleRead({req,body,config,E:AppError,pool,read:async p=>{

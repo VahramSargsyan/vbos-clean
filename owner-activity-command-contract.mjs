@@ -9,12 +9,13 @@ const timestamp=(v,E)=>{if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2
 export const ownerNowLocal=()=>new Date(Date.now()+14400000).toISOString().slice(0,16);
 export function normalizeOwnerActivityCommand(p,E=Error){
  if(!p||typeof p!=='object'||Array.isArray(p)||!['start','stop','update'].includes(p.operation))fail(E);
- const allow={start:['activityClass','summary','notes','startTime'],stop:['id','revision','endTime','summary','notes'],update:['id','revision','activityClass','summary','notes','startTime','endTime']}[p.operation];
+ const allow={start:['activityClass','summary','notes','startTime','leadId'],stop:['id','revision','endTime','summary','notes'],update:['id','revision','activityClass','summary','notes','startTime','endTime','leadId']}[p.operation];
  if(Object.keys(p).some(k=>!['operation',...allow].includes(k)))fail(E);
  const out={operation:p.operation};
  if(p.operation==='start'){
   out.activityClass=cls(p.activityClass,E);out.summary=txt(p.summary??'',1000,E);out.notes=txt(p.notes??'',5000,E);
   if(p.startTime!==undefined)out.startTime=timestamp(p.startTime,E);
+  if(p.leadId!==undefined)out.leadId=id(p.leadId,E);
  }else{
   out.id=id(p.id,E);out.revision=rev(p.revision,E);
   if(p.operation==='stop'){
@@ -24,6 +25,7 @@ export function normalizeOwnerActivityCommand(p,E=Error){
   }else{
    out.activityClass=cls(p.activityClass,E);out.summary=txt(p.summary,1000,E);out.notes=txt(p.notes,5000,E);out.startTime=timestamp(p.startTime,E);
    if(p.endTime!==undefined&&p.endTime!==null)out.endTime=timestamp(p.endTime,E);
+   if(p.leadId!==undefined)out.leadId=p.leadId===null?null:id(p.leadId,E);
   }
  }
  return out;
