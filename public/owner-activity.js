@@ -21,11 +21,11 @@ function ownerRelationOptions(){
  }
  return s;
 }
-function ownerActivityPane(){
+function ownerActivityPane({quick=false}={}){
  const a=ownerActivity;
  let s='<section class="card owner-activity-card"><h2>⏱ Бизнес-время владельца</h2>'+
   '<p class="muted small">Организация или развитие компании. Этот таймер не отмечает присутствие на объекте и не добавляет выполненные работы.</p>';
- if(!a.loaded)return s+'<p class="muted">Загружаю бизнес-время из PostgreSQL.</p></section>';
+ if(!a.loaded||quick&&a.date!==data.today)return s+'<p class="muted">Загружаю бизнес-время из PostgreSQL.</p></section>';
  s+='<div class="summary"><div class="card"><span>Организация · завершено</span><strong>'+fmt(a.totals?.ORGANIZATION||0)+' мин</strong></div>'+
     '<div class="card"><span>Компания / система · завершено</span><strong>'+fmt(a.totals?.BUSINESS_SYSTEM||0)+' мин</strong></div></div>'+
     '<p class="muted small">Сумма записанных минут за '+esc(a.date)+'. Пересечения с WorkLog или присутствием здесь не вычитаются.</p>';
@@ -33,24 +33,30 @@ function ownerActivityPane(){
   const x=a.active;
   s+='<div class="presence-active"><strong>Сейчас: '+esc(ownerClassTitle[x.activity_class]||x.activity_class)+'</strong>'+
    (x.summary?'<p>'+esc(x.summary)+'</p>':'')+
-   '<p class="muted">Начало: '+esc(ownerLocalTime(x.start_at).replace('T',' '))+'</p>'+
+   '<p class="muted">Начало: '+esc(ownerLocalTime(x.start_at).replace('T',' '))+' · <strong data-owner-elapsed="'+esc(x.start_at)+'">'+esc(ownerElapsed(x.start_at))+'</strong></p>'+
    '<p class="muted small">Можно завершить после полуночи: сервер разделит время по календарным датам Еревана.</p></div>';
-  s+='<form data-act="owner_activity_stop" class="grid">'+
+  s+='<form data-act="owner_activity_stop" '+(quick?'data-owner-now="endTime" ':'')+'class="grid">'+
    '<input type="hidden" name="id" value="'+esc(x.id)+'"><input type="hidden" name="revision" value="'+esc(x.revision)+'">'+
-   editText('endTime','Время окончания',ownerNow(),'datetime-local','required')+
-   editText('summary','Чем занимался',x.summary||'','text','maxlength="1000"')+
-   editText('notes','Примечание',x.notes||'','textarea','maxlength="5000"')+
+   (quick?'<input type="hidden" name="endTime" value="'+esc(ownerNow())+'">':editText('endTime','Время окончания',ownerNow(),'datetime-local','required'))+
+   (quick?'':editText('summary','Чем занимался',x.summary||'','text','maxlength="1000"')+editText('notes','Примечание',x.notes||'','textarea','maxlength="5000"'))+
    '<button type="submit" class="primary wide">Стоп · сохранить бизнес-время</button></form>';
+  if(!quick)s+='<details class="edit-panel"><summary>Исправить начало активного таймера</summary><form data-act="owner_activity_update" class="grid">'+
+   '<input type="hidden" name="id" value="'+esc(x.id)+'"><input type="hidden" name="revision" value="'+esc(x.revision)+'">'+
+   '<label>Тип<select name="activityClass" required>'+['ORGANIZATION','BUSINESS_SYSTEM'].map(t=>'<option value="'+t+'" '+(t===x.activity_class?'selected':'')+'>'+esc(ownerClassTitle[t])+'</option>').join('')+'</select></label>'+
+   editText('startTime','Начало',ownerLocalTime(x.start_at),'datetime-local','required')+
+   editText('summary','Что делал',x.summary||'','text','maxlength="1000"')+editText('notes','Примечание',x.notes||'','textarea','maxlength="5000"')+
+   '<button type="submit" class="primary wide">Сохранить исправление</button></form></details>';
  }else{
-  s+='<details class="edit-panel"><summary>+ Начать бизнес-время</summary><form data-act="owner_activity_start" class="grid">'+
+  s+=(quick?'':'<details class="edit-panel"><summary>+ Начать бизнес-время</summary>')+'<form data-act="owner_activity_start" '+(quick?'data-owner-now="startTime" ':'')+'class="grid">'+
    '<label>Тип<select name="activityClass" required><option value="ORGANIZATION">Организация</option><option value="BUSINESS_SYSTEM">Компания / система</option></select></label>'+
-   editText('startTime','Начало',ownerNow(),'datetime-local','required')+
+   (quick?'<input type="hidden" name="startTime" value="'+esc(ownerNow())+'">':editText('startTime','Начало',ownerNow(),'datetime-local','required'))+
    editText('summary','Чем занимаюсь','','text','maxlength="1000"')+
-   '<label>Связь с CRM / объектом / заказом (необязательно)<select name="relation">'+ownerRelationOptions()+'</select></label>'+
-   editText('notes','Примечание','','textarea','maxlength="5000"')+
-   '<button type="submit" class="primary wide">Начать отсчёт</button></form></details>';
+   (quick?'':'<label>Связь с CRM / объектом / заказом (необязательно)<select name="relation">'+ownerRelationOptions()+'</select></label>')+
+   (quick?'':editText('notes','Примечание','','textarea','maxlength="5000"'))+
+   '<button type="submit" class="primary wide">Начать отсчёт</button></form>'+(quick?'':'</details>');
  }
- s+='</section><section class="card"><h2>История бизнес-времени</h2>'+
+ if(quick)return s+'<button type="button" class="compact" data-today-route="myWork" data-today-intent="ownerActivity">История и исправления</button></section>';
+ s+='</section><details class="card" open><summary>История бизнес-времени и исправления</summary>'+
   '<form id="ownerActivityFilters" class="grid">'+editText('date','Дата',a.date||data.today,'date','required')+
   '<button type="submit" class="wide-button">Показать дату</button></form>';
  if(!a.items.length)s+='<p class="muted">За эту дату записей нет.</p>';
@@ -74,22 +80,27 @@ function ownerActivityPane(){
   if(a.active && a.items.some(x=>x.id===a.active.id))s+='<p class="muted small">Активная запись показана выше.</p>';
  }
  if(a.hasMore)s+='<button type="button" class="wide-button" data-owner-more>Показать ещё 25</button>';
- s+='<p class="muted small">История до начала учёта ('+esc(a.trackingSince||'ещё нет записей')+') не означает нулевую занятость.</p></section>';
+ s+='<p class="muted small">История до начала учёта ('+esc(a.trackingSince||'ещё нет записей')+') не означает нулевую занятость.</p></details>';
  return s;
 }
 async function loadOwnerActivity(append=false,date){
  if(ownerActivity.loading)return;
  ownerActivity.loading=true;
+ const requestData=data;
  try{
   const params=new URLSearchParams({date:date||ownerActivity.date||data.today});
   if(append&&ownerActivity.nextCursor)params.set('cursor',ownerActivity.nextCursor);
   const response=await api('/api/owner-activity?'+params.toString());
+  if(!data||data!==requestData||response?.date!==params.get('date')||!Array.isArray(response.items))return;
   ownerActivity.date=response.date;ownerActivity.active=response.active;
   ownerActivity.items=append?ownerActivity.items.concat(response.items):response.items;
   ownerActivity.hasMore=response.hasMore;ownerActivity.nextCursor=response.nextCursor;
   ownerActivity.totals=response.totals;ownerActivity.trackingSince=response.trackingSince;
   ownerActivity.loaded=true;
-  if(tab==='myWork')render();
+  if(tab==='myWork'||tab==='today')render();
  }catch(e){message(e.message,true);}
  finally{ownerActivity.loading=false;}
 }
+
+function ownerElapsed(iso){const mins=Math.max(0,Math.floor((Date.now()-Date.parse(iso))/60000));return Number.isFinite(mins)?Math.floor(mins/60)+' ч '+String(mins%60).padStart(2,'0')+' мин':'—';}
+if(typeof setInterval==='function')setInterval(()=>{document.querySelectorAll('[data-owner-elapsed]').forEach(x=>{x.textContent=ownerElapsed(x.dataset.ownerElapsed);});},1000);

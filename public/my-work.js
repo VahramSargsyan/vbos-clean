@@ -7,6 +7,7 @@ function myWorkView(){
  const w=myWork.snapshot;
  let s='<h1>Сегодняшняя работа</h1><p class="muted small">Мой день, текущий заказ и выполненные работы. Подробная запись открывается в отдельном окне, как в старом VBOS.</p>'+
   '<button type="button" class="compact" data-work-reload>Обновить данные</button>';
+ s+='<div id="ownerActivitySection">'+ownerActivityPane()+'</div>';
  if(!w)return s+'<section class="card"><p class="muted">'+esc(myWork.error||'Загружаю текущую работу…')+'</p></section>';
  const day=w.day,live=w.currentSession,today=w.today,order=(data?.archivedLegacyOrderIds||[]).includes(w.contextOrder?.id)?null:w.contextOrder,visit=w.currentPresence;
  const choices=new Map();
@@ -140,7 +141,7 @@ function myWorkView(){
 
  s+='<details class="card"><summary>A1 — подробности и исправления</summary>'+a1Card()+'</details>';
  s+='<details class="card"><summary>Дополнительно: посещения и исправления</summary>'+presencePane(true)+'</details>';
- s+='<details class="card"><summary>Дополнительно: бизнес-время владельца</summary>'+ownerActivityPane()+'</details>';
+
  s+='<details class="card"><summary>Интервалы и рабочие дни</summary>'+
   (!w.todaySessions.length?'<p class="muted">Сегодня интервалов не было.</p>':
    w.todaySessions.map(x=>record(x.order_title||'Без заказа',when(x.started_at)+' — '+(x.ended_at?when(x.ended_at):'идёт'),

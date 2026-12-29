@@ -34,6 +34,7 @@ function todayDashboardView(){
   '<div class="today-quick-actions">'+todayRouteButton('crm','+ Новый лид','data-today-intent="newLead"')+
   todayRouteButton('myWork','Моя работа')+todayRouteButton('schedule','План')+
   todayRouteButton('finance','Деньги')+todayRouteButton('analytics','Месячный отчёт TXT')+'</div>';
+ s+=ownerActivityPane({quick:true});
  s+=a1Card();
  s+='<section class="card"><div class="row"><h2>Требует внимания</h2>'+todayRouteButton('crm','Открыть CRM')+'</div>';
  if(!crm)s+=todayStatusError('crm');
@@ -104,6 +105,7 @@ async function loadTodayDashboard(){
   ['plan','/api/schedule?viewMode=week&anchorDate='+encodeURIComponent(day)]
  ];
  const results=await Promise.allSettled(sources.map(x=>api(x[1])));
+ if(data?.today===day)await loadOwnerActivity(false,day);
  // Do not render data from a past login/day after logout or midnight refresh.
  if(todayDashboard!==view||!data||data.today!==day){view.loading=false;return;}
  for(let i=0;i<sources.length;i++){

@@ -4237,6 +4237,7 @@ async function sendAction(type,payload,form){
     message('✓ Заказ создан и связан с лидом, клиентом и объектом.');
    }
    if(tab==='myWork'){await loadMyWork();await loadPresence(false);await loadOwnerActivity(false);}
+   if(tab==='today'&&type.startsWith('owner_activity_'))await loadOwnerActivity(false,data.today);
    if(['session_stop','close_work_order'].includes(type)){
     if(tab!=='myWork')await loadMyWork();
     workFlowContinuationPrompt({
@@ -4508,6 +4509,7 @@ if(f.id==='presenceFilters'){
    }
    if(!confirm('Закрыть этот заказ Clean? Сохранятся оценка и ручная проверка. Полная оплата останется неподтверждённой.'))return;
  }
+  if(['owner_activity_start','owner_activity_stop'].includes(type)&&f.dataset.ownerNow)payload[f.dataset.ownerNow]=ownerNow();
   if(type==='owner_activity_start'){
   const relation=String(payload.relation||'');delete payload.relation;
   if(relation){const separator=relation.indexOf('|');if(separator<1){message('Некорректная связь CRM.',true);return;}

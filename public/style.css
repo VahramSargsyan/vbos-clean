@@ -277,6 +277,7 @@ html[data-theme] .client-hub .client-detail-card .summary strong{font-size:20px}
 /* V9A manual ScheduleItems — responsive week/month calendar */
 .schedule-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
 .schedule-toolbar button{min-height:44px;min-width:52px}
+.schedule-progress-summary{border:1px solid var(--border,#d3dde7);border-radius:8px;padding:8px;margin:8px 0;overflow-wrap:anywhere}.schedule-progress-summary p{margin:4px 0}.schedule-progress-summary details{font-size:.85rem}
 .schedule-period-heading{font-size:1.2rem;font-weight:700;text-transform:capitalize;margin:4px 0 8px}
 .schedule-period-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
 .schedule-period-controls{display:grid;grid-template-columns:36px minmax(0,1fr) minmax(0,1fr) 36px;gap:4px;min-width:0}

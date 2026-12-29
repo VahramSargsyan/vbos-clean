@@ -135,18 +135,20 @@ const originalFetch=sandbox.fetch,requested=[];
 sandbox.fetch=async url=>{
  requested.push(url);
  const payload=url.startsWith('/api/my-work')?dashFixture.work:
-  url.startsWith('/api/crm/followups')?dashFixture.crm:dashFixture.plan;
+  url.startsWith('/api/crm/followups')?dashFixture.crm:url.startsWith('/api/owner-activity')?{date:today,active:null,items:[],totals:{ORGANIZATION:0,BUSINESS_SYSTEM:0}}:dashFixture.plan;
  return {ok:true,json:async()=>payload};
 };
 await vm.runInContext('loadTodayDashboard()',sandbox);
-assert.equal(requested.length,3,'read only existing authenticated source APIs');
+assert.equal(requested.length,4,'read only existing authenticated source APIs plus owner timer');
+assert.ok(requested.some(x=>x==='/api/owner-activity?date='+today));
+assert.match(show(),/data-owner-now="startTime"/);
 assert.ok(requested.some(x=>x==='/api/my-work'));
 assert.ok(requested.some(x=>x==='/api/crm/followups?limit=6'));
 assert.ok(requested.some(x=>x.includes('viewMode=week')&&x.includes('anchorDate=2026-11-03')));
 assert.equal(vm.runInContext('todayDashboard.loaded',sandbox),true);
 assert.equal(vm.runInContext('todayDashboard.work.todayTotals.logCount',sandbox),7);
 sandbox.fetch=originalFetch;
-console.log('TODAY_V1_THREE_CANONICAL_READ_ONLY_ENDPOINTS_LOAD_PASS');
+console.log('TODAY_FOUR_CANONICAL_READ_ONLY_ENDPOINTS_LOAD_PASS');
 // Reuse the existing Analytics screen; navigating must not start a second export.
 vm.runInContext('tab="today"',sandbox);
 await element('#content').events.click({target:{closest:sel=>sel==='button[data-today-route]'?{dataset:{todayRoute:'analytics'}}:null}});

@@ -12,6 +12,33 @@ function scheduleDaySummary(items,day){
  }
  return counts;
 }
+function scheduleProgressEntry(progress,date){
+ if(!progress||progress.version!=='SCHEDULE_PROGRESS_V1'||progress.periodStart!==schedule.periodStart||progress.periodEnd!==schedule.periodEnd)return null;
+ const item=date?progress.days?.[date]:progress.total;
+ if(!item)return null;
+ for(const k of ['completed','pending','overdue','recorded','upcoming','cancelled','reminders','moves','due'])
+  if(!Number.isInteger(item[k])||item[k]<0)return null;
+ if(item.due!==item.completed+item.pending+item.overdue+item.recorded||
+  item.rate!==(item.due?Math.round((item.completed+item.recorded)*100/item.due):null))return null;
+ return item;
+}
+function scheduleProgressView(progress,date,month=false){
+ const item=scheduleProgressEntry(progress,date);if(!item)return '';
+ const label=date?'Выполнение за день':month?'Выполнение за месяц':'Выполнение за неделю';
+ const rate=item.rate===null?'—':item.rate+'%';
+ return '<div class="schedule-progress-summary" role="status"><strong>'+esc(label)+': '+esc(rate)+'</strong>'+
+  '<span class="small"> · вып. '+fmt(item.completed+item.recorded)+' из '+fmt(item.due)+' по сроку</span>'+
+  '<p class="muted small">'+[
+    item.pending?fmt(item.pending)+' ожидают сегодня':'',
+    item.overdue?fmt(item.overdue)+' просрочено':'',
+    item.recorded?fmt(item.recorded)+' выездов подтверждено по факту':'',
+    item.upcoming?fmt(item.upcoming)+' впереди':'',
+    fmt(item.cancelled)+' отменено',fmt(item.moves)+' переносов',
+    item.reminders?fmt(item.reminders)+' напоминаний CRM отдельно':''
+  ].filter(Boolean).join(' · ')+'</p>'+
+  (!date?'<details><summary>Как считается</summary><p class="muted small">Выполненные пункты / пункты со сроком сегодня и ранее. Будущие, отменённые и архивные пункты не считаются невыполненными. Учитывается начало плана; запись WorkLog по заказу и дате подтверждает состоявшийся выезд, но не завершение заказа или объёма. Переносы считаются по подтверждённому журналу календаря от прежней даты; старые изменения и автоматические зеркала без записи истории не подсчитаны. Напоминания CRM не имеют статуса выполнения и показаны отдельно.</p></details>':'')+
+  '</div>';
+}
 function scheduleFilterEntries(items,kind){
  return kind==='all'?items:items.filter(x=>x.status===kind);
 }
@@ -214,6 +241,7 @@ function scheduleView(){
   '<p class="muted">Загружаю расписание из PostgreSQL.</p>')+'</section>';
  s+='<p class="muted small">Период: '+esc(p.periodStart)+' — '+esc(p.periodEnd)+' · пунктов: '+fmt(p.total)+
    (p.hasMore?' · загружено '+fmt(p.items.length)+' (не все)':'')+'</p>';
+ s+=scheduleProgressView(p.progress,null,month);
  if(p.error)s+='<p role="alert" class="muted schedule-load-error">Не удалось загрузить следующую страницу: '+esc(p.error)+'</p>';
  const days=[];let day=p.periodStart;while(day<=p.periodEnd){days.push(day);day=scheduleShiftDay(day,1);}
  const count=new Map();for(const item of p.items)count.set(item.schedule_date,(count.get(item.schedule_date)||0)+1);
@@ -254,6 +282,7 @@ function scheduleView(){
   esc(focused.slice(8,10)+'.'+focused.slice(5,7))+'</button>';
  const chosen=p.items.filter(x=>x.schedule_date===focused);
  const totals=scheduleDaySummary(chosen,focused),filter=scheduleDayFilters.some(([id])=>id===p.dayFilter)?p.dayFilter:'all';
+ s+=scheduleProgressView(p.progress,focused);
  s+=hourlyDayView(focused);
  s+='<p class="muted small">'+(p.hasMore?'По загруженной части плана: ':'За выбранный день: ')+
   fmt(chosen.length)+' '+schedulePointWord(chosen.length)+' · '+fmt(totals.planned)+' к выполнению · '+
@@ -280,7 +309,7 @@ async function loadSchedule(append=false){
  const loadingMore=append&&schedule.loaded&&schedule.hasMore&&schedule.nextCursor;
  const requestedMode=schedule.viewMode,requestedAnchor=schedule.anchorDate||data.today;
  schedule.loading=true;schedule.error='';
- if(!loadingMore){invalidateCapacity();invalidateHourlySchedule();resetHourlyManual();resetScheduleOverlap();schedule.loaded=false;schedule.items=[];schedule.hasMore=false;schedule.nextCursor=null;schedule.calendarDayPolicy=null;}
+ if(!loadingMore){invalidateCapacity();invalidateHourlySchedule();resetHourlyManual();resetScheduleOverlap();schedule.loaded=false;schedule.items=[];schedule.hasMore=false;schedule.nextCursor=null;schedule.calendarDayPolicy=null;schedule.progress=null;}
  if(tab==='schedule')render();
  try{
   const params=new URLSearchParams({viewMode:requestedMode,anchorDate:requestedAnchor});
@@ -291,6 +320,7 @@ async function loadSchedule(append=false){
    typeof result.hasMore!=='boolean')throw Error('Ответ календаря не прошёл проверку источника.');
   schedule.anchorDate=result.anchorDate;schedule.periodStart=result.periodStart;schedule.periodEnd=result.periodEnd;
   schedule.calendarDayPolicy=result.calendarDayPolicy||null;
+  schedule.progress=result.progress||null;
   schedule.items=loadingMore?schedule.items.concat(result.items):result.items;
   schedule.total=result.total;schedule.hasMore=result.hasMore;schedule.nextCursor=result.nextCursor;
   if(result.hasMore&&!result.nextCursor)throw Error('Отсутствует указатель следующей страницы.');

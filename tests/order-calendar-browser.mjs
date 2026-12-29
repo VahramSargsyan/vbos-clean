@@ -21,6 +21,10 @@ export async function checkCalendarMobile({base,owner,password,orderId,date,comp
   const anchor=p.locator('#scheduleAnchor');await anchor.locator('input[name="anchorDate"]').fill('2026-12-29');await anchor.locator('button[type="submit"]').click();
   await p.locator('[data-schedule-day="2026-12-01"]').waitFor();
   assert.match(await p.locator('.schedule-period-heading').innerText(),/декабрь 2026/i);
+  const progress=p.locator('.schedule-progress-summary');await progress.first().waitFor();assert.equal(await progress.count(),2);assert.match(await progress.first().innerText(),/Выполнение за месяц/);assert.match(await progress.last().innerText(),/Выполнение за день/);
+  assert.match(await progress.first().innerText(),/отменено.*переносов/);
+  assert.ok(await progress.first().evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  console.log('CALENDAR_PROGRESS_MOBILE_'+width+'_MONTH_DAY_LAYOUT_PASS');
   await toolbar.getByRole('button',{name:'Следующий месяц'}).click();await p.locator('[data-schedule-day="2027-01-04"]').waitFor();assert.match(await p.locator('.schedule-period-heading').innerText(),/январь 2027/i);
   await toolbar.getByRole('button',{name:'Предыдущий месяц'}).click();await p.locator('[data-schedule-day="2026-12-01"]').waitFor();
   await toolbar.locator('[data-schedule-mode="week"]').click();await p.locator('[data-schedule-day]').first().waitFor();assert.equal(await toolbar.locator('[data-schedule-mode="week"]').getAttribute('aria-pressed'),'true');

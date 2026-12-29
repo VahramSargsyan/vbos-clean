@@ -13,7 +13,7 @@ import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction} from './crm-client-duplicates.mjs';
-import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup,runtimeScheduleRead} from './assistant-runtime.mjs';
+import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup,runtimeScheduleRead,runtimeOwnerActivityRead} from './assistant-runtime.mjs';
 import {assistantCrmRoutes,runCrmCreate} from './assistant-crm-create-pilot.mjs';
 import {assistantClientPath,pilotPermit,authorizePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
 import {assistantWorkLogPath,workLogPilotPermit,authorizeWorkLogPilot,runWorkLogPilot} from './assistant-worklog-pilot.mjs';
@@ -48,6 +48,8 @@ import {dailyA1Read,dailyA1Action} from './daily-a1.mjs';
 import {objectPresenceRead,objectPresenceAction} from './object-presence.mjs';
 import {ownerActivityRead,ownerActivityAction} from './owner-activity.mjs';
 import {scheduleRead,scheduleAction} from './schedule.mjs';
+import {manualScheduleSave} from './assistant-manual-schedule.mjs';
+import {isManualScheduleOperation} from './manual-calendar-command-contract.mjs';
 import {scheduleHourlyRead,scheduleHourlyNextSourceRead} from './schedule-hourly.mjs';
 import {scheduleConflictSourceRead} from './schedule-conflicts.mjs';
 import {capacityRead} from './capacity.mjs';
@@ -607,24 +609,28 @@ async function handler(req,res){
    if(req.method!=='GET'||!sessionValid(req))throw new AppError(401,'Войди в приложение.');
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./public/assistant-access.html',import.meta.url)));return;
   }
-  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'){
+  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'||pathname==='/api/assistant/runtime/owner-activity-read'){
    const config=runtimeConfig(process.env);
    if(!config)throw new AppError(404,'AI_RUNTIME_DISABLED');
    if(req.method!=='POST')throw new AppError(405,'AI_RUNTIME_POST_ONLY');
    const body=await readBody(req,30000);
+   if(pathname.endsWith('/owner-activity-read'))return json(res,200,await runtimeOwnerActivityRead({req,body,config,E:AppError,pool,read:async p=>{
+    const u=new URL('http://localhost');for(const k of ['date','cursor'])if(p[k]!==undefined)u.searchParams.set(k,p[k]);
+    return ownerActivityRead(pool,u,{dayYerevan,safeDate,uuid,AppError});
+   }}));
    if(pathname.endsWith('/schedule-read'))return json(res,200,await runtimeScheduleRead({req,body,config,E:AppError,pool,read:async p=>{
     if(p.operation==='order')return orderCalendarRead({pool,orderId:p.orderId,uuid,dayYerevan,AppError});
     const u=new URL('http://localhost');if(p.operation==='calendar'){
      for(const k of ['viewMode','anchorDate','cursor'])if(p[k]!==undefined)u.searchParams.set(k,p[k]);
      const result=await scheduleRead(pool,u,{dayYerevan,safeDate,uuid,AppError});
-     return {...result,items:result.items.map(({id,revision,source_kind,status,schedule_date,start_at,end_at,order_id,item_type,title,work_recorded})=>({id,revision,source_kind,status,schedule_date,start_at,end_at,order_id,item_type,title,work_recorded}))};
+     return {...result,items:result.items.map(({id,revision,source_kind,status,schedule_date,start_at,end_at,order_id,lead_id,linked_lead_id,item_type,title,work_recorded})=>({id,revision,source_kind,status,schedule_date,start_at,end_at,order_id,lead_id,linked_lead_id,item_type,title,work_recorded}))};
     }
     for(const k of ['startDate','durationWorkingDays'])if(p[k]!==undefined)u.searchParams.set(k,p[k]);return capacityRead(pool,u,{dayYerevan,safeDate,AppError});
    }}));
    if(pathname.endsWith('/lookup'))return json(res,200,await runtimeLookup({req,body,config,E:AppError,pool}));
    if(pathname.endsWith('/receipt'))return json(res,200,await runtimeReceipt({req,body,config,E:AppError,pool}));
    const scope=runtimePaths[pathname];
-   return json(res,200,await runtimeCommand({req,scope,body,config,E:AppError,pool,write:(s,p)=>s==='schedule'?orderCalendarSave({pool,p,uuid,safeDate,dayYerevan,AppError}):s==='worklog'?workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true}):action(s+'_create',p)}));
+   return json(res,200,await runtimeCommand({req,scope,body,config,E:AppError,pool,write:(s,p)=>s==='owner_activity'?ownerActivityAction({pool,type:'owner_activity_'+p.operation,p,key:p.requestKey,dayYerevan,safeDate,uuid,AppError}):s==='schedule'?(isManualScheduleOperation(p.operation)?manualScheduleSave:orderCalendarSave)({pool,p,uuid,safeDate,dayYerevan,AppError}):s==='worklog'?workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true}):action(s+'_create',p)}));
   }
   if(pathname===assistantClientPath){
    const permit=pilotPermit(process.env);authorizePilotClient(req,permit,AppError);

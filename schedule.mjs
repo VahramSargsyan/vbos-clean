@@ -1,4 +1,6 @@
 import {calendarAutoVisible} from './schedule-policy.mjs';
+import {scheduleProgressRead} from './schedule-progress.mjs';
+import {scheduleNoteLeadId} from './manual-calendar-command-contract.mjs';
 /* VBOS Clean V9A: manual ScheduleItems only, source legacy ScheduleService.js. */
 import {createHash} from 'node:crypto';
 import {syncManualPlanWorkerTx} from './workers.mjs';
@@ -58,13 +60,14 @@ export async function scheduleRead(pool,url,{dayYerevan,safeDate,uuid,AppError})
    ' UNION ALL '+fromTable('mvp_schedule_order_items')+
    ' UNION ALL '+fromTable('mvp_schedule_lead_items')+
    ') AS scheduled ORDER BY start_at,id LIMIT 51';
- const [list,count]=await Promise.all([
+ const [list,count,progress]=await Promise.all([
   pool.query(sql,params),
-  pool.query("SELECT ((SELECT count(*) FROM public.mvp_schedule_items WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived')+(SELECT count(*) FROM public.mvp_schedule_order_items s WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived' AND "+calendarAutoVisible('s')+")+(SELECT count(*) FROM public.mvp_schedule_lead_items WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived'))::int AS n",[p.start,p.end])
+  pool.query("SELECT ((SELECT count(*) FROM public.mvp_schedule_items WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived')+(SELECT count(*) FROM public.mvp_schedule_order_items s WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived' AND "+calendarAutoVisible('s')+")+(SELECT count(*) FROM public.mvp_schedule_lead_items WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived'))::int AS n",[p.start,p.end]),
+  scheduleProgressRead(pool,p.start,p.end,dayYerevan())
  ]);
- const items=list.rows.slice(0,50),last=items.at(-1),hasMore=list.rows.length>50;
+ const items=list.rows.slice(0,50).map(x=>({...x,linked_lead_id:x.lead_id||(x.source_kind==='manual'&&!x.order_id?scheduleNoteLeadId(x.notes):null)})),last=items.at(-1),hasMore=list.rows.length>50;
  return {viewMode:mode,anchorDate:anchor,periodStart:p.start,periodEnd:p.end,
-  calendarDayPolicy:capacityCalendarDayPolicy(p.start,p.end),items,total:count.rows[0].n,hasMore,
+  calendarDayPolicy:capacityCalendarDayPolicy(p.start,p.end),progress,items,total:count.rows[0].n,hasMore,
   nextCursor:hasMore&&last?Buffer.from(JSON.stringify([new Date(last.start_at).toISOString(),last.id])).toString('base64url'):null,
   source:'mvp_schedule_items+mvp_schedule_order_items+mvp_schedule_lead_items',sourceKind:'manual+work_order+crm',autoWorkOrderSync:'ENABLED',autoCrmSync:'ENABLED',workerAssignment:'NOT_IMPLEMENTED'};
 }
@@ -133,6 +136,11 @@ export async function scheduleAction({pool,type,p,key,uuid,safeDate,AppError,tra
   if(type==='schedule_save')await syncManualPlanWorkerTx(client,savedId,p.workerId,uuid,AppError);
   const item=(await client.query('SELECT '+COLUMNS+JOINS+' WHERE s.id=$1',[savedId])).rows[0];
   const result={saved:true,item};
+  // Persist exact move evidence inside the existing idempotent receipt (no schema change).
+  if(type==='schedule_save'&&old){
+   const fromDate=localDay(old.start_at),toDate=item.schedule_date;
+   if(fromDate!==toDate)result.movement={fromDate,toDate};
+  }
   await client.query('UPDATE public.mvp_schedule_requests SET response=$2::jsonb WHERE request_key=$1',[key,JSON.stringify(result)]);
   if(!transactionClient)await client.query('COMMIT');return result;
  }catch(e){if(!transactionClient)await client.query('ROLLBACK').catch(()=>{});throw e;}
