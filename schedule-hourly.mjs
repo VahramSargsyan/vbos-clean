@@ -1,3 +1,4 @@
+import {calendarAutoVisible} from './schedule-policy.mjs';
 /* VBOS Clean legacy Calendar Hourly v1.10.1 read adapter.
  * One read-only, overlap-complete query of original canonical ScheduleItems.
  * No calendar writer, crew availability estimate or second Capacity decision.
@@ -9,7 +10,7 @@ const SQL=[
 "SELECT source_kind,status,start_at,end_at,item_type,title,order_id",
 "FROM (",
 " SELECT source_kind,status,start_at,end_at,item_type,title,order_id FROM public.mvp_schedule_items",
-" UNION ALL SELECT source_kind,status,start_at,end_at,item_type,title,order_id FROM public.mvp_schedule_order_items",
+" UNION ALL SELECT source_kind,status,start_at,end_at,item_type,title,order_id FROM public.mvp_schedule_order_items s WHERE "+calendarAutoVisible('s'),
 " UNION ALL SELECT source_kind,status,start_at,end_at,item_type,title,order_id FROM public.mvp_schedule_lead_items",
 ") AS scheduled",
 "WHERE status='planned'",

@@ -74,6 +74,7 @@ let checklistModule=null;
 let orderFinance={id:null,items:[],metrics:null,loading:false,loaded:false,error:'',hasMore:false,nextCursor:null,totalCount:0};
 let orderPlan={id:null,loading:false,loaded:false,saving:false,error:'',plan:null,draft:null,requestKey:null,notice:''};
 let orderTimePlan=newOrderPlanState();
+let orderCalendarPlan=newCalendarPlanState();
 let history={filters:{mode:'day',day:'',from:'',to:'',orderId:''},items:[],nextCursor:null,hasMore:false,loaded:false,loading:false};
 let historicalOrdersPanel=null,historicalOrdersModulePromise=null;
 let historicalCrmPanel=null,historicalCrmModulePromise=null;
@@ -3166,6 +3167,63 @@ async function saveOrderTimePlan(form){
  }catch(error){if(orderTimePlan===state)state.error=error.message||'Не удалось сохранить план времени.';}
  finally{if(orderTimePlan===state){state.saving=false;render();}}
 }
+function newCalendarPlanState(id=null){return {id,plan:null,loading:false,saving:false,error:'',notice:'',days:'',dates:[''],startClock:'09:00',endClock:'17:00',moves:{},pending:null};}
+async function loadOrderCalendarPlan(id){
+ if(!id)return;if(orderCalendarPlan.id!==id)orderCalendarPlan=newCalendarPlanState(id);
+ const st=orderCalendarPlan;if(st.loading||st.plan||st.error||st.saving)return;st.loading=true;
+ try{const p=await api('/api/orders/calendar-plan?orderId='+encodeURIComponent(id));if(p?.version!=='ORDER_CALENDAR_PLAN_V1'||p.orderId!==id||!Array.isArray(p.items))throw Error('График не подтверждён.');if(orderCalendarPlan===st){st.plan=p;st.days=p.plannedDays??'';}}
+ catch(e){if(orderCalendarPlan===st)st.error=e.message;}
+ finally{if(orderCalendarPlan===st){st.loading=false;if(orderDetailId===id)render();}}
+}
+function calendarDateInput(name,value,min){return '<input required type="date" name="'+name+'" min="'+esc(min)+'" value="'+esc(value)+'">';}
+function orderCalendarPlanView(x){
+ const st=orderCalendarPlan,p=st.id===x.id?st.plan:null;
+ let h='<section class="card" aria-label="График заказа"><h2>График заказа · отдельные дни</h2>';
+ if(!p)return h+'<p class="small">'+esc(st.error||'Загрузка графика…')+'</p><button type="button" data-calendar-retry="'+esc(x.id)+'">Обновить график</button></section>';
+ const btn=st.saving?' disabled':'';
+ h+='<dl class="order-plan-totals">'+[['План, рабочих дней',p.plannedDays],['Назначено дней (всего)',p.scheduledDays],['Факт, дней с работой',p.actualDays],['Будущих дней без факта',p.futureDays],['Осталось назначить',p.remainingToSchedule],['Пропущено прошлых дней',p.missedDays]].map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v??'—')+'</dd></div>').join('')+'</dl>'+
+  '<p class="small muted">Даты выездов отдельно от трудоёмкости. Факт — дни с записями WorkLog, не подтверждение полного объёма. Фактические часы смотри в плане времени.</p>'+
+  (p.overPlanDays?'<p class="error">Превышение плана дней: '+esc(p.overPlanDays)+'</p>':'')+(p.paused?'<p class="tag">Работы приостановлены</p>':'');
+ if(p.editable){
+  h+='<form data-calendar-form="set_days" class="grid"><label>Всего рабочих дней<input name="plannedDays" type="number" min="1" max="365" required value="'+esc(st.days)+'"></label><button type="submit"'+btn+'>Сохранить трудоёмкость в днях</button></form>'+
+  '<div class="record"><h3>Назначить даты</h3><form data-calendar-form="'+(p.paused?'resume':'add_dates')+'" class="grid">'+st.dates.map((date,i)=>'<label>День '+(i+1)+calendarDateInput('date',date,p.today)+'</label>').join('')+
+  '<button type="button" data-calendar-add-date'+btn+'>+ Ещё дата</button><button type="button" data-calendar-remove-date'+(st.dates.length<2?' disabled':btn)+'>− Последняя дата</button>'+
+  '<div class="order-time-fields"><label>С<input type="time" name="startClock" required value="'+esc(st.startClock)+'"></label><label>До<input type="time" name="endClock" required value="'+esc(st.endClock)+'"></label></div><button type="submit" class="primary"'+btn+'>'+(p.paused?'Возобновить и назначить':'Назначить выбранные дни')+'</button></form></div>'+
+  (!p.paused?'<form data-calendar-form="pause"><button type="submit"'+btn+'>Приостановить будущие выезды</button></form>':'');
+ }
+ for(const r of p.items){
+  const local=instant=>new Date(Date.parse(instant)+14400000).toISOString().slice(0,16),start=local(r.start_at),end=local(r.end_at),d=st.moves[r.id]||{date:r.date,startClock:start.slice(11),endClock:end.slice(11)};
+  h+='<article class="record"><strong>'+esc(r.date)+' · '+esc(start.slice(11))+'–'+esc(end.slice(11))+'</strong><p class="small">'+esc(r.status==='cancelled'?'Отменён':r.workRecorded?'✓ Факт записан':r.status==='completed'?'Отмечен выполненным':r.date<p.today?'Пропущен':'Запланирован')+'</p>';
+  if(p.editable&&r.status==='planned'&&r.date>=p.today&&!r.workRecorded){
+   if(start.slice(0,10)===end.slice(0,10))h+='<form data-calendar-form="move" data-calendar-id="'+esc(r.id)+'" class="grid"><label>Перенести на'+calendarDateInput('date',d.date,p.today)+'</label><div class="order-time-fields"><label>С<input type="time" name="startClock" required value="'+esc(d.startClock)+'"></label><label>До<input type="time" name="endClock" required value="'+esc(d.endClock)+'"></label></div><button type="submit"'+btn+'>Перенести выезд</button></form>';
+   h+='<form data-calendar-form="cancel" data-calendar-id="'+esc(r.id)+'"><button type="submit"'+btn+'>Отменить выезд</button></form>';
+  }
+  h+='</article>';
+ }
+ return h+(st.error?'<p class="error" role="alert">'+esc(st.error)+'</p>':'')+(st.notice?'<p role="status">'+esc(st.notice)+'</p>':'')+'<button type="button" data-calendar-retry="'+esc(x.id)+'"'+btn+'>Обновить график</button></section>';
+}
+function captureCalendarForm(f){
+ const st=orderCalendarPlan,v=Object.fromEntries(new FormData(f));
+ if(f.dataset.calendarForm==='set_days')st.days=v.plannedDays;
+ if(['add_dates','resume'].includes(f.dataset.calendarForm)){st.dates=new FormData(f).getAll('date');st.startClock=v.startClock;st.endClock=v.endClock;}
+ if(f.dataset.calendarForm==='move')st.moves[f.dataset.calendarId]={date:v.date,startClock:v.startClock,endClock:v.endClock};
+}
+async function saveCalendarForm(f){
+ const st=orderCalendarPlan,p=st.plan;if(st.saving||!p?.editable||!f.reportValidity()||p.orderId!==orderDetailId)return;
+ captureCalendarForm(f);
+ const op=f.dataset.calendarForm,cmd={orderId:p.orderId,revision:p.revision,operation:op};
+ if(op==='set_days')cmd.plannedDays=Number(st.days);
+ if(['add_dates','resume'].includes(op))Object.assign(cmd,{dates:st.dates,startClock:st.startClock,endClock:st.endClock});
+ if(['move','cancel'].includes(op)){const row=p.items.find(x=>x.id===f.dataset.calendarId);if(!row)return;const ref={id:row.id,revision:row.revision};if(op==='move')cmd.moves=[{...ref,...st.moves[row.id]}];else cmd.itemIds=[ref];}
+ if(op==='pause'&&!confirm('Отменить будущие выезды по этому заказу? Заказ и фактические записи останутся.'))return;
+ if(op==='cancel'&&!confirm('Отменить этот выезд? Запись останется в истории.'))return;
+ const signature=JSON.stringify(cmd);if(st.pending?.signature!==signature)st.pending={signature,key:crypto.randomUUID()};
+ st.saving=true;st.error='';st.notice='';render();
+ try{const out=await api('/api/orders/calendar-plan',{...cmd,requestKey:st.pending.key});if(!out?.saved||out.plan?.orderId!==p.orderId)throw Error('Сохранение не подтверждено. Обнови график.');if(orderCalendarPlan!==st)return;st.plan=out.plan;st.pending=null;st.days=out.plan.plannedDays??'';st.moves={};if(['add_dates','resume'].includes(op))st.dates=[''];st.notice='График сохранён.';schedule.loaded=false;invalidateCapacity();invalidateHourlySchedule();resetScheduleOverlap();}
+ catch(e){if(orderCalendarPlan===st)st.error=e.message;}
+ finally{if(orderCalendarPlan===st){st.saving=false;render();}}
+}
+
 function orderFinanceView(x){
  const state=orderFinance,active=state.id===x.id;
  let h='<section class="card" aria-label="Финансовый результат заказа"><h2>Финансы заказа</h2>'+
@@ -3317,7 +3375,7 @@ function orderDetails(x){
   workerOrderPanel(x)+
   (operational?'<div class="order-work-actions"><button type="button" class="primary wide-button" data-act="work_start_order" data-order-id="'+esc(x.id)+'">Начать работу</button>'+
    '<button type="button" class="wide-button" data-workflow-open="log" data-order-id="'+esc(x.id)+'">+ Записать работу</button></div>':'')+
-  orderFinanceView(x)+orderTimePlanView(x)+orderWorklogsView(x)+orderContactsView(x)+
+  orderFinanceView(x)+orderTimePlanView(x)+orderCalendarPlanView(x)+orderWorklogsView(x)+orderContactsView(x)+
   '<section class="order-close-preview card" aria-label="Проверка закрытия заказа"><h2>Закрытие заказа</h2>'
   +'<p class="muted">Предварительная проверка: заказ и расчёты не меняются.</p>'
   +'<button type="button" data-close-preview="'+esc(x.id)+'"'+(closePreviewState.id===x.id&&closePreviewState.loading?' disabled':'')+'>Проверить закрытие</button>'
@@ -4091,11 +4149,12 @@ function render(){
  }
  if(!orderDetailId)orderFinance={id:null,items:[],metrics:null,loading:false,loaded:false,error:'',hasMore:false,nextCursor:null,totalCount:0};
  if(!orderDetailId)orderPlan=newOrderPlanState();
- if(!orderDetailId)orderTimePlan=newOrderPlanState();
+ if(!orderDetailId){orderTimePlan=newOrderPlanState();orderCalendarPlan=newCalendarPlanState();}
  if(orderDetailId&&(tab==='orders'||(tab==='catalog'&&catalog.entity==='orders'))){
   void loadOrderFinance(orderDetailId);
   void loadOrderPaymentPlan(orderDetailId);
   void loadOrderTimePlan(orderDetailId);
+  void loadOrderCalendarPlan(orderDetailId);
   void loadOrderCardLogs(orderDetailId);
   void loadOrderContacts(orderDetailId);
  }
@@ -4138,7 +4197,7 @@ async function sendAction(type,payload,form){
   if(['legacy_orders_archive','legacy_orders_restore'].includes(type)){myWork.snapshot=null;myWork.loaded=false;myWork.selectedOrderId='';}
   if(type==='close_work_order'){closePreviewSeq++;closePreviewState={id:null,loading:false,result:null,error:''};schedule.loaded=false;}
   if(['log_create','log_update','work_log_full_create','work_log_full_update'].includes(type))orderLogs={id:null,items:[],loaded:false,loading:false,error:'',hasMore:false,nextCursor:null,context:null};
-  if(['log_create','log_update','work_log_full_create','work_log_full_update'].includes(type))orderTimePlan=newOrderPlanState();
+  if(['log_create','log_update','work_log_full_create','work_log_full_update'].includes(type)){orderTimePlan=newOrderPlanState();orderCalendarPlan=newCalendarPlanState();}
   if(type==='object_interaction_add')objectContactState={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
  if(type==='order_interaction_add')orderContactState={id:null,items:[],loading:false,loaded:false,error:'',hasMore:false,nextCursor:null};
   if(['crm_reminder_save','crm_interaction_add','lead_status','lead_convert','lead_visit_record','lead_update'].includes(type))crmSignalView={leadId:null,loading:false,signal:null,history:null,error:''};
@@ -4293,6 +4352,7 @@ $('#content').addEventListener('submit',async e=>{
  e.preventDefault();
  const f=e.target;
  if(f.matches('[data-order-payment-plan-form]')){await saveOrderPaymentPlan(f);return;}
+ if(f.matches('[data-calendar-form]')){await saveCalendarForm(f);return;}
  if(f.matches('[data-order-time-plan-form]')){await saveOrderTimePlan(f);return;}
  if(tab==='estimator'&&estimatorSubtab==='materials'&&f.id==='materialOwnerForm'){await materialSubmitOwnerForm();return;}
  if(tab==='estimator'&&estimatorSubtab==='materials'&&f.id==='materialCatalogSearch'){
@@ -4454,6 +4514,7 @@ if(f.id==='presenceFilters'){
  await sendAction(type,payload,f);
 });
 $('#content').addEventListener('input',e=>{
+ const cf=e.target.closest('form[data-calendar-form]');if(cf&&!orderCalendarPlan.saving)captureCalendarForm(cf);
  const timeForm=e.target.closest('form[data-order-time-plan-form]');
  if(timeForm&&orderTimePlan.loaded&&!orderTimePlan.saving&&timeForm.elements.namedItem('orderId')?.value===orderTimePlan.id){
   const v=Object.fromEntries(new FormData(timeForm));
@@ -5631,6 +5692,9 @@ $('#content').addEventListener('click',async e=>{
   }
   const orderContactMore=e.target.closest('button[data-order-contact-more]');
   if(orderContactMore&&orderDetailId===orderContactMore.dataset.orderContactMore){await loadOrderContacts(orderDetailId,true);return;}
+  const cr=e.target.closest('button[data-calendar-retry]');if(cr&&orderDetailId===cr.dataset.calendarRetry){orderCalendarPlan=newCalendarPlanState(orderDetailId);await loadOrderCalendarPlan(orderDetailId);return;}
+  if(e.target.closest('[data-calendar-add-date]')&&orderCalendarPlan.dates.length<60){orderCalendarPlan.dates.push('');render();return;}
+  if(e.target.closest('[data-calendar-remove-date]')&&orderCalendarPlan.dates.length>1){orderCalendarPlan.dates.pop();render();return;}
   const timePlanRetry=e.target.closest('button[data-order-time-plan-retry]');
   if(timePlanRetry&&orderDetailId===timePlanRetry.dataset.orderTimePlanRetry){orderTimePlan=newOrderPlanState(orderDetailId);await loadOrderTimePlan(orderDetailId);return;}
   const planRetry=e.target.closest('button[data-order-plan-retry]');

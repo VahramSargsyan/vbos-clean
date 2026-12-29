@@ -8,7 +8,7 @@ function scheduleDaySummary(items,day){
  const counts={planned:0,completed:0,cancelled:0,overdue:0};
  for(const x of items){
   if(Object.hasOwn(counts,x.status))counts[x.status]++;
-  if(x.status==='planned'&&x.schedule_date<data.today)counts.overdue++;
+  if(x.status==='planned'&&x.schedule_date<data.today&&!x.work_recorded)counts.overdue++;
  }
  return counts;
 }
@@ -134,12 +134,13 @@ function scheduleItemCard(x){
  const status=scheduleStatusLabel[x.status]||x.status;
  const auto=x.source_kind==='work_order',crm=x.source_kind==='crm',managed=auto||crm;
  const sourceLeadId=crm?x.lead_id:(!auto?scheduleVisitLeadId(x.notes):null);
- const overdue=x.status==='planned'&&x.schedule_date<data.today;
+ const overdue=x.status==='planned'&&x.schedule_date<data.today&&!x.work_recorded;
  const selectedClass=x.status==='completed'?'schedule-done':overdue?'schedule-overdue':x.status==='cancelled'?'schedule-cancelled':'';
  const whenTime=scheduleLocalTime(x.start_at).slice(11)+'–'+scheduleLocalTime(x.end_at).slice(11);
  const refs=[x.object_name,x.order_title].filter(Boolean).join(' · ');
  let out='<article class="record schedule-item '+selectedClass+'"><div class="row"><strong>'+esc(x.title)+'</strong><span class="tag">'+esc(overdue?'Просрочено':status)+'</span></div>'+
   '<div class="meta">'+esc(x.schedule_date)+' · '+esc(whenTime)+' · '+esc(x.item_type)+'</div>'+
+  (x.work_recorded?'<p class="small">✓ Факт работ записан в WorkLog (не обязательно весь объём)</p>':'')+
   (refs?'<p class="muted small">'+esc(refs)+'</p>':'')+
   (x.worker_names?'<p class="muted small"><strong>'+(auto?'Исполнители: ':'Исполнитель: ')+'</strong>'+esc(x.worker_names)+'</p>':'')+
   (x.notes?'<p class="muted small">'+esc(x.notes)+'</p>':'')+

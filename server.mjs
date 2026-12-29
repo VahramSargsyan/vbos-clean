@@ -1,6 +1,7 @@
 import {readGoals,writeGoals} from './goals-v1.mjs';
 import {orderPaymentPlanRead,orderPaymentPlanSave} from './order-payment-plan.mjs';
 import {orderTimePlanRead,orderTimePlanSave} from './order-time-plan.mjs';
+import {orderCalendarRead,orderCalendarSave} from './order-calendar-plan.mjs';
 import {createServer} from 'node:http';
 import {knowledgeRead,knowledgeSave} from './knowledge.mjs';
 import {readAnalyticsA1} from './domains/analytics/analytics-a1.mjs';
@@ -12,7 +13,7 @@ import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction} from './crm-client-duplicates.mjs';
-import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup} from './assistant-runtime.mjs';
+import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup,runtimeScheduleRead} from './assistant-runtime.mjs';
 import {assistantCrmRoutes,runCrmCreate} from './assistant-crm-create-pilot.mjs';
 import {assistantClientPath,pilotPermit,authorizePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
 import {assistantWorkLogPath,workLogPilotPermit,authorizeWorkLogPilot,runWorkLogPilot} from './assistant-worklog-pilot.mjs';
@@ -603,15 +604,24 @@ async function handler(req,res){
    if(req.method!=='GET'||!sessionValid(req))throw new AppError(401,'Войди в приложение.');
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./public/assistant-access.html',import.meta.url)));return;
   }
-  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'){
+  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'){
    const config=runtimeConfig(process.env);
    if(!config)throw new AppError(404,'AI_RUNTIME_DISABLED');
    if(req.method!=='POST')throw new AppError(405,'AI_RUNTIME_POST_ONLY');
    const body=await readBody(req,30000);
+   if(pathname.endsWith('/schedule-read'))return json(res,200,await runtimeScheduleRead({req,body,config,E:AppError,pool,read:async p=>{
+    if(p.operation==='order')return orderCalendarRead({pool,orderId:p.orderId,uuid,dayYerevan,AppError});
+    const u=new URL('http://localhost');if(p.operation==='calendar'){
+     for(const k of ['viewMode','anchorDate','cursor'])if(p[k]!==undefined)u.searchParams.set(k,p[k]);
+     const result=await scheduleRead(pool,u,{dayYerevan,safeDate,uuid,AppError});
+     return {...result,items:result.items.map(({id,revision,source_kind,status,schedule_date,start_at,end_at,order_id,item_type,title,work_recorded})=>({id,revision,source_kind,status,schedule_date,start_at,end_at,order_id,item_type,title,work_recorded}))};
+    }
+    for(const k of ['startDate','durationWorkingDays'])if(p[k]!==undefined)u.searchParams.set(k,p[k]);return capacityRead(pool,u,{dayYerevan,safeDate,AppError});
+   }}));
    if(pathname.endsWith('/lookup'))return json(res,200,await runtimeLookup({req,body,config,E:AppError,pool}));
    if(pathname.endsWith('/receipt'))return json(res,200,await runtimeReceipt({req,body,config,E:AppError,pool}));
    const scope=runtimePaths[pathname];
-   return json(res,200,await runtimeCommand({req,scope,body,config,E:AppError,pool,write:(s,p)=>s==='worklog'?workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true}):action(s+'_create',p)}));
+   return json(res,200,await runtimeCommand({req,scope,body,config,E:AppError,pool,write:(s,p)=>s==='schedule'?orderCalendarSave({pool,p,uuid,safeDate,dayYerevan,AppError}):s==='worklog'?workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true}):action(s+'_create',p)}));
   }
   if(pathname===assistantClientPath){
    const permit=pilotPermit(process.env);authorizePilotClient(req,permit,AppError);
@@ -660,6 +670,11 @@ async function handler(req,res){
     if(req.method==='POST'&&!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
     if(req.method==='GET')return json(res,200,await orderTimePlanRead({pool,orderId:new URL(req.url,'http://localhost').searchParams.get('orderId'),uuid,AppError}));
     return json(res,200,await orderTimePlanSave({pool,p:await readBody(req),uuid,AppError}));
+   }
+   if(pathname==='/api/orders/calendar-plan'&&['GET','POST'].includes(req.method)){
+    if(req.method==='POST'&&!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+    const opts={pool,uuid,safeDate,dayYerevan,AppError};
+    return json(res,200,req.method==='GET'?await orderCalendarRead({...opts,orderId:new URL(req.url,'http://localhost').searchParams.get('orderId')}):await orderCalendarSave({...opts,p:await readBody(req)}));
    }
    // A1: read-only owner analytics and privacy-projected AI TXT. Never a writer or backup route.
    if((pathname==='/api/analytics/a1'||pathname==='/api/analytics/a1/export')&&req.method==='GET'){

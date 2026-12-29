@@ -1,3 +1,4 @@
+import {calendarAutoVisible} from './schedule-policy.mjs';
 /* VBOS Clean V9A: manual ScheduleItems only, source legacy ScheduleService.js. */
 import {createHash} from 'node:crypto';
 import {syncManualPlanWorkerTx} from './workers.mjs';
@@ -10,7 +11,8 @@ const COLUMNS="s.id,s.source_kind,s.auto_source_key,s.status,s.start_at,s.end_at
 "WHERE a.order_id=s.order_id AND a.status='active'),'') "+
 "WHEN s.source_kind='manual' THEN COALESCE((SELECT string_agg(w.name,' · ' ORDER BY w.name,w.id) "+
 "FROM public.mvp_manual_plan_workers a JOIN public.mvp_workers w ON w.id=a.worker_id "+
-"WHERE a.plan_id=s.id AND a.status='active'),'') ELSE '' END AS worker_names";
+"WHERE a.plan_id=s.id AND a.status='active'),'') ELSE '' END AS worker_names,"+
+ " (s.order_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.mvp_work_logs l WHERE l.order_id=s.order_id AND l.day_date=s.schedule_date)) AS work_recorded";
 const JOINS=" FROM public.mvp_schedule_items s LEFT JOIN public.mvp_objects ob ON ob.id=s.object_id LEFT JOIN public.mvp_orders o ON o.id=s.order_id";
 const localMinute=x=>new Date(new Date(x).getTime()+14400000).toISOString().slice(0,16);
 const localDay=x=>localMinute(x).slice(0,10);
@@ -49,7 +51,7 @@ export async function scheduleRead(pool,url,{dayYerevan,safeDate,uuid,AppError})
  if(c)params.push(...c);
  const after=c?' AND (s.start_at,s.id)>($3::timestamptz,$4::uuid)':'';
  const fromTable=table=>('SELECT '+COLUMNS+','+(table==='mvp_schedule_lead_items'?'s.lead_id':'NULL::uuid')+
-  ' AS lead_id'+JOINS.replace('FROM public.mvp_schedule_items s','FROM public.'+table+' s')+where+after);
+  ' AS lead_id'+JOINS.replace('FROM public.mvp_schedule_items s','FROM public.'+table+' s')+where+(table==='mvp_schedule_order_items'?' AND '+calendarAutoVisible('s'):'')+after);
  // Both canonical sources expose the exact same ScheduleItem contract. Never fabricate an
  // automatic item from order.planned_on at read time; writes commit the mirror atomically.
  const sql='SELECT * FROM ('+fromTable('mvp_schedule_items')+
@@ -58,7 +60,7 @@ export async function scheduleRead(pool,url,{dayYerevan,safeDate,uuid,AppError})
    ') AS scheduled ORDER BY start_at,id LIMIT 51';
  const [list,count]=await Promise.all([
   pool.query(sql,params),
-  pool.query("SELECT ((SELECT count(*) FROM public.mvp_schedule_items WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived')+(SELECT count(*) FROM public.mvp_schedule_order_items WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived')+(SELECT count(*) FROM public.mvp_schedule_lead_items WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived'))::int AS n",[p.start,p.end])
+  pool.query("SELECT ((SELECT count(*) FROM public.mvp_schedule_items WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived')+(SELECT count(*) FROM public.mvp_schedule_order_items s WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived' AND "+calendarAutoVisible('s')+")+(SELECT count(*) FROM public.mvp_schedule_lead_items WHERE schedule_date BETWEEN $1::date AND $2::date AND status<>'archived'))::int AS n",[p.start,p.end])
  ]);
  const items=list.rows.slice(0,50),last=items.at(-1),hasMore=list.rows.length>50;
  return {viewMode:mode,anchorDate:anchor,periodStart:p.start,periodEnd:p.end,
@@ -69,21 +71,21 @@ export async function scheduleRead(pool,url,{dayYerevan,safeDate,uuid,AppError})
 const version=(v,Err)=>{
  const n=Number(v);if(!Number.isInteger(n)||n<0||n>=2147483647)throw new Err(400,'Некорректная версия плана.');return n;
 };
-export async function scheduleAction({pool,type,p,key,uuid,safeDate,AppError}){
+export async function scheduleAction({pool,type,p,key,uuid,safeDate,AppError,transactionClient=null}){
  if(!['schedule_save','schedule_archive'].includes(type))throw new AppError(404,'Неизвестное действие плана.');
  const id=p.id?uuid(p.id):null,rev=version(p.revision,AppError);
  if(type==='schedule_archive'&&!id)throw new AppError(400,'Не указан план.');
  if((!id&&rev!==0)||(id&&rev<1))throw new AppError(400,'План изменился. Обнови экран.');
  const submitted=Object.keys(p).filter(k=>k!=='requestKey').sort().map(k=>[k,p[k]]);
  const digest=createHash('sha256').update(JSON.stringify({type,submitted})).digest('hex');
- const client=await pool.connect();
+ const client=transactionClient||await pool.connect();
  try{
-  await client.query('BEGIN');
+  if(!transactionClient)await client.query('BEGIN');
   const receipt=await client.query("INSERT INTO public.mvp_schedule_requests(request_key,action,payload_sha256,response) VALUES($1,$2,$3,'{}'::jsonb) ON CONFLICT(request_key) DO NOTHING RETURNING request_key",[key,type,digest]);
   if(!receipt.rowCount){
    const old=await client.query('SELECT action,payload_sha256,response FROM public.mvp_schedule_requests WHERE request_key=$1',[key]);
    if(!old.rows.length||old.rows[0].action!==type||old.rows[0].payload_sha256!==digest)throw new AppError(409,'Ключ плана уже использован с другими данными.');
-   await client.query('COMMIT');return {...old.rows[0].response,deduplicated:true};
+   if(!transactionClient)await client.query('COMMIT');return {...old.rows[0].response,deduplicated:true};
   }
   const previous=id?await client.query('SELECT * FROM public.mvp_schedule_items WHERE id=$1 FOR UPDATE',[id]):null;
   const old=previous?.rows[0]||null;
@@ -132,7 +134,7 @@ export async function scheduleAction({pool,type,p,key,uuid,safeDate,AppError}){
   const item=(await client.query('SELECT '+COLUMNS+JOINS+' WHERE s.id=$1',[savedId])).rows[0];
   const result={saved:true,item};
   await client.query('UPDATE public.mvp_schedule_requests SET response=$2::jsonb WHERE request_key=$1',[key,JSON.stringify(result)]);
-  await client.query('COMMIT');return result;
- }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}
- finally{client.release();}
+  if(!transactionClient)await client.query('COMMIT');return result;
+ }catch(e){if(!transactionClient)await client.query('ROLLBACK').catch(()=>{});throw e;}
+ finally{if(!transactionClient)client.release();}
 }

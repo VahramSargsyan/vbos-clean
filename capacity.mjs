@@ -1,3 +1,4 @@
+import {calendarAutoVisible} from './schedule-policy.mjs';
 import {timeEngineCapacityRead} from './time-engine.mjs';
 /* Capacity V1: legacy SharedCapacityDecision_v1_11_1.js source semantics.
  * Owner-only, read-only, derived from canonical planned ScheduleItems.
@@ -101,7 +102,7 @@ const SCHEDULE_SQL=[
  " WHERE s.status='planned' AND s.start_at<(($2::date+INTERVAL '1 day') AT TIME ZONE 'Asia/Yerevan')",
  " AND s.end_at>($1::date AT TIME ZONE 'Asia/Yerevan')",
  " UNION ALL SELECT 'work_order'::text,s.status,s.start_at,s.end_at FROM public.mvp_schedule_order_items s",
- " WHERE s.status='planned' AND s.start_at<(($2::date+INTERVAL '1 day') AT TIME ZONE 'Asia/Yerevan')",
+ " WHERE s.status='planned' AND s.start_at<(($2::date+INTERVAL '1 day') AT TIME ZONE 'Asia/Yerevan') AND "+calendarAutoVisible('s'),
  " AND s.end_at>($1::date AT TIME ZONE 'Asia/Yerevan')",
  " UNION ALL SELECT 'crm'::text,s.status,s.start_at,s.end_at FROM public.mvp_schedule_lead_items s",
  " WHERE s.status='planned' AND s.start_at<(($2::date+INTERVAL '1 day') AT TIME ZONE 'Asia/Yerevan')",
@@ -109,7 +110,7 @@ const SCHEDULE_SQL=[
  ") source_rows LIMIT 2001"
 ].join(' ');
 const ORDER_SQL=[
- "SELECT count(*) FILTER(WHERE o.planned_on IS NULL)::int AS unplanned,",
+ "SELECT count(*) FILTER(WHERE o.planned_on IS NULL AND NOT EXISTS(SELECT 1 FROM public.mvp_schedule_items m WHERE m.order_id=o.id AND m.status='planned'))::int AS unplanned,",
  "count(*) FILTER(WHERE o.planned_on IS NOT NULL AND (s.id IS NULL OR s.status<>'planned'))::int AS broken",
  "FROM public.mvp_orders o LEFT JOIN public.mvp_schedule_order_items s ON s.order_id=o.id",
  "WHERE o.status IN ('open','active')"

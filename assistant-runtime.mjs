@@ -3,8 +3,9 @@ import {createHash,createPrivateKey,createPublicKey,timingSafeEqual} from 'node:
 import {parsePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
 import {parseWorkLogPilot,runWorkLogPilot} from './assistant-worklog-pilot.mjs';
 import {parseCrmCreate,runCrmCreate} from './assistant-crm-create-pilot.mjs';
-const scopes=['client','lead','object','order','worklog'];
-export const runtimePaths=Object.freeze(Object.fromEntries(scopes.map(s=>['/api/assistant/runtime/'+s+'-create',s])));
+import {parseScheduleCommand,runScheduleCommand} from './assistant-schedule-contract.mjs';
+const scopes=['client','lead','object','order','worklog','schedule'];
+export const runtimePaths=Object.freeze(Object.fromEntries(scopes.map(s=>['/api/assistant/runtime/'+s+(s==='schedule'?'-update':'-create'),s])));
 const hash=s=>createHash('sha256').update(s).digest('hex'), H=/^[a-f0-9]{64}$/,uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const lock='SELECT pg_advisory_xact_lock(151106,20261228)';
@@ -24,13 +25,13 @@ export async function runtimePolicy({pool,config,body,E}){
  if(!config)return {configured:false,grant:null};await identity(pool,config,E);
  if(!body){const row=(await pool.query('SELECT * FROM public.mvp_ai_runtime_grants WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 1')).rows[0];return {configured:true,grant:grantView(row)};}
  if(body.action==='enable'){
-  if(!Array.isArray(body.scopes)||body.scopes.length<1||body.scopes.length>5||new Set(body.scopes).size!==body.scopes.length||body.scopes.some(s=>!scopes.includes(s))||![1,7,30].includes(body.days))throw new E(400,'AI_RUNTIME_INVALID_GRANT');
+  if(!Array.isArray(body.scopes)||body.scopes.length<1||body.scopes.length>scopes.length||new Set(body.scopes).size!==body.scopes.length||body.scopes.some(s=>!scopes.includes(s))||![1,7,30].includes(body.days))throw new E(400,'AI_RUNTIME_INVALID_GRANT');
  }else if(body.action!=='revoke')throw new E(400,'AI_RUNTIME_INVALID_GRANT');
  const c=await pool.connect();try{await c.query('BEGIN');await c.query(lock);await identity(c,config,E);await c.query('UPDATE public.mvp_ai_runtime_grants SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL');let row=null;
  if(body.action==='enable')row=(await c.query("INSERT INTO public.mvp_ai_runtime_grants(scopes,expires_at) VALUES($1,now()+($2::int*interval '1 day')) RETURNING *",[body.scopes,body.days])).rows[0];await c.query('COMMIT');return {configured:true,grant:grantView(row)};
  }catch(err){await c.query('ROLLBACK');throw err;}finally{c.release();}
 }
-const parse=(scope,body,E)=>scope==='client'?parsePilotClient(body,E):scope==='worklog'?parseWorkLogPilot(body,E):parseCrmCreate(scope,body,E);
+const parse=(scope,body,E)=>scope==='schedule'?parseScheduleCommand(body,E):scope==='client'?parsePilotClient(body,E):scope==='worklog'?parseWorkLogPilot(body,E):parseCrmCreate(scope,body,E);
 // Claim under a durable grant lock, then execute existing native transaction. A crashed/unknown claim is never retried automatically.
 export async function runtimeCommand({req,scope,body,config,E,pool,write}){
  serverAuth(req,config,E);if(!scopes.includes(scope))throw new E(404,'AI_RUNTIME_SCOPE');const parsed=parse(scope,body,E);let grant,now;
@@ -44,7 +45,8 @@ export async function runtimeCommand({req,scope,body,config,E,pool,write}){
  }catch(err){await c.query('ROLLBACK');throw err;}finally{c.release();}
  const permit={...config,scope,requestId:parsed.requestId,payloadDigest:parsed.payloadDigest,start:now-1000,end:+new Date(grant.expires_at)};
  try{let result;const w=p=>write(scope,p);
-  if(scope==='client')result=await runPilotClient({body,permit,AppError:E,pool,createClient:w});
+  if(scope==='schedule')result=await runScheduleCommand({parsed,config,E,write:w});
+  else if(scope==='client')result=await runPilotClient({body,permit,AppError:E,pool,createClient:w});
   else if(scope==='worklog')result=await runWorkLogPilot({body,permit,AppError:E,pool,createWorkLog:w});
   else result=await runCrmCreate({scope,body,permit,AppError:E,pool,create:w});
   const updated=await pool.query("UPDATE public.mvp_ai_runtime_commands SET status='committed',result=$2::jsonb,finished_at=clock_timestamp() WHERE request_id=$1 AND status='claimed' RETURNING request_id",[parsed.requestId,JSON.stringify(result)]).catch(err=>{throw err;});
@@ -64,6 +66,17 @@ const lookupSql=Object.freeze({
 });
 export async function runtimeLookup({req,body,config,E,pool}){
  serverAuth(req,config,E);if(Object.keys(body).length!==2||!Object.hasOwn(lookupSql,body.entity)||typeof body.query!=='string'||/\p{Cc}/u.test(body.query))throw new E(400,'AI_RUNTIME_INVALID_LOOKUP');const query=body.query.trim();if(query.length<3||query.length>160)throw new E(400,'AI_RUNTIME_INVALID_LOOKUP');await identity(pool,config,E);
- const g=(await pool.query('SELECT scopes FROM public.mvp_ai_runtime_grants WHERE revoked_at IS NULL AND expires_at>clock_timestamp()')).rows[0];if(!g||!g.scopes.includes(body.entity)&&!(body.entity==='order'&&g.scopes.includes('worklog')))throw new E(403,'AI_RUNTIME_GRANT_REQUIRED');
+ const g=(await pool.query('SELECT scopes FROM public.mvp_ai_runtime_grants WHERE revoked_at IS NULL AND expires_at>clock_timestamp()')).rows[0];if(!g||!g.scopes.includes(body.entity)&&!(body.entity==='order'&&(g.scopes.includes('worklog')||g.scopes.includes('schedule'))))throw new E(403,'AI_RUNTIME_GRANT_REQUIRED');
  const rows=(await pool.query(lookupSql[body.entity],body.entity==='client'?[query,query.replace(/[^0-9]/g,'')]:[query])).rows;return {entity:body.entity,items:rows};
+}
+
+// Calendar read methods are deliberately separate from generic CRM lookup or native session routes.
+export async function runtimeScheduleRead({req,body,config,E,pool,read}){
+ serverAuth(req,config,E);
+ if(!body||typeof body!=='object'||Array.isArray(body))throw new E(400,'AI_RUNTIME_INVALID_SCHEDULE_READ');
+ const methods={order:['operation','orderId'],calendar:['operation','viewMode','anchorDate','cursor'],capacity:['operation','startDate','durationWorkingDays']};const fields=Object.hasOwn(methods,body.operation)?methods[body.operation]:null;
+ if(!fields||Object.keys(body).some(k=>!fields.includes(k)))throw new E(400,'AI_RUNTIME_INVALID_SCHEDULE_READ');
+ await identity(pool,config,E);const g=(await pool.query('SELECT scopes FROM public.mvp_ai_runtime_grants WHERE revoked_at IS NULL AND expires_at>clock_timestamp()')).rows[0];
+ if(!g?.scopes.includes('schedule'))throw new E(403,'AI_RUNTIME_GRANT_REQUIRED');
+ return read(body);
 }

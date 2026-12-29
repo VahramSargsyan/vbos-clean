@@ -1,3 +1,4 @@
+import {calendarAutoVisible} from './schedule-policy.mjs';
 /* VBOS Clean Capacity V1F: exact legacy ConflictGuard v1.10.5 source facts.
  * Authenticated, read-only, overlap-complete PostgreSQL ScheduleItems.
  * Does not create a new writer, change save rules or calculate staffing.
@@ -8,7 +9,7 @@ const moveDay=(key,days)=>new Date(Date.parse(key+'T00:00:00Z')+days*86400000).t
 const SQL=[
  "SELECT id,source_kind,status,start_at,end_at,title,order_id FROM (",
  "SELECT id,source_kind,status,start_at,end_at,title,order_id FROM public.mvp_schedule_items",
- "UNION ALL SELECT id,source_kind,status,start_at,end_at,title,order_id FROM public.mvp_schedule_order_items",
+ "UNION ALL SELECT id,source_kind,status,start_at,end_at,title,order_id FROM public.mvp_schedule_order_items s WHERE "+calendarAutoVisible('s'),
  "UNION ALL SELECT id,source_kind,status,start_at,end_at,title,order_id FROM public.mvp_schedule_lead_items",
  ") AS scheduled WHERE status='planned'",
  "AND start_at < (($2::date+INTERVAL '1 day') AT TIME ZONE 'Asia/Yerevan')",
