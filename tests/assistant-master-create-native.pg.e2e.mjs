@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createRequire} from 'node:module';
+import {generateKeyPairSync,randomUUID,verify} from 'node:crypto';
+import {parseMasterCreateCommand,runMasterCreateCommand,readMasterCreate} from '../assistant-master-create-contract.mjs';
+import {mastersAction} from '../crm-masters.mjs';
+const root=resolve(process.env.VBOS_MASTER_TEST_NATIVE_ROOT||fileURLToPath(new URL('..',import.meta.url)));
+const pg=createRequire(root+'/package.json')('pg'),u=new URL(process.env.TEST_DATABASE_URL||'invalid:');
+if(!['postgres:','postgresql:'].includes(u.protocol)||u.hostname!=='127.0.0.1'||u.pathname!=='/vbos_master_voice_ci')throw Error('MASTER_TEST_DISPOSABLE_LOCAL_ONLY');
+const pool=new pg.Pool({connectionString:u.toString(),ssl:false});
+class E extends Error{constructor(status,message){super(message);this.status=status}}
+const {privateKey,publicKey}=generateKeyPairSync('ed25519'),config={release:'a'.repeat(40),privateKey,keyId:'f'.repeat(64)};
+const {rows:[guard]}=await pool.query("SELECT current_database() db,to_regclass('public.mvp_crm_masters') existing");
+assert.equal(guard.db,'vbos_master_voice_ci');assert.equal(guard.existing,null,'Fresh fixture database required');
+try{
+ for(const f of ['schema.sql','migrations/0014_crm_lead_conversion_TEST_ONLY.sql','migrations/0025_crm22a_lead_transfer_TEST_ONLY.sql','migrations/0028_crm25a_master_directory_CANDIDATE.sql','migrations/ms1_masters_services_authority_CANDIDATE_TEST_ONLY.sql','migrations/0004_schedule_manual.sql','migrations/0006_worker_assignments.sql','migrations/0012_services_masterprices_REFERENCE_TEST_ONLY.sql'])await pool.query(readFileSync(root+'/'+f,'utf8'));
+ const batch='SERVICES_MASTERPRICES_V12_TEST_20261105_R1';
+ await pool.query("INSERT INTO public.mvp_service_reference_batches(batch_id,source_system,source_modified_at,services_count,prices_count,manifest_sha256,verified_at,status) VALUES ($1,'LEGACY_GOOGLE_VBOS','2026-11-03T19:06:09.263Z',37,1,$2,now(),'VERIFIED')",[batch,'fc85e0e51751b50c689fceaba8d6c273706a25e577e798df3e886deef3a8d674']);
+ await pool.query(`INSERT INTO public.mvp_services_reference(batch_id,service_id,created_at,updated_at,status,category,service_name,default_unit,notes,action_code) SELECT $1,'SRV-2026-'||lpad(n::text,4,'0'),'2026-11-05T00:00:00Z','2026-11-05T00:00:00Z','active','Test','Synthetic service '||n,'item','','MOUNT' FROM generate_series(1,37)n`,[batch]);
+ await pool.query("INSERT INTO public.mvp_master_prices_reference(batch_id,master_price_id,created_at,updated_at,status,master_id,service_id,price_type,price_from,price_to,currency,unit) VALUES ($1,'MPR-2026-0001','2026-11-05T00:00:00Z','2026-11-05T00:00:00Z','active','MST-2026-0001','SRV-2026-0001','range',100,200,'AMD','item')",[batch]);
+ await pool.query("INSERT INTO public.mvp_crm_masters(source_system,source_master_id,name) VALUES('LEGACY_GOOGLE','MST-2026-0001','Synthetic imported master')");
+ for(const f of ['migrations/ms2_services_catalog_CANDIDATE_TEST_ONLY.sql','migrations/ms3_master_prices_CANDIDATE_TEST_ONLY.sql'])await pool.query(readFileSync(root+'/'+f,'utf8'));
+ const native=(p,type='crm_master_create')=>mastersAction({pool,type,p,key:p.requestKey,uuid:x=>x,safeRevision:x=>x,AppError:E,assistantCreateOnly:true});
+ const command=(master,requestId=randomUUID())=>parseMasterCreateCommand({requestId,master},E);
+ const run=parsed=>runMasterCreateCommand({parsed,E,config,write:native});
+ const p={name:'Test Master',phone:'091234567',serviceArea:'Synthetic area'},create=command(p);
+ await assert.rejects(run(create),/заблокирована/);
+ await pool.query("UPDATE public.mvp_masters_services_authority SET phase='CLEAN',master_snapshot_hash=repeat('a',64),dependency_receipt_hash=repeat('b',64) WHERE id=1");
+ const first=await run(create);assert.ok(verify(null,Buffer.from(JSON.stringify(first.receipt)),publicKey,Buffer.from(first.signature,'base64')));
+ const same=await run(create);assert.deepEqual(same,first);
+ await assert.rejects(run(command({name:'test   master',phone:'+12025550123'})),/MASTER_CREATE_DUPLICATE/);
+ await assert.rejects(run(command({name:'Different master',phone:'+374 (91) 234-567'})),/MASTER_CREATE_DUPLICATE/);
+ await pool.query("UPDATE public.mvp_crm_masters SET status='archived' WHERE id=$1",[first.receipt.masterId]);
+ await assert.rejects(run(command({name:'Different archived master',phone:'091234567'})),/MASTER_CREATE_DUPLICATE/);
+ await assert.rejects(run(command({name:'Test Master'})),/MASTER_CREATE_DUPLICATE/);
+ const read=await readMasterCreate(pool,{operation:'lookup_master',query:'0037491234567'},E);assert.deepEqual(read.masters,[{masterId:first.receipt.masterId,name:'Test Master',status:'archived',serviceArea:'Synthetic area'}]);
+ const both=await Promise.allSettled([run(command({name:'Concurrent Master'})),run(command({name:'concurrent master'}))]);assert.equal(both.filter(x=>x.status==='fulfilled').length,1);assert.equal(both.filter(x=>x.status==='rejected'&&x.reason.message==='MASTER_CREATE_DUPLICATE').length,1);
+ await assert.rejects(native({...p,requestKey:randomUUID()},'crm_master_update'),/MASTER_CREATE_INVALID_COMMAND/);
+ await assert.rejects(native({...p,rate:1,requestKey:randomUUID()}),/MASTER_CREATE_INVALID_COMMAND/);
+ const {rows:[c]}=await pool.query("SELECT (SELECT count(*) FROM public.mvp_crm_masters)::int masters,(SELECT count(*) FROM public.mvp_workers)::int workers,(SELECT count(*) FROM public.mvp_worker_order_assignments)::int assignments,(SELECT count(*) FROM public.mvp_master_prices_catalog)::int rates,(SELECT count(*) FROM public.mvp_services_catalog)::int services,(SELECT count(*) FROM public.mvp_orders)::int orders,(SELECT count(*) FROM public.mvp_work_logs)::int logs,(SELECT count(*) FROM public.mvp_legacy_finance_report)::int finance");
+ assert.deepEqual(c,{masters:3,workers:0,assignments:0,rates:1,services:37,orders:0,logs:0,finance:0});
+ console.log('MASTER_NATIVE_PG_PASS: authority, exact replay and receipt, archived/phone/name duplicates, concurrent duplicate, no side effects');
+}finally{await pool.end()}

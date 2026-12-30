@@ -1,5 +1,6 @@
 /* V9C staff roster and explicit WorkOrder assignees — no WorkerDay/WorkLog/pay inference. */
 import {createHash} from 'node:crypto';
+import {normalizeWorkerCreateCommand,workerNameDuplicateKey,workerPhoneMatchKey} from './worker-create-command-contract.mjs';
 
 const normalizePhone=(raw,AppError)=>{
  const phone=String(raw??'').trim();
@@ -21,7 +22,12 @@ const positiveRevision=(raw,AppError)=>{
  return n;
 };
 /** All rows and idempotency receipts commit atomically; repeated keys cannot alter a different worker/order. */
-export async function workerAction({pool,type,p,key,uuid,AppError,assistantAssignmentOnly=false}){
+export async function workerAction({pool,type,p,key,uuid,AppError,assistantAssignmentOnly=false,assistantCreateOnly=false}){
+ if(assistantCreateOnly){
+  if(assistantAssignmentOnly||type!=='worker_create'||!p||typeof p!=='object'||Array.isArray(p)||p.requestKey!==key||Object.keys(p).some(k=>!['name','phone','roleTitle','requestKey'].includes(k)))throw new AppError(400,'WORKER_CREATE_INVALID_COMMAND');
+  const normalized=normalizeWorkerCreateCommand({operation:'create',name:p.name,phone:p.phone,roleTitle:p.roleTitle},AppError);
+  p={name:normalized.name,phone:normalized.phone,roleTitle:normalized.roleTitle,requestKey:key};
+ }
  if(assistantAssignmentOnly&&type!=='worker_assign_order')throw new AppError(400,'WORKER_ASSIGNMENT_INVALID_COMMAND');
  const kinds=['worker_create','worker_update','worker_assign_order','worker_remove_order'];
  if(!kinds.includes(type))throw new AppError(404,'Неизвестная операция исполнителя.');
@@ -43,6 +49,15 @@ export async function workerAction({pool,type,p,key,uuid,AppError,assistantAssig
    const status=p.status===undefined?'active':String(p.status);
    if(!['active','inactive','archived'].includes(status))throw new AppError(400,'Некорректный статус исполнителя.');
    if(type==='worker_create'){
+    if(assistantCreateOnly){
+     // Roster writes (UI/native and assistant) serialize while checking duplicates.
+     // Casefold in JS, not SQL locale-dependent lower(): old rows may use Unicode or irregular whitespace.
+     await client.query('LOCK TABLE public.mvp_workers IN SHARE ROW EXCLUSIVE MODE');
+     const candidates=(await client.query('SELECT name,phone_key FROM public.mvp_workers')).rows;
+     const nameKey=workerNameDuplicateKey(name);
+     if(candidates.some(r=>workerNameDuplicateKey(r.name)===nameKey))throw new AppError(409,'WORKER_CREATE_DUPLICATE_NAME');
+     if(phoneKey&&candidates.some(r=>workerPhoneMatchKey(r.phone_key)===workerPhoneMatchKey(phoneKey)))throw new AppError(409,'WORKER_CREATE_DUPLICATE_PHONE');
+    }
     item=(await client.query('INSERT INTO public.mvp_workers(name,phone,phone_key,role_title,notes,status) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[name,phone,phoneKey,role,notes,status])).rows[0];
    }else{
     const result=await client.query('UPDATE public.mvp_workers SET name=$3,phone=$4,phone_key=$5,role_title=$6,notes=$7,status=$8,revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$2 RETURNING *',

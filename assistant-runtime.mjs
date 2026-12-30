@@ -1,3 +1,5 @@
+import {parseWorkerCreateCommand,runWorkerCreateCommand} from './assistant-worker-create-contract.mjs';
+import {parseMasterCreateCommand,runMasterCreateCommand} from './assistant-master-create-contract.mjs';
 // Reusable bounded owner grant. No route to generic actions, finance, DB credentials or deletion.
 import {createHash,createPrivateKey,createPublicKey,timingSafeEqual} from 'node:crypto';
 import {parsePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
@@ -9,8 +11,8 @@ import {parseA1Command,runA1Command} from './assistant-a1-contract.mjs';
 import {validA1Date} from './a1-command-contract.mjs';
 import {parseWorkdayCommand,runWorkdayCommand,preflightWorkdayCommand} from './assistant-workday-contract.mjs';
 import {parseWorkerAssignmentCommand,runWorkerAssignmentCommand} from './assistant-worker-assignment-contract.mjs';
-const scopes=['client','lead','object','order','worklog','schedule','owner_activity','a1','workday','worker_assignment'];
-export const runtimePaths=Object.freeze(Object.fromEntries(scopes.map(s=>['/api/assistant/runtime/'+(s==='owner_activity'?'owner-activity-update':s==='worker_assignment'?'worker-assignment-update':s+(['schedule','a1','workday'].includes(s)?'-update':'-create')),s])));
+const scopes=['client','lead','object','order','worklog','schedule','owner_activity','a1','workday','worker_assignment','worker_create','master_create'];
+export const runtimePaths=Object.freeze(Object.fromEntries(scopes.map(s=>['/api/assistant/runtime/'+(s==='owner_activity'?'owner-activity-update':s==='worker_assignment'?'worker-assignment-update':s==='worker_create'?'worker-create':s==='master_create'?'master-create':s+(['schedule','a1','workday'].includes(s)?'-update':'-create')),s])));
 const hash=s=>createHash('sha256').update(s).digest('hex'), H=/^[a-f0-9]{64}$/,uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const lock='SELECT pg_advisory_xact_lock(151106,20261228)';
@@ -36,7 +38,7 @@ export async function runtimePolicy({pool,config,body,E}){
  if(body.action==='enable')row=(await c.query("INSERT INTO public.mvp_ai_runtime_grants(scopes,expires_at) VALUES($1,now()+($2::int*interval '1 day')) RETURNING *",[body.scopes,body.days])).rows[0];await c.query('COMMIT');return {configured:true,grant:grantView(row)};
  }catch(err){await c.query('ROLLBACK');throw err;}finally{c.release();}
 }
-const parse=(scope,body,E)=>scope==='workday'?parseWorkdayCommand(body,E):scope==='worker_assignment'?parseWorkerAssignmentCommand(body,E):scope==='a1'?parseA1Command(body,E):scope==='owner_activity'?parseOwnerActivityCommand(body,E):scope==='schedule'?parseScheduleCommand(body,E):scope==='client'?parsePilotClient(body,E):scope==='worklog'?parseWorkLogPilot(body,E):parseCrmCreate(scope,body,E);
+const parse=(scope,body,E)=>scope==='worker_create'?parseWorkerCreateCommand(body,E):scope==='master_create'?parseMasterCreateCommand(body,E):scope==='workday'?parseWorkdayCommand(body,E):scope==='worker_assignment'?parseWorkerAssignmentCommand(body,E):scope==='a1'?parseA1Command(body,E):scope==='owner_activity'?parseOwnerActivityCommand(body,E):scope==='schedule'?parseScheduleCommand(body,E):scope==='client'?parsePilotClient(body,E):scope==='worklog'?parseWorkLogPilot(body,E):parseCrmCreate(scope,body,E);
 // Claim under a durable grant lock, then execute existing native transaction. A crashed/unknown claim is never retried automatically.
 export async function runtimeCommand({req,scope,body,config,E,pool,write,workdayWrite,readWorkday,dayYerevan}){
  serverAuth(req,config,E);if(!scopes.includes(scope))throw new E(404,'AI_RUNTIME_SCOPE');const parsed=parse(scope,body,E);let grant,now;
@@ -52,6 +54,8 @@ export async function runtimeCommand({req,scope,body,config,E,pool,write,workday
  const permit={...config,scope,requestId:parsed.requestId,payloadDigest:parsed.payloadDigest,start:now-1000,end:+new Date(grant.expires_at)};
  try{let result;const w=p=>write(scope,p);
   if(scope==='workday')result=await runWorkdayCommand({parsed,config,E,read:readWorkday,write:workdayWrite,dayYerevan});
+  else if(scope==='worker_create')result=await runWorkerCreateCommand({parsed,config,E,write:w});
+  else if(scope==='master_create')result=await runMasterCreateCommand({parsed,config,E,write:w});
   else if(scope==='worker_assignment')result=await runWorkerAssignmentCommand({parsed,config,E,write:w});
   else if(scope==='a1')result=await runA1Command({parsed,config,E,write:w});
   else if(scope==='owner_activity')result=await runOwnerActivityCommand({parsed,config,E,write:w});
@@ -112,7 +116,7 @@ export async function runtimeA1Read({req,body,config,E,pool,read}){
 // Independent workday and worker assignment reads, each guarded by its own owner scope.
 export async function runtimeScopedRead({req,scope,body,config,E,pool,read}){
  serverAuth(req,config,E);
- if(!['workday','worker_assignment'].includes(scope)||!body||typeof body!=='object'||Array.isArray(body))throw new E(400,'AI_RUNTIME_INVALID_READ');
+ if(!['workday','worker_assignment','worker_create','master_create'].includes(scope)||!body||typeof body!=='object'||Array.isArray(body))throw new E(400,'AI_RUNTIME_INVALID_READ');
  await identity(pool,config,E);const g=(await pool.query('SELECT scopes FROM public.mvp_ai_runtime_grants WHERE revoked_at IS NULL AND expires_at>clock_timestamp()')).rows[0];
  if(!g?.scopes.includes(scope))throw new E(403,'AI_RUNTIME_GRANT_REQUIRED');
  return read(body);

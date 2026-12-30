@@ -4,6 +4,7 @@
  * read-only until the owner authorizes external-master authority cutover.
  */
 import {createHash} from 'node:crypto';
+import {normalizeMasterCreateCommand} from './master-create-command-contract.mjs';
 import {mastersServicesAuthority,requireMastersServicesAuthority} from './masters-authority.mjs';
 import {REFERENCE_BATCH,REFERENCE_SOURCE_MANIFEST,REFERENCE_SOURCE_MODIFIED} from './service-reference.mjs';
 export const MASTER_STATUS=Object.freeze(['active','unavailable','archived']);
@@ -65,7 +66,14 @@ async function masterDuplicateGuard(db,phone,id,AppError){
   "AND ($2::uuid IS NULL OR id<>$2::uuid) LIMIT 1",[phone,id])).rows;
  if(found.length)throw new AppError(409,'Мастер с таким телефоном уже существует. Открой существующую карточку.');
 }
-export async function mastersAction({pool,type,p,key,uuid,safeRevision,AppError}){
+export async function mastersAction({pool,type,p,key,uuid,safeRevision,AppError,assistantCreateOnly=false}){
+ if(assistantCreateOnly){
+  if(type!=='crm_master_create')throw new AppError(400,'MASTER_CREATE_INVALID_COMMAND');
+  // Invoke native authority, lock, request-key and insert unchanged, never native edit.
+  const {requestKey,...input}=p;
+  if(requestKey!==undefined&&requestKey!==key)throw new AppError(400,'MASTER_CREATE_INVALID_COMMAND');
+  p=normalizeMasterCreateCommand(input,AppError);
+ }
  const raw=masterPayload(p,AppError);
  const creating=type==='crm_master_create';
  if(!creating&&type!=='crm_master_update')throw new AppError(400,'Неизвестное действие со справочником мастеров.');
@@ -96,6 +104,14 @@ export async function mastersAction({pool,type,p,key,uuid,safeRevision,AppError}
    if(Number(old.revision)!==revision)throw new AppError(409,'Карточка мастера изменилась. Обнови страницу.');
   }
   const value={...raw,phone:normalizeMasterPhone(raw.phone,AppError)};
+  if(assistantCreateOnly){
+   // Under the same native table lock, reject duplicates in ANY status, including archived.
+   // An exact normalized name is intentionally fail-closed; no auto-revival or overwrite.
+   const duplicates=(await db.query(
+    "SELECT id FROM public.mvp_crm_masters WHERE lower(btrim(regexp_replace(name,'[[:space:]]+',' ','g')))=lower($1) "+
+    "OR ($2<>'' AND phone<>'' AND public.mvp_crm_phone_canonical(phone)=public.mvp_crm_phone_canonical($2::text)) LIMIT 1",[value.name,value.phone])).rows;
+   if(duplicates.length)throw new AppError(409,'MASTER_CREATE_DUPLICATE');
+  }
   await masterDuplicateGuard(db,value.phone,id,AppError);
   let item;
   if(creating){
