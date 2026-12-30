@@ -13,7 +13,7 @@ import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction} from './crm-client-duplicates.mjs';
-import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup,runtimeScheduleRead,runtimeOwnerActivityRead} from './assistant-runtime.mjs';
+import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup,runtimeScheduleRead,runtimeOwnerActivityRead,runtimeA1Read} from './assistant-runtime.mjs';
 import {assistantCrmRoutes,runCrmCreate} from './assistant-crm-create-pilot.mjs';
 import {assistantClientPath,pilotPermit,authorizePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
 import {assistantWorkLogPath,workLogPilotPermit,authorizeWorkLogPilot,runWorkLogPilot} from './assistant-worklog-pilot.mjs';
@@ -609,11 +609,12 @@ async function handler(req,res){
    if(req.method!=='GET'||!sessionValid(req))throw new AppError(401,'Войди в приложение.');
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./public/assistant-access.html',import.meta.url)));return;
   }
-  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'||pathname==='/api/assistant/runtime/owner-activity-read'){
+  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'||pathname==='/api/assistant/runtime/owner-activity-read'||pathname==='/api/assistant/runtime/a1-read'){
    const config=runtimeConfig(process.env);
    if(!config)throw new AppError(404,'AI_RUNTIME_DISABLED');
    if(req.method!=='POST')throw new AppError(405,'AI_RUNTIME_POST_ONLY');
    const body=await readBody(req,30000);
+   if(pathname.endsWith('/a1-read'))return json(res,200,await runtimeA1Read({req,body,config,E:AppError,pool,read:async p=>dailyA1Read(pool,p.date)}));
    if(pathname.endsWith('/owner-activity-read'))return json(res,200,await runtimeOwnerActivityRead({req,body,config,E:AppError,pool,read:async p=>{
     const u=new URL('http://localhost');for(const k of ['date','cursor','leadId'])if(p[k]!==undefined)u.searchParams.set(k,p[k]);
     return ownerActivityRead(pool,u,{dayYerevan,safeDate,uuid,AppError});
@@ -630,7 +631,7 @@ async function handler(req,res){
    if(pathname.endsWith('/lookup'))return json(res,200,await runtimeLookup({req,body,config,E:AppError,pool}));
    if(pathname.endsWith('/receipt'))return json(res,200,await runtimeReceipt({req,body,config,E:AppError,pool}));
    const scope=runtimePaths[pathname];
-   return json(res,200,await runtimeCommand({req,scope,body,config,E:AppError,pool,write:(s,p)=>s==='owner_activity'?ownerActivityAction({pool,type:'owner_activity_'+p.operation,p,key:p.requestKey,dayYerevan,safeDate,uuid,AppError}):s==='schedule'?(isManualScheduleOperation(p.operation)?manualScheduleSave:orderCalendarSave)({pool,p,uuid,safeDate,dayYerevan,AppError}):s==='worklog'?workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true}):action(s+'_create',p)}));
+   return json(res,200,await runtimeCommand({req,scope,body,config,E:AppError,pool,write:(s,p)=>s==='a1'?(p.date>dayYerevan()?Promise.reject(new AppError(400,'A1_FUTURE_DATE')):dailyA1Action({pool,type:p.operation==='create'?'a1_save':'a1_complete',p,key:p.requestKey,dayYerevan,safeDate,AppError})):s==='owner_activity'?ownerActivityAction({pool,type:'owner_activity_'+p.operation,p,key:p.requestKey,dayYerevan,safeDate,uuid,AppError}):s==='schedule'?(isManualScheduleOperation(p.operation)?manualScheduleSave:orderCalendarSave)({pool,p,uuid,safeDate,dayYerevan,AppError}):s==='worklog'?workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true}):action(s+'_create',p)}));
   }
   if(pathname===assistantClientPath){
    const permit=pilotPermit(process.env);authorizePilotClient(req,permit,AppError);

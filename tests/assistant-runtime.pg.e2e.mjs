@@ -179,6 +179,32 @@ try{await db.connect();const i=(await q("SELECT current_database() db,current_us
  assert.equal((await policy({action:'revoke'})).status,200);assert.equal((await timerRead({})).status,403);assert.equal((await timerWrite(timerBody('start',{activityClass:'ORGANIZATION'}))).status,403);
  console.log('BUSINESS_TIMER_SCOPE_NATIVE_START_STOP_MIDNIGHT_EDIT_RECEIPT_DUPLICATE_REVOKE_PASS');
 
+ // Daily A1 native writer, isolated scope; only one row, signed receipt, explicit completion.
+ for(let i=0;i<2;i++)await q(readFileSync(new URL('../migrations/assistant_runtime_a1_v1_CANDIDATE_TEST_ONLY.sql',import.meta.url),'utf8'));
+ const a1Date=date(0),a1Id='DA1-'+a1Date,a1Read=(input={date:a1Date})=>request('/api/assistant/runtime/a1-read',input,auth),a1Update=input=>request('/api/assistant/runtime/a1-update',input,auth);
+ const makeA1=(operation,rest)=>({requestId:randomUUID(),a1:{operation,date:a1Date,...rest}});
+ assert.equal((await a1Read()).status,403);
+ assert.equal((await policy({action:'enable',scopes:['a1'],days:1,password})).status,200);
+ assert.equal((await a1Read()).body.item,null);
+ assert.equal((await request('/api/assistant/runtime/a1-read',{date:a1Date},{...auth,Cookie:cookie})).status,403);
+ assert.equal((await a1Read({date:'2026-02-30'})).status,400);
+ const create=makeA1('create',{revision:0,goal:'Fixture: measure time',reason:'Fixture reason',notes:''});
+ const checkA1=(r,expected,status,rev,outcome)=>{assert.equal(r.status,200,JSON.stringify(r));const keys=['version','contract','committed','operation','requestId','requestKey','a1Id','date','revision','action','status','outcome','createdAt','release','payloadDigest','keyId'];const receipt=Object.fromEntries(keys.map(k=>[k,r.body.receipt[k]]));assert.equal(receipt.a1Id,a1Id);assert.equal(receipt.requestId,expected.requestId);assert.equal(receipt.status,status);assert.equal(receipt.revision,rev);assert.equal(receipt.outcome,outcome);assert.ok(verify(null,Buffer.from(JSON.stringify(receipt)),publicKey,Buffer.from(r.body.signature,'base64')));};
+ checkA1(await a1Update(create),create,'open',1,'');
+ checkA1(await a1Update(create),create,'open',1,'');
+ assert.equal((await a1Read()).body.item.goal,create.a1.goal);
+ assert.equal((await a1Update(makeA1('create',{revision:0,goal:'Unexpected overwrite',reason:'different'}))).status,409);
+ assert.equal((await a1Update(makeA1('create',{revision:1,goal:'Unexpected edit',reason:'different'}))).status,400);
+ assert.equal((await a1Update(makeA1('complete',{revision:2,id:a1Id,outcome:'COMPLETED'}))).status,409);
+ const complete=makeA1('complete',{revision:1,id:a1Id,outcome:'COMPLETED',outcomeNote:'Owner confirmed fixture'});
+ checkA1(await a1Update(complete),complete,'completed',2,'COMPLETED');
+ checkA1(await request('/api/assistant/runtime/receipt',{requestId:complete.requestId},auth),complete,'completed',2,'COMPLETED');
+ assert.equal((await a1Read()).body.item.outcome_note,'Owner confirmed fixture');
+ assert.equal(await scalar('SELECT count(*)::int FROM public.mvp_daily_a1 WHERE day_date=$1::date',[a1Date]),1);
+ assert.equal((await a1Update(makeA1('reopen',{revision:2,id:a1Id}))).status,400);
+ assert.equal((await timerRead({})).status,403);assert.equal(await count('mvp_work_logs'),logsBefore);assert.equal(await count('mvp_legacy_finance_report'),financeBefore);
+ assert.equal((await policy({action:'revoke'})).status,200);assert.equal((await a1Read()).status,403);
+ console.log('A1_NATIVE_CREATE_COMPLETE_SCOPE_DUPLICATE_STALE_REVISION_SIGNED_RECEIPT_REVOKE_PASS');
  if(process.env.AI_LEAD_TIME_BROWSER==='1'){const {checkLeadOwnerActivityMobile}=await import('./lead-owner-activity.browser.mjs');const browserLead=await scalar("SELECT id FROM public.mvp_leads WHERE title='AI TEST Another need' LIMIT 1");await checkLeadOwnerActivityMobile({base,owner,password,leadId:browserLead});}
  if(process.env.AI_RUNTIME_BROWSER==='1'){const {checkOwnerActivityMobile}=await import('./owner-activity-runtime.browser.mjs');await checkOwnerActivityMobile({base,owner,password});const {checkRuntimeMobile}=await import('./assistant-runtime.browser.mjs');await checkRuntimeMobile({base,owner,password});const {checkCalendarMobile}=await import('./order-calendar-browser.mjs');await checkCalendarMobile({base,owner,password,orderId,date,completedLead});}
 
