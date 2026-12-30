@@ -21,7 +21,8 @@ async function readItem(client,id){
 }
 
 /** All worker-day, assignment verification, order links and retry receipts live in one transaction. */
-export async function workerDayAction({pool,type,p,key,uuid,safeDate,dayYerevan,AppError}){
+export async function workerDayAction({pool,type,p,key,uuid,safeDate,dayYerevan,AppError,assistantExpected=null}){
+ if(assistantExpected&&(!['open_shift','attach_order','close_shift'].includes(assistantExpected.operation)||type!==(assistantExpected.operation==='close_shift'?'worker_day_depart':'worker_day_arrive')))throw new AppError(400,'WORKER_SHIFT_INVALID_COMMAND');
  if(!['worker_day_arrive','worker_day_depart','worker_day_correct'].includes(type))throw new AppError(404,'Неизвестная операция смены.');
  const digest=payloadHash(type,p),client=await pool.connect();
  try{
@@ -36,6 +37,7 @@ export async function workerDayAction({pool,type,p,key,uuid,safeDate,dayYerevan,
   if(type==='worker_day_arrive'){
    const workerId=uuid(p.workerId),orderId=uuid(p.orderId),date=safeDate(p.date||dayYerevan());
    const arrival=localStamp(p.arrivalAt,date,AppError),notes=str(p.notes,5000,AppError);
+   if(assistantExpected&&(workerId!==assistantExpected.workerId||orderId!==assistantExpected.orderId||date!==assistantExpected.date||date!==dayYerevan()||arrival>new Date(Date.now()+14400000).toISOString().slice(0,16)))throw new AppError(409,'WORKER_SHIFT_CONTEXT_CHANGED');
    // V9C assignment transaction also locks the assignment row before worker/order.
    const assigned=(await client.query("SELECT id FROM public.mvp_worker_order_assignments WHERE worker_id=$1 AND order_id=$2 AND status='active' FOR UPDATE",[workerId,orderId])).rows[0];
    if(!assigned)throw new AppError(409,'Сначала назначь исполнителя на заказ.');
@@ -43,8 +45,14 @@ export async function workerDayAction({pool,type,p,key,uuid,safeDate,dayYerevan,
    if(!worker||worker.status!=='active')throw new AppError(409,'Приход доступен только действующему исполнителю.');
    const order=(await client.query('SELECT id,object_id,status FROM public.mvp_orders WHERE id=$1 FOR UPDATE',[orderId])).rows[0];
    if(!order||!['open','active'].includes(order.status))throw new AppError(409,'Нельзя начать смену по завершённому заказу.');
+   if(assistantExpected&&(await client.query("SELECT 1 FROM public.mvp_settings WHERE setting_key='legacy_order_archive_v1:'||$1::text AND setting_value='archived' LIMIT 1",[orderId])).rowCount)throw new AppError(409,'WORKER_SHIFT_ORDER_ARCHIVED');
    const day=(await client.query("SELECT * FROM public.mvp_worker_days WHERE worker_id=$1 AND day_date=$2::date AND status<>'archived' FOR UPDATE",[workerId,date])).rows[0];
    const other=(await client.query("SELECT id FROM public.mvp_worker_days WHERE worker_id=$1 AND status='open' AND day_date<>$2::date FOR UPDATE",[workerId,date])).rows[0];
+   if(assistantExpected){
+    if(assistantExpected.operation==='open_shift'&&(day||other))throw new AppError(409,'WORKER_SHIFT_ALREADY_EXISTS_OR_OTHER_OPEN');
+    if(assistantExpected.operation==='attach_order'&&(!day||day.id!==assistantExpected.shiftId||day.revision!==assistantExpected.revision||day.status!=='open'))throw new AppError(409,'WORKER_SHIFT_STALE');
+    if(day&&(await client.query('SELECT 1 FROM public.mvp_worker_day_orders WHERE worker_day_id=$1 AND work_order_id=$2',[day.id,orderId])).rowCount)throw new AppError(409,'WORKER_SHIFT_ALREADY_LINKED');
+   }
    if(other)throw new AppError(409,'У исполнителя осталась незакрытая смена за другую дату.');
    if(day){
     if(day.status!=='open')throw new AppError(409,'Смена на эту дату уже закрыта.');
@@ -59,12 +67,18 @@ export async function workerDayAction({pool,type,p,key,uuid,safeDate,dayYerevan,
    const dayId=uuid(p.id),expected=rev(p.revision,AppError);
    const row=(await client.query('SELECT *,day_date::text AS day_date FROM public.mvp_worker_days WHERE id=$1 FOR UPDATE',[dayId])).rows[0];
    if(!row)throw new AppError(404,'Смена не найдена.');
+   if(assistantExpected&&(row.worker_id!==assistantExpected.workerId||row.day_date!==assistantExpected.date||row.day_date!==dayYerevan()||dayId!==assistantExpected.shiftId||expected!==assistantExpected.revision))throw new AppError(409,'WORKER_SHIFT_CONTEXT_CHANGED');
    if(row.revision!==expected)throw new AppError(409,'Смена изменена в другом окне. Обнови данные.');
    if(row.status==='archived')throw new AppError(409,'Архивную смену нельзя изменять.');
    const date=row.day_date,notes=p.notes===undefined?row.notes:str(p.notes,5000,AppError);
    if(type==='worker_day_depart'){
     if(row.status!=='open')throw new AppError(409,'Смена уже закрыта.');
     const departure=localStamp(p.departureAt,date,AppError);
+    if(assistantExpected){
+     if(departure>new Date(Date.now()+14400000).toISOString().slice(0,16))throw new AppError(400,'WORKER_SHIFT_FUTURE_TIME');
+     const last=(await client.query("SELECT max(d.end_clock)::text AS last_end FROM public.mvp_work_log_details d JOIN public.mvp_work_days wd ON wd.id=d.work_day_id WHERE d.worker_id=$1 AND wd.day_date=$2::date",[row.worker_id,row.day_date])).rows[0]?.last_end;
+     if(last&&departure.slice(11)<last.slice(0,5))throw new AppError(409,'WORKER_SHIFT_DEPARTURE_BEFORE_WORKLOG');
+    }
     if(departure<row.arrival_at)throw new AppError(400,'Уход раньше прихода.');
     const taskSummary=(await client.query(
      "SELECT count(*) FILTER (WHERE status='active')::int AS active_count,max(end_at) FILTER (WHERE status='completed') AS latest_end FROM public.mvp_worker_tasks WHERE worker_day_id=$1",[dayId])).rows[0];
