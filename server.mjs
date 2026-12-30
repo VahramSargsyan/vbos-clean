@@ -15,7 +15,7 @@ import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction} from './crm-client-duplicates.mjs';
-import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup,runtimeScheduleRead,runtimeOwnerActivityRead,runtimeA1Read,runtimeScopedRead} from './assistant-runtime.mjs';
+import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup,runtimeScheduleRead,runtimeOwnerActivityRead,runtimeA1Read,runtimeScopedRead,runtimeWorkLogDiagnose} from './assistant-runtime.mjs';
 import {assistantCrmRoutes,runCrmCreate} from './assistant-crm-create-pilot.mjs';
 import {assistantClientPath,pilotPermit,authorizePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
 import {assistantWorkLogPath,workLogPilotPermit,authorizeWorkLogPilot,runWorkLogPilot} from './assistant-worklog-pilot.mjs';
@@ -640,11 +640,12 @@ async function handler(req,res){
    if(req.method!=='GET'||!sessionValid(req))throw new AppError(401,'Войди в приложение.');
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./public/assistant-access.html',import.meta.url)));return;
   }
-  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'||pathname==='/api/assistant/runtime/owner-activity-read'||pathname==='/api/assistant/runtime/a1-read'||pathname==='/api/assistant/runtime/workday-read'||pathname==='/api/assistant/runtime/worker-assignment-read'||pathname==='/api/assistant/runtime/worker-create-read'||pathname==='/api/assistant/runtime/master-create-read'){
+  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'||pathname==='/api/assistant/runtime/owner-activity-read'||pathname==='/api/assistant/runtime/a1-read'||pathname==='/api/assistant/runtime/workday-read'||pathname==='/api/assistant/runtime/worker-assignment-read'||pathname==='/api/assistant/runtime/worker-create-read'||pathname==='/api/assistant/runtime/master-create-read'||pathname==='/api/assistant/runtime/worklog-diagnose'){
    const config=runtimeConfig(process.env);
    if(!config)throw new AppError(404,'AI_RUNTIME_DISABLED');
    if(req.method!=='POST')throw new AppError(405,'AI_RUNTIME_POST_ONLY');
    const body=await readBody(req,30000);
+   if(pathname.endsWith('/worklog-diagnose'))return json(res,200,await runtimeWorkLogDiagnose({req,body,config,E:AppError,pool}));
    if(pathname.endsWith('/workday-read'))return json(res,200,await runtimeScopedRead({req,body,scope:'workday',config,E:AppError,pool,read:p=>readWorkdayContext({pool,input:p,dayYerevan,E:AppError})}));
    if(pathname.endsWith('/worker-create-read'))return json(res,200,await runtimeScopedRead({req,body,scope:'worker_create',config,E:AppError,pool,read:p=>readWorkerCreate(pool,p,AppError)}));
    if(pathname.endsWith('/master-create-read'))return json(res,200,await runtimeScopedRead({req,body,scope:'master_create',config,E:AppError,pool,read:p=>readMasterCreate(pool,p,AppError)}));

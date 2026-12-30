@@ -1,3 +1,4 @@
+import {parseWorkLogDiagnostic,diagnoseWorkLog} from './assistant-worklog-diagnose.mjs';
 import {parseWorkerCreateCommand,runWorkerCreateCommand} from './assistant-worker-create-contract.mjs';
 import {parseMasterCreateCommand,runMasterCreateCommand} from './assistant-master-create-contract.mjs';
 // Reusable bounded owner grant. No route to generic actions, finance, DB credentials or deletion.
@@ -48,6 +49,7 @@ export async function runtimeCommand({req,scope,body,config,E,pool,write,workday
  if(existing){if(existing.grant_id!==grant.id||existing.scope!==scope||existing.payload_sha256!==parsed.payloadDigest)throw new E(409,'AI_RUNTIME_REQUEST_CONFLICT');if(existing.status!=='committed')throw new E(409,'AI_RUNTIME_RESULT_UNKNOWN_DO_NOT_RETRY');await c.query('COMMIT');return existing.result;}
  if(scope==='workday')await preflightWorkdayCommand({parsed,E,read:readWorkday,dayYerevan});
  const duplicate=(await c.query("SELECT 1 FROM public.mvp_ai_runtime_commands WHERE scope=$1 AND payload_sha256=$2 AND created_at>clock_timestamp()-interval '24 hours'",[scope,parsed.payloadDigest])).rows[0];if(duplicate)throw new E(409,'AI_RUNTIME_DUPLICATE_PAYLOAD');
+ if(scope==='worklog'){const diagnostic=await diagnoseWorkLog({pool,parsed,grantId:grant.id,now:new Date(now),localFixture:config.local,E});if(!diagnostic.ready)throw new E(409,diagnostic.blockers[0].code);}
  const used=Number((await c.query("SELECT count(*) n FROM public.mvp_ai_runtime_commands WHERE created_at>clock_timestamp()-interval '24 hours'",[])).rows[0].n);if(used>=100)throw new E(429,'AI_RUNTIME_DAILY_LIMIT');
  await c.query('INSERT INTO public.mvp_ai_runtime_commands(request_id,grant_id,scope,payload_sha256,request_key) VALUES($1,$2,$3,$4,$5)',[parsed.requestId,grant.id,scope,parsed.payloadDigest,parsed.requestKey]);await c.query('COMMIT');
  }catch(err){await c.query('ROLLBACK');throw err;}finally{c.release();}
@@ -120,4 +122,12 @@ export async function runtimeScopedRead({req,scope,body,config,E,pool,read}){
  await identity(pool,config,E);const g=(await pool.query('SELECT scopes FROM public.mvp_ai_runtime_grants WHERE revoked_at IS NULL AND expires_at>clock_timestamp()')).rows[0];
  if(!g?.scopes.includes(scope))throw new E(403,'AI_RUNTIME_GRANT_REQUIRED');
  return read(body);
+}
+
+// Fixed, bounded diagnostic with the existing WorkLog scope; no new owner grant or mutation.
+export async function runtimeWorkLogDiagnose({req,body,config,E,pool}){
+ serverAuth(req,config,E);const input=parseWorkLogDiagnostic(body,E);const now=await identity(pool,config,E);
+ const grant=(await pool.query('SELECT id,scopes FROM public.mvp_ai_runtime_grants WHERE revoked_at IS NULL AND expires_at>clock_timestamp()')).rows[0];
+ if(!grant?.scopes.includes('worklog'))throw new E(403,'AI_RUNTIME_GRANT_REQUIRED');
+ return diagnoseWorkLog({pool,...input,grantId:grant.id,now:new Date(now),localFixture:config.local,E});
 }
