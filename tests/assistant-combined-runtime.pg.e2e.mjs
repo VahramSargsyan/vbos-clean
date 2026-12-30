@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {spawn} from 'node:child_process';import {createHash,generateKeyPairSync,randomBytes,randomUUID,verify} from 'node:crypto';import pg from 'pg';
+const u=new URL(process.env.AI_RUNTIME_CI_URL||'');if(u.hostname!=='127.0.0.1'||u.pathname!=='/vbos_ai_runtime_ci')throw Error('DISPOSABLE_ONLY');const db=new pg.Client({connectionString:u.toString(),ssl:false});const base='http://127.0.0.1:'+(process.env.AI_RUNTIME_CI_PORT||'35420'),owner='fixture-ai-owner',claim='FIXTURE-CLAIM-TOKEN',password='synthetic-owner-password-2026',release='1'.repeat(40),token=randomBytes(32).toString('base64url'),hash=v=>createHash('sha256').update(v).digest('hex');const {privateKey,publicKey}=generateKeyPairSync('ed25519');let server,role,cookie;const auth={Authorization:'Bearer '+token};
+const q=(sql,args)=>db.query(sql,args);const scalar=async(sql,args)=>Object.values((await q(sql,args)).rows[0])[0];const count=async table=>Number(await scalar('SELECT count(*) FROM public.'+table));
+const b=(scope,p)=>({requestId:randomUUID(),[scope==='worklog'?'work':scope]:p});const path=s=>'/api/assistant/runtime/'+s+'-create';
+async function request(route,data,headers={},method='POST'){const r=await fetch(base+route,{method,headers:{...(data===undefined?{}:{'Content-Type':'application/json'}),...headers},...(data===undefined?{}:{body:JSON.stringify(data)})});return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
+const policy=(p,headers={Origin:base,Cookie:cookie})=>request('/api/assistant-runtime-policy',p,headers,p===undefined?'GET':'POST');
+function signed(r,scope,requestId){assert.equal(r.status,200,JSON.stringify(r));const raw=r.body.receipt;let receipt; // JSONB reorders keys after durable replay: reconstruct protocol order before signature verification.
+ if(scope==='client'){receipt=Object.fromEntries(['version','contract','committed','operation','requestId','requestKey','clientId','createdAt','release','payloadDigest','keyId'].map(k=>[k,raw[k]]));}
+ else if(scope==='worklog'){receipt=Object.fromEntries(['version','contract','committed','operation','requestId','requestKey','workLogId','orderId','serviceId','dayDate','minutes','quantity','unit','createdAt','release','payloadDigest','keyId'].map(k=>[k,raw[k]]));}else{receipt=Object.fromEntries(['version','contract','committed','operation','requestId','requestKey','entityId','parentId','createdAt','release','payloadDigest','keyId'].map(k=>[k,raw[k]]));}
+ assert.equal(receipt.requestId,requestId);assert.ok(verify(null,Buffer.from(JSON.stringify(receipt)),publicKey,Buffer.from(r.body.signature,'base64')));return receipt.clientId||receipt.entityId||receipt.workLogId;}
+try{await db.connect();const i=(await q("SELECT current_database() db,current_user role,current_setting('server_version_num')::int v,(SELECT count(*) FROM pg_tables WHERE schemaname='public')::int n")).rows[0];assert.equal(i.db,'vbos_ai_runtime_ci');assert.equal(i.n,0);assert.ok(i.v>=170000&&i.v<180000);role=i.role;for(const f of ['schema.sql','migrations/0001_daily_a1.sql','migrations/0002_object_presence.sql','migrations/0003_owner_activity.sql','migrations/0016_crm05a_manual_estimate_drafts_TEST_ONLY.sql','migrations/0004_schedule_manual.sql','migrations/0005_schedule_order_sync.sql','migrations/0008_v10_legacy_provenance.sql','migrations/0014_crm_lead_conversion_TEST_ONLY.sql','migrations/0015_crm_existing_client_intake_TEST_ONLY.sql','migrations/0023_crm15a_client_profile_TEST_ONLY.sql','migrations/0032_object_card_legacy_parity_CANDIDATE.sql','migrations/0006_worker_assignments.sql','migrations/0007_worker_days.sql','migrations/0009_worker_tasks.sql','migrations/0012_services_masterprices_REFERENCE_TEST_ONLY.sql','migrations/0025_crm22a_lead_transfer_TEST_ONLY.sql','migrations/0028_crm25a_master_directory_CANDIDATE.sql','migrations/0034_full_worklog_parity_CANDIDATE.sql','migrations/0020_crm08a_next_action_calendar_TEST_ONLY.sql','migrations/assistant_runtime_v1_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_schedule_v1_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_owner_activity_v1_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_a1_workday_assignment_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_a1_workday_assignment_CANDIDATE_TEST_ONLY.sql'])await q(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
+ server=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,NODE_ENV:'test',MVP_DATABASE_SSL:'disable',DATABASE_URL:u.toString(),COOKIE_KEY:'SYNTHETIC-LOCAL-COOKIE-'+randomUUID(),CLAIM_TOKEN_SHA256:hash(claim),PORT:process.env.AI_RUNTIME_CI_PORT||'35420',ALLOWED_ORIGIN:base,RENDER_GIT_COMMIT:release,AI_RUNTIME_ENABLED:'true',AI_RUNTIME_DB_HOST_SHA256:hash(u.hostname),AI_RUNTIME_DB_ROLE_SHA256:hash(role),AI_RUNTIME_OWNER_SHA256:hash(owner),AI_RUNTIME_TOKEN_SHA256:hash(token),AI_RUNTIME_SIGNING_PKCS8_B64:privateKey.export({type:'pkcs8',format:'der'}).toString('base64')},stdio:['ignore','pipe','pipe']});let logs='';server.stderr.on('data',d=>logs+=d);let ready=false;for(let j=0;j<60;j++){if(server.exitCode!==null)throw Error(logs);try{if((await fetch(base+'/health')).status===200){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}assert.ok(ready,logs);
+ const setup=await request('/api/setup',{claimCode:claim,login:owner,password},{Origin:base});assert.equal(setup.status,201,JSON.stringify(setup));cookie=setup.cookie;
+ const today=new Date(Date.now()+14400000).toISOString().slice(0,10);
+ const cid=await scalar("INSERT INTO public.mvp_clients(request_key,name) VALUES($1,'Synthetic client') RETURNING id",[randomUUID()]);
+ const objectId=await scalar("INSERT INTO public.mvp_objects(request_key,client_id,name) VALUES($1,$2,'Synthetic object') RETURNING id",[randomUUID(),cid]);
+ const orderId=await scalar("INSERT INTO public.mvp_orders(request_key,object_id,title) VALUES($1,$2,'Synthetic order') RETURNING id",[randomUUID(),objectId]);
+ const closed=await scalar("INSERT INTO public.mvp_orders(request_key,object_id,title,status) VALUES($1,$2,'Synthetic closed','done') RETURNING id",[randomUUID(),objectId]);
+ const workerId=await scalar("INSERT INTO public.mvp_workers(name,status) VALUES('Synthetic Kosta','active') RETURNING id");
+ const inactive=await scalar("INSERT INTO public.mvp_workers(name,status) VALUES('Synthetic Kosta inactive','inactive') RETURNING id");
+ const wr=p=>request('/api/assistant/runtime/workday-read',p,auth),ww=p=>request('/api/assistant/runtime/workday-update',p,auth);
+ const ar=p=>request('/api/assistant/runtime/worker-assignment-read',p,auth),aw=p=>request('/api/assistant/runtime/worker-assignment-update',p,auth);
+ const a1r=p=>request('/api/assistant/runtime/a1-read',p,auth),a1w=p=>request('/api/assistant/runtime/a1-update',p,auth);
+ const work=(operation,dayId,more={})=>({requestId:randomUUID(),workday:{operation,date:today,orderId,objectId,dayId,...more}});
+ const assign=(oid=orderId,wid=workerId)=>({requestId:randomUUID(),workerAssignment:{operation:'assign',orderId:oid,workerId:wid}});
+ const verifyReceipt=(r,cmd,keys,contract,expected)=>{assert.equal(r.status,200,JSON.stringify(r));const raw=r.body.receipt,receipt=Object.fromEntries(keys.split(' ').map(k=>[k,raw[k]]));assert.equal(receipt.contract,contract);assert.equal(receipt.requestId,cmd.requestId);for(const [key,value] of Object.entries(expected))assert.equal(receipt[key],value,key);assert.ok(verify(null,Buffer.from(JSON.stringify(receipt)),publicKey,Buffer.from(r.body.signature,'base64')));return receipt};
+ const wkeys='version contract committed operation requestId requestKey action date orderId objectId dayId dayStatus presenceId presenceStatus presenceRevision arrivalTime departureTime createdAt release payloadDigest keyId';
+ const akeys='version contract committed operation requestId requestKey assignmentId orderId workerId revision action status assignedAt date createdAt release payloadDigest keyId';
+ const a1keys='version contract committed operation requestId requestKey a1Id date revision action status outcome createdAt release payloadDigest keyId';
+ const wreceipt=(r,cmd,expected={})=>verifyReceipt(r,cmd,wkeys,'AI_WORKDAY_RUNTIME_V1',{operation:'workday_update',action:cmd.workday.operation,date:today,orderId,objectId,...expected});
+ const areceipt=(r,cmd,expected={})=>verifyReceipt(r,cmd,akeys,'AI_WORKER_ASSIGNMENT_RUNTIME_V1',{operation:'worker_assignment_update',orderId,workerId,status:'active',revision:1,...expected});
+ const check=async(p,status)=>{const r=await p;assert.equal(r.status,status,JSON.stringify(r));return r.body};
+ await check(wr({orderId}),403);await check(ar({operation:'lookup_worker',query:'Kosta'}),403);await check(a1r({date:today}),403);
+ await check(policy({action:'enable',scopes:['a1','workday','worker_assignment'],days:1,password}),200);
+ assert.equal((await check(wr({orderId}),200)).day,null);
+ await check(request('/api/assistant/runtime/workday-read',{orderId},{...auth,Cookie:cookie}),403);
+ await check(ww(work('open_day',null,{objectId:randomUUID()})),409);
+ await check(ww(work('open_day',null,{orderId:closed})),409);
+ const open=work('open_day',null);const dayId=wreceipt(await ww(open),open,{dayStatus:'open',presenceId:null}).dayId;
+ wreceipt(await ww(open),open,{dayId,dayStatus:'open'});await check(ww(work('open_day',null)),409);
+ assert.equal(await count('mvp_work_days'),1);assert.equal(await count('mvp_sessions'),0);
+ const arrive=work('arrive',dayId,{arrivalTime:'00:00'});const presenceId=wreceipt(await ww(arrive),arrive,{dayId,dayStatus:'open',presenceStatus:'open',presenceRevision:1,arrivalTime:'00:00'}).presenceId;
+ wreceipt(await ww(arrive),arrive,{presenceId,presenceRevision:1});await check(ww(work('arrive',dayId,{arrivalTime:'00:00'})),409);
+ await check(ww(work('close_day',dayId)),409);
+ const read=await check(wr({orderId}),200);assert.equal(read.activePresence.id,presenceId);
+ await check(ww(work('depart',dayId,{presenceId,revision:2,departureTime:'00:00'})),409);
+ await check(ww(work('depart',randomUUID(),{presenceId,revision:1,departureTime:'00:00'})),409);
+ const depart=work('depart',dayId,{presenceId,revision:1,departureTime:'00:00'});
+ wreceipt(await ww(depart),depart,{presenceId,presenceStatus:'closed',presenceRevision:2,departureTime:'00:00'});
+ wreceipt(await ww(depart),depart,{presenceId,presenceRevision:2});
+ const close=work('close_day',dayId);wreceipt(await ww(close),close,{dayId,dayStatus:'closed'});
+ wreceipt(await request('/api/assistant/runtime/receipt',{requestId:close.requestId},auth),close,{dayId,dayStatus:'closed'});
+ await check(ww(work('close_day',dayId)),409);assert.equal(await count('mvp_object_presence'),1);
+ assert.equal(await scalar('SELECT status FROM public.mvp_orders WHERE id=$1',[orderId]),'open');
+ console.log('WORKDAY_OPEN_ARRIVE_DEPART_CLOSE_SIGNED_REPLAY_STALE_GUARDS_PASS');
+ const lookup=await check(ar({operation:'lookup_worker',query:'Kosta'}),200);assert.deepEqual(lookup.workers.map(x=>x.workerId),[workerId]);
+ const first=assign(),firstR=areceipt(await aw(first),first);areceipt(await aw(first),first,{assignmentId:firstR.assignmentId});
+ const duplicate=assign();await check(aw(duplicate),409);
+ await check(aw(assign(closed)),409);await check(aw(assign(orderId,inactive)),409);
+ assert.equal((await check(ar({operation:'order_assignments',orderId}),200)).assignments.length,1);
+ assert.equal(await count('mvp_worker_order_assignments'),1);
+ console.log('WORKER_READ_ASSIGN_SIGNED_REPLAY_DUPLICATE_CLOSED_INACTIVE_GUARDS_PASS');
+ const a1=(operation,rest)=>({requestId:randomUUID(),a1:{operation,date:today,...rest}});
+ const create=a1('create',{revision:0,goal:'Measure fixture time',reason:'Fixture',notes:''});
+ verifyReceipt(await a1w(create),create,a1keys,'AI_A1_RUNTIME_V1',{status:'open',revision:1});
+ const complete=a1('complete',{id:'DA1-'+today,revision:1,outcome:'COMPLETED',outcomeNote:'Fixture'});
+ verifyReceipt(await a1w(complete),complete,a1keys,'AI_A1_RUNTIME_V1',{status:'completed',revision:2});
+ assert.equal((await check(a1r({date:today}),200)).item.outcome,'COMPLETED');
+ for(const table of ['mvp_sessions','mvp_work_logs','mvp_worker_days','mvp_worker_day_orders','mvp_legacy_finance_report'])assert.equal(await count(table),0,table);
+ await check(policy({action:'revoke'}),200);await check(wr({orderId}),403);await check(ar({operation:'lookup_worker',query:'Kosta'}),403);await check(a1r({date:today}),403);
+ await check(ww(open),403);await check(aw(first),403);await check(a1w(create),403);
+ console.log('COMBINED_A1_WORKDAY_ASSIGNMENT_ONE_GRANT_REVOKE_NO_SIDE_EFFECTS_PASS');
+}finally{if(server&&server.exitCode===null)await new Promise(r=>{server.once('exit',r);server.kill();});await db.end();}

@@ -13,7 +13,7 @@ import {legacyLeadTransfersPage} from './crm-legacy-transfers.mjs';
 import {historicalCrmArchivePage,CrmHistoricalArchiveError} from './crm-historical-archive.mjs';
 import {mastersAction,mastersRead} from './crm-masters.mjs';
 import {guardedClientAction} from './crm-client-duplicates.mjs';
-import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup,runtimeScheduleRead,runtimeOwnerActivityRead,runtimeA1Read} from './assistant-runtime.mjs';
+import {runtimePaths,runtimeConfig,runtimePolicy,runtimeCommand,runtimeReceipt,runtimeLookup,runtimeScheduleRead,runtimeOwnerActivityRead,runtimeA1Read,runtimeScopedRead} from './assistant-runtime.mjs';
 import {assistantCrmRoutes,runCrmCreate} from './assistant-crm-create-pilot.mjs';
 import {assistantClientPath,pilotPermit,authorizePilotClient,runPilotClient} from './assistant-client-create-pilot.mjs';
 import {assistantWorkLogPath,workLogPilotPermit,authorizeWorkLogPilot,runWorkLogPilot} from './assistant-worklog-pilot.mjs';
@@ -45,6 +45,8 @@ import {Pool} from 'pg';
 import {catalogSearch} from './catalog.mjs';
 import {myWorkSnapshot} from './my-work.mjs';
 import {dailyA1Read,dailyA1Action} from './daily-a1.mjs';
+import {readWorkdayContext} from './assistant-workday-contract.mjs';
+import {readWorkerAssignment} from './assistant-worker-assignment-contract.mjs';
 import {objectPresenceRead,objectPresenceAction} from './object-presence.mjs';
 import {ownerActivityRead,ownerActivityAction} from './owner-activity.mjs';
 import {scheduleRead,scheduleAction} from './schedule.mjs';
@@ -445,19 +447,46 @@ async function startWorkFromOrder(p,key) {
  }finally{client.release();}
 }
 
+// Exact assistant WorkDay context only. A WorkDay is global; an order is a
+// checked context, not a request to start a session or change the order itself.
+async function assistantWorkdayOrder(client,p,{active=false}={}){
+ const order=(await client.query("SELECT id,object_id,status FROM public.mvp_orders WHERE id=$1 FOR SHARE",[uuid(p.orderId)])).rows[0];
+ if(!order||order.object_id!==uuid(p.objectId))throw new AppError(409,'WORKDAY_ORDER_CONTEXT_CHANGED');
+ if(active&&(!['open','active'].includes(order.status)||(await client.query("SELECT 1 FROM public.mvp_settings WHERE setting_key='legacy_order_archive_v1:'||$1::text AND setting_value='archived' LIMIT 1",[p.orderId])).rowCount))throw new AppError(409,'WORKDAY_ORDER_NOT_ACTIVE');
+}
+async function openDayForAssistant(p){
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(151106,20261107)');
+  if(p.date!==dayYerevan()||p.dayId!==null)throw new AppError(409,'WORKDAY_DATE_OR_VERSION_CHANGED');
+  await assistantWorkdayOrder(client,p,{active:true});
+  if((await client.query("SELECT id FROM public.mvp_sessions WHERE ended_at IS NULL LIMIT 1")).rowCount||(await client.query("SELECT id FROM public.mvp_object_presence WHERE status='open' LIMIT 1")).rowCount)throw new AppError(409,'WORKDAY_ACTIVE_PREVIOUS_INTERVAL');
+  const result=await client.query("INSERT INTO public.mvp_work_days(day_date) VALUES($1::date) ON CONFLICT(day_date) DO NOTHING RETURNING id,day_date::text AS day_date,status,opened_at,closed_at",[p.date]);
+  if(result.rowCount!==1)throw new AppError(409,'WORKDAY_DATE_OR_VERSION_CHANGED');
+  await client.query('COMMIT');return {saved:true,item:result.rows[0]};
+ }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+// The contract alone selects these four native action paths. No generic action dispatch.
+async function assistantWorkdayWrite(type,p){
+ if(type==='day_open')return openDayForAssistant({date:p.expectedDate,orderId:p.expectedOrderId,objectId:p.expectedObjectId,dayId:null});
+ if(type==='day_close')return closeDaySafely({date:p.expectedDate,orderId:p.expectedOrderId,objectId:p.expectedObjectId,dayId:p.expectedDayId});
+ if(['presence_start','presence_stop'].includes(type))return objectPresenceAction({pool,type,p,key:p.requestKey,dayYerevan,safeDate,uuid,AppError,assistantExpected:{...p.assistantExpected,date:p.date}});
+ throw new AppError(400,'WORKDAY_INVALID_COMMAND');
+}
 /* Close only after serialized visit/session checks; never race with a presence arrival. */
-async function closeDaySafely(){
+async function closeDaySafely(expected=null){
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
   await client.query('SELECT pg_advisory_xact_lock(151106,20261107)');
-  const day=await client.query('SELECT id,status FROM public.mvp_work_days WHERE day_date=$1::date FOR UPDATE',[dayYerevan()]);
-  if(!day.rows.length||day.rows[0].status!=='open')throw new AppError(409,'Рабочий день уже закрыт или ещё не открыт.');
+  if(expected){if(expected.date!==dayYerevan())throw new AppError(409,'WORKDAY_DATE_OR_VERSION_CHANGED');await assistantWorkdayOrder(client,expected);}
+  const day=await client.query('SELECT id,status FROM public.mvp_work_days WHERE day_date=$1::date FOR UPDATE',[expected?.date||dayYerevan()]);
+  if(!day.rows.length||day.rows[0].status!=='open'||expected&&day.rows[0].id!==uuid(expected.dayId))throw new AppError(409,'Рабочий день уже закрыт или ещё не открыт.');
   if((await client.query('SELECT id FROM public.mvp_sessions WHERE ended_at IS NULL LIMIT 1')).rows.length)
    throw new AppError(409,'Сначала заверши текущий рабочий интервал.');
   if((await client.query("SELECT id FROM public.mvp_object_presence WHERE status='open' LIMIT 1")).rows.length)
    throw new AppError(409,'Сначала отметь уход с текущего объекта.');
-  const update=await client.query("UPDATE public.mvp_work_days SET status='closed',closed_at=coalesce(closed_at,now()) WHERE id=$1 AND status='open' RETURNING *",[day.rows[0].id]);
+  const update=await client.query("UPDATE public.mvp_work_days SET status='closed',closed_at=coalesce(closed_at,now()) WHERE id=$1 AND status='open' RETURNING "+(expected?"id,day_date::text AS day_date,status,opened_at,closed_at":"*"),[day.rows[0].id]);
   if(!update.rows.length)throw new AppError(409,'Рабочий день изменён. Обнови экран.');
   await client.query('COMMIT');
   return {saved:true,item:update.rows[0]};
@@ -609,11 +638,13 @@ async function handler(req,res){
    if(req.method!=='GET'||!sessionValid(req))throw new AppError(401,'Войди в приложение.');
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./public/assistant-access.html',import.meta.url)));return;
   }
-  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'||pathname==='/api/assistant/runtime/owner-activity-read'||pathname==='/api/assistant/runtime/a1-read'){
+  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'||pathname==='/api/assistant/runtime/owner-activity-read'||pathname==='/api/assistant/runtime/a1-read'||pathname==='/api/assistant/runtime/workday-read'||pathname==='/api/assistant/runtime/worker-assignment-read'){
    const config=runtimeConfig(process.env);
    if(!config)throw new AppError(404,'AI_RUNTIME_DISABLED');
    if(req.method!=='POST')throw new AppError(405,'AI_RUNTIME_POST_ONLY');
    const body=await readBody(req,30000);
+   if(pathname.endsWith('/workday-read'))return json(res,200,await runtimeScopedRead({req,body,scope:'workday',config,E:AppError,pool,read:p=>readWorkdayContext({pool,input:p,dayYerevan,E:AppError})}));
+   if(pathname.endsWith('/worker-assignment-read'))return json(res,200,await runtimeScopedRead({req,body,scope:'worker_assignment',config,E:AppError,pool,read:p=>readWorkerAssignment(pool,p,AppError)}));
    if(pathname.endsWith('/a1-read'))return json(res,200,await runtimeA1Read({req,body,config,E:AppError,pool,read:async p=>dailyA1Read(pool,p.date)}));
    if(pathname.endsWith('/owner-activity-read'))return json(res,200,await runtimeOwnerActivityRead({req,body,config,E:AppError,pool,read:async p=>{
     const u=new URL('http://localhost');for(const k of ['date','cursor','leadId'])if(p[k]!==undefined)u.searchParams.set(k,p[k]);
@@ -631,7 +662,7 @@ async function handler(req,res){
    if(pathname.endsWith('/lookup'))return json(res,200,await runtimeLookup({req,body,config,E:AppError,pool}));
    if(pathname.endsWith('/receipt'))return json(res,200,await runtimeReceipt({req,body,config,E:AppError,pool}));
    const scope=runtimePaths[pathname];
-   return json(res,200,await runtimeCommand({req,scope,body,config,E:AppError,pool,write:(s,p)=>s==='a1'?(p.date>dayYerevan()?Promise.reject(new AppError(400,'A1_FUTURE_DATE')):dailyA1Action({pool,type:p.operation==='create'?'a1_save':'a1_complete',p,key:p.requestKey,dayYerevan,safeDate,AppError})):s==='owner_activity'?ownerActivityAction({pool,type:'owner_activity_'+p.operation,p,key:p.requestKey,dayYerevan,safeDate,uuid,AppError}):s==='schedule'?(isManualScheduleOperation(p.operation)?manualScheduleSave:orderCalendarSave)({pool,p,uuid,safeDate,dayYerevan,AppError}):s==='worklog'?workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true}):action(s+'_create',p)}));
+   return json(res,200,await runtimeCommand({req,scope,body,config,E:AppError,pool,dayYerevan,readWorkday:p=>readWorkdayContext({pool,input:p,dayYerevan,E:AppError}),workdayWrite:assistantWorkdayWrite,write:(s,p)=>s==='worker_assignment'?workerAction({pool,type:'worker_assign_order',p:{orderId:p.orderId,workerId:p.workerId,requestKey:p.requestKey},key:p.requestKey,uuid,AppError,assistantAssignmentOnly:true}):s==='a1'?(p.date>dayYerevan()?Promise.reject(new AppError(400,'A1_FUTURE_DATE')):dailyA1Action({pool,type:p.operation==='create'?'a1_save':'a1_complete',p,key:p.requestKey,dayYerevan,safeDate,AppError})):s==='owner_activity'?ownerActivityAction({pool,type:'owner_activity_'+p.operation,p,key:p.requestKey,dayYerevan,safeDate,uuid,AppError}):s==='schedule'?(isManualScheduleOperation(p.operation)?manualScheduleSave:orderCalendarSave)({pool,p,uuid,safeDate,dayYerevan,AppError}):s==='worklog'?workLogFullAction({pool,type:'work_log_full_create',p,key:p.requestKey,uuid,safeDate,safeRevision,AppError,assistantAppendOnly:true}):action(s+'_create',p)}));
   }
   if(pathname===assistantClientPath){
    const permit=pilotPermit(process.env);authorizePilotClient(req,permit,AppError);

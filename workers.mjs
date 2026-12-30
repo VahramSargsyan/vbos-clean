@@ -21,7 +21,8 @@ const positiveRevision=(raw,AppError)=>{
  return n;
 };
 /** All rows and idempotency receipts commit atomically; repeated keys cannot alter a different worker/order. */
-export async function workerAction({pool,type,p,key,uuid,AppError}){
+export async function workerAction({pool,type,p,key,uuid,AppError,assistantAssignmentOnly=false}){
+ if(assistantAssignmentOnly&&type!=='worker_assign_order')throw new AppError(400,'WORKER_ASSIGNMENT_INVALID_COMMAND');
  const kinds=['worker_create','worker_update','worker_assign_order','worker_remove_order'];
  if(!kinds.includes(type))throw new AppError(404,'Неизвестная операция исполнителя.');
  const digest=hashPayload(type,p);
@@ -57,6 +58,7 @@ export async function workerAction({pool,type,p,key,uuid,AppError}){
     if(!w||w.status!=='active')throw new AppError(409,'Можно назначить только действующего исполнителя.');
     const order=(await client.query('SELECT id,status FROM public.mvp_orders WHERE id=$1 FOR UPDATE',[orderId])).rows[0];
     if(!order||!['open','active'].includes(order.status))throw new AppError(409,'Нельзя назначить исполнителя на завершённый или отсутствующий заказ.');
+    if(assistantAssignmentOnly&&(await client.query("SELECT 1 FROM public.mvp_settings WHERE setting_key='legacy_order_archive_v1:'||$1::text AND setting_value='archived' LIMIT 1",[orderId])).rowCount)throw new AppError(409,'WORKER_ASSIGNMENT_ORDER_ARCHIVED');
     if(assignment?.status==='active')item=assignment;
     else if(assignment){
      item=(await client.query("UPDATE public.mvp_worker_order_assignments SET status='active',removed_at=NULL,assigned_at=now(),updated_at=now(),revision=revision+1 WHERE id=$1 RETURNING *",[assignment.id])).rows[0];

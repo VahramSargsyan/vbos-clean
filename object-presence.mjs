@@ -31,7 +31,7 @@ export async function objectPresenceRead(pool,url,{dayYerevan,safeDate,uuid,AppE
  return {date,day:rows[0].rows[0]||null,active:rows[2].rows[0]||null,items,hasMore,nextCursor,
   model:{workDay:'whole_day',presence:'object_visit',workLog:'performed_work',ownerActivity:'separate'}};
 }
-export async function objectPresenceAction({pool,type,p,key,dayYerevan,safeDate,uuid,AppError}){
+export async function objectPresenceAction({pool,type,p,key,dayYerevan,safeDate,uuid,AppError,assistantExpected=null}){
  if(!['presence_start','presence_stop','presence_update'].includes(type))throw new AppError(404,'Неизвестная операция посещения.');
  const date=type==='presence_start'?dayYerevan():safeDate(p.date||dayYerevan());
  if(p.date && safeDate(p.date)!==date)throw new AppError(400,'Приход на объект отмечается за сегодняшний день.');
@@ -59,6 +59,7 @@ export async function objectPresenceAction({pool,type,p,key,dayYerevan,safeDate,
   await client.query('BEGIN');
   // Serialize all owner visits, including corrections, so overlap cannot race.
   await client.query('SELECT pg_advisory_xact_lock(151106,20261107)');
+  if(assistantExpected&&(assistantExpected.date!==date||date!==dayYerevan()))throw new AppError(409,'WORKDAY_DATE_OR_VERSION_CHANGED');
   const claim=await client.query("INSERT INTO public.mvp_presence_requests(request_key,action,payload_sha256,response) VALUES($1,$2,$3,'{}'::jsonb) ON CONFLICT DO NOTHING RETURNING request_key",[key,type,digest]);
   if(!claim.rowCount){
    const old=await client.query('SELECT action,payload_sha256,response FROM public.mvp_presence_requests WHERE request_key=$1',[key]);
@@ -71,6 +72,7 @@ export async function objectPresenceAction({pool,type,p,key,dayYerevan,safeDate,
   if(type==='presence_start'){
    const day=await client.query('SELECT id,status FROM public.mvp_work_days WHERE day_date=$1::date FOR UPDATE',[date]);
    if(!day.rows.length||day.rows[0].status!=='open')throw new AppError(409,'Сначала открой рабочий день. Закрытый день нельзя использовать для нового прихода.');
+   if(assistantExpected&&(day.rows[0].id!==assistantExpected.dayId||value.objectId!==assistantExpected.objectId||value.orderId!==assistantExpected.orderId))throw new AppError(409,'WORKDAY_ORDER_CONTEXT_CHANGED');
    const ob=await client.query('SELECT id FROM public.mvp_objects WHERE id=$1',[value.objectId]);
    if(!ob.rows.length)throw new AppError(400,'Объект не найден.');
    if(value.orderId){
@@ -89,6 +91,7 @@ export async function objectPresenceAction({pool,type,p,key,dayYerevan,safeDate,
    const row=old.rows[0];if(row.revision!==value.revision)throw new AppError(409,'Посещение изменилось в другой вкладке. Обнови экран.');
    id=row.id;dayId=row.day_id;objectId=row.object_id;orderId=row.order_id;status=row.status;
    if(row.date_key!==date)throw new AppError(400,'Дата посещения не совпадает.');
+   if(assistantExpected&&(row.day_id!==assistantExpected.dayId||row.object_id!==assistantExpected.objectId||row.order_id!==assistantExpected.orderId))throw new AppError(409,'WORKDAY_ORDER_CONTEXT_CHANGED');
    if(type==='presence_stop'){
     if(status!=='open')throw new AppError(409,'Посещение уже закрыто.');
     arrival=todayIso(row.arrived_at);departure=asInstant(date,value.departureTime);status='closed';
@@ -100,6 +103,7 @@ export async function objectPresenceAction({pool,type,p,key,dayYerevan,safeDate,
     notes=value.notes;
    }
   }
+  if(assistantExpected&&(new Date(arrival)>new Date()||departure&&new Date(departure)>new Date()))throw new AppError(400,'WORKDAY_FUTURE_PRESENCE');
   if(departure && new Date(departure)<new Date(arrival))throw new AppError(400,'Уход не может быть раньше прихода.');
   const overlaps=await client.query("SELECT id FROM public.mvp_object_presence WHERE day_id=$1 AND ($2::uuid IS NULL OR id<>$2::uuid) AND arrived_at<coalesce($4::timestamptz,'infinity'::timestamptz) AND coalesce(departed_at,'infinity'::timestamptz)>$3::timestamptz LIMIT 1",[dayId,id||null,arrival,departure]);
   if(overlaps.rows.length)throw new AppError(409,'Время посещений объектов не должно пересекаться.');
