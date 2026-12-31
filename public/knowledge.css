@@ -71,3 +71,10 @@ html[data-theme="dark"] .knowledge-detail-meta>div{background:var(--s2)}
 .method-filters[open] #knowledgeSourceInfo{margin:0 0 8px}
 html[data-theme] .method-filters .knowledge-favorite-label input[type=checkbox],.method-filters .knowledge-favorite-label input[type=checkbox]{width:20px;height:20px;min-width:20px;min-height:20px;max-width:20px;flex:0 0 20px;margin:0;padding:0;accent-color:var(--accent)}
 .method-filters .knowledge-favorite-label{justify-content:flex-start}
+
+/* Reading a method is content-first; only the dialog scrolls. */
+.method-full-text{max-height:none;overflow-y:visible}
+.method-source{font-size:13px;overflow-wrap:anywhere;margin:4px 0 12px}
+.method-detail-meta{margin:8px 0 14px;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);font-size:13px;color:var(--mute)}
+.method-detail-meta>summary{cursor:pointer;padding:9px 0;min-height:38px}
+.method-detail-fields{display:grid;gap:5px;padding:0 0 10px;overflow-wrap:anywhere}

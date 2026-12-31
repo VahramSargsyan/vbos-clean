@@ -250,16 +250,25 @@ function knowledgeOpenDialog(html){
 function knowledgeDetail(id){
  const item=knowledgeItem(id);
  if(!item){message('Материал не найден. Обнови SOP-базу.',true);return;}
- const meta='<div class="knowledge-detail-meta">'+
+ const loc=methodLocation(item), compact=methodsMode()&&!!loc;
+ const detailMeta=compact?'<details class="method-detail-meta"><summary>Подробнее</summary><div class="method-detail-fields">'+
+  (item.code?'<div><strong>Код:</strong> '+knowledgeEsc(item.code)+'</div>':'')+
+  '<div><strong>Тип:</strong> '+knowledgeEsc(item.type)+' · <strong>Статус:</strong> '+knowledgeEsc(({draft:'Черновик',active:'Действует',archived:'Архив'})[item.status]||item.status)+'</div>'+
+  '<div><strong>Категория:</strong> '+knowledgeEsc(loc.category+' / '+loc.subcategory)+'</div>'+
+  '<div><strong>Версия:</strong> '+knowledgeEsc(item.version||'—')+(item.sourceVersion?' · источник '+knowledgeEsc(item.sourceVersion):'')+'</div>'+
+  (item.tags?'<div><strong>Теги:</strong> '+knowledgeEsc(item.tags)+'</div>':'')+'</div></details>':
+  '<div class="knowledge-detail-meta">'+
   '<div><strong>Тип</strong><br>'+knowledgeEsc(item.type)+'</div>'+
   '<div><strong>Статус</strong><br>'+knowledgeEsc(item.status)+'</div>'+
-  '<div><strong>'+ (methodLocation(item)?'Категория / подкатегория':'Этап')+'</strong><br>'+knowledgeEsc(methodLocation(item)?methodLocation(item).category+' / '+methodLocation(item).subcategory:knowledgeStageKeys(item).map(k=>knowledgeNames[k]).join(' · ')||'Справка')+'</div>'+
+  '<div><strong>'+ (loc?'Категория / подкатегория':'Этап')+'</strong><br>'+knowledgeEsc(loc?loc.category+' / '+loc.subcategory:knowledgeStageKeys(item).map(k=>knowledgeNames[k]).join(' · ')||'Справка')+'</div>'+
   '<div><strong>Версия / источник</strong><br>'+knowledgeEsc(item.version||'—')+(item.sourceName?' · '+knowledgeEsc(item.sourceName):'')+
   (item.sourceVersion?' · источник '+knowledgeEsc(item.sourceVersion):'')+'</div></div>';
- knowledgeOpenDialog('<h2>'+knowledgeEsc((knowledgeDisplayCode(item.code)?item.code+' · ':'')+knowledgeDisplayTitle(item.title))+'</h2>'+meta+
-  (item.summary?'<section class="card"><strong>Коротко</strong><div>'+knowledgeEsc(item.summary)+'</div></section>':'')+
-  '<div class="knowledge-full-text">'+knowledgeEsc(item.fullText||'Текст пока не заполнен.')+'</div>'+
-  (item.tags?'<p class="muted">Теги: '+knowledgeEsc(item.tags)+'</p>':'')+
+ const heading=knowledgeEsc((!compact&&knowledgeDisplayCode(item.code)?item.code+' · ':'')+knowledgeDisplayTitle(item.title));
+ const summary=item.summary?'<section class="card"><strong>Коротко</strong><div>'+knowledgeEsc(item.summary)+'</div></section>':'';
+ const content='<div class="knowledge-full-text'+(compact?' method-full-text':'')+'">'+knowledgeEsc(item.fullText||'Текст пока не заполнен.')+'</div>';
+ const source=compact&&item.sourceName?'<p class="method-source muted"><strong>Источник:</strong> '+knowledgeEsc(item.sourceName)+'</p>':'';
+ knowledgeOpenDialog('<h2>'+heading+'</h2>'+(compact?'':detailMeta)+summary+content+source+
+  (compact?detailMeta:(item.tags?'<p class="muted">Теги: '+knowledgeEsc(item.tags)+'</p>':''))+
   '<div class="actions"><button type="button" data-knowledge-favorite="'+knowledgeEsc(item.knowledgeId)+'"'+
    (knowledgeState.writeEnabled?'':' disabled')+'>'+(String(item.favorite)==='true'?'★ В избранном':'☆ В избранное')+'</button>'+
   '<button type="button" class="primary" data-knowledge-edit="'+knowledgeEsc(item.knowledgeId)+'"'+
