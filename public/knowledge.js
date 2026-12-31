@@ -12,15 +12,32 @@ const knowledgeNames=Object.fromEntries(knowledgeStages);
 knowledgeNames.OTHER='Справка';
 knowledgeNames.IMPROVEMENTS='Итоги и улучшения';
 knowledgeNames.STOP='STOP / исключения';
+const methodCategories=[
+ 'Стратегия и цели','Принятие решений и приоритеты','Лидерство и развитие сотрудников',
+ 'Системы и бизнес-процессы','Качество и безопасность','Производительность и аналитика',
+ 'Клиенты и изучение рынка','Продажи и переговоры','Финансы и капитал','Личная эффективность и привычки'
+];
+function methodLocation(item){
+ if(String(item?.code||'').trim().toUpperCase()==='4.11-DELEGATION')
+  return {category:methodCategories[2],subcategory:'Делегирование',linked:true};
+ const [root,category,...rest]=String(item?.sectionPath||'').split('/').map(x=>x.trim());
+ if(root!=='Методы'||!category)return null;
+ return {category,subcategory:rest.filter(Boolean).join(' / ')||'Общее',linked:false};
+}
+function methodCategoryOptions(){
+ return [...new Set([...methodCategories,...knowledgeState.items.map(x=>methodLocation(x)?.category).filter(Boolean)])];
+}
+const methodsMode=()=>typeof tab!=='undefined'&&tab==='methods';
+let knowledgeViewMode='knowledge';
 let knowledgeSessionEpoch=0;
 const knowledgeState={loaded:false,loading:false,items:[],error:'',meta:null,
  writeEnabled:false,phase:'LEGACY',query:'',type:'ALL',status:'active',stage:'ALL',favoritesOnly:false,
- pendingFavorites:new Map()};
+ methodCategory:'ALL',pendingFavorites:new Map()};
 function knowledgeResetSession(){
- knowledgeSessionEpoch++;
+ knowledgeSessionEpoch++;knowledgeViewMode='knowledge';
  Object.assign(knowledgeState,{loaded:false,loading:false,items:[],error:'',meta:null,
   writeEnabled:false,phase:'LEGACY',query:'',type:'ALL',status:'active',stage:'ALL',favoritesOnly:false,
-  pendingFavorites:new Map()});
+  methodCategory:'ALL',pendingFavorites:new Map()});
  const dialog=document.querySelector('#knowledgeDialog');
  if(dialog?.open)dialog.close();
  if(dialog)dialog.textContent='';
@@ -63,6 +80,12 @@ function knowledgeStageKeys(item){
  return stages;
 }
 function knowledgeView(){
+ const methods=methodsMode();
+ if(knowledgeViewMode!==(methods?'methods':'knowledge')){
+  knowledgeViewMode=methods?'methods':'knowledge';
+  Object.assign(knowledgeState,{query:'',type:'ALL',status:methods?'ALL':'active',stage:'ALL',methodCategory:'ALL',favoritesOnly:false});
+ }
+ if(methods)return methodsView();
  let s='<section class="knowledge-screen" aria-label="SOP / База знаний"><div class="row knowledge-heading">'+
   '<div><h1>SOP / База знаний</h1><p class="muted">Шпаргалка для сложных и уставших моментов. Здесь нет обязательного прохождения SOP и нет блокировки заказов.</p></div>'+
   '<div class="actions"><button type="button" data-knowledge-refresh>Обновить</button>'+
@@ -89,9 +112,26 @@ function knowledgeView(){
   '<dialog id="knowledgeDialog" class="knowledge-dialog" aria-label="Материал SOP"></dialog></section>';
  return s;
 }
+function methodsView(){
+ return '<section class="knowledge-screen" aria-label="Методы"><div class="row knowledge-heading">'+
+ '<div><h1>Методы</h1><p class="muted">Практические подсказки из книг и опыта. Черновики — для проверки на практике, не обязательные СОП.</p></div>'+
+ '<div class="actions"><button type="button" data-knowledge-refresh>Обновить</button>'+
+ '<button type="button" class="primary" data-knowledge-new'+(knowledgeState.writeEnabled?'':' disabled')+'>+ Метод</button></div></div>'+
+ '<section class="card"><div id="knowledgeSourceInfo" class="muted" aria-live="polite"></div>'+
+ '<div class="knowledge-filters"><label>Категория<select id="methodCategoryFilter">'+
+ [['ALL','Все категории'],...methodCategoryOptions().map(x=>[x,x])].map(([id,title])=>knowledgeOption(id,title,knowledgeState.methodCategory)).join('')+'</select></label>'+
+ '<label>Поиск<input type="search" id="knowledgeSearchInput" placeholder="Например, похвала" value="'+knowledgeEsc(knowledgeState.query)+'"></label>'+
+ '<label>Статус<select id="knowledgeStatusFilter">'+
+ [['ALL','Все'],['active','Действующие'],['draft','Черновики'],['archived','Архив']].map(([id,title])=>knowledgeOption(id,title,knowledgeState.status)).join('')+'</select></label>'+
+ '<label class="knowledge-favorite-label"><input id="knowledgeFavoritesOnly" type="checkbox"'+(knowledgeState.favoritesOnly?' checked':'')+'> Только ★</label></div>'+
+ '<div id="knowledgeResultSummary" class="muted" aria-live="polite"></div></section>'+
+ '<div id="knowledgeList" class="knowledge-list" aria-live="polite"><p class="muted">Загружаю методы…</p></div>'+
+ '<dialog id="knowledgeDialog" class="knowledge-dialog" aria-label="Метод"></dialog></section>';
+}
 function knowledgeVisibleItems(){
  const needle=knowledgeState.query.trim().toLowerCase();
  return knowledgeState.items.filter(item=>
+  (methodsMode()?!!methodLocation(item)&&(knowledgeState.methodCategory==='ALL'||methodLocation(item).category===knowledgeState.methodCategory):(!methodLocation(item)||methodLocation(item).linked))&&
   (knowledgeState.type==='ALL'||String(item.type)===knowledgeState.type)&&
   (knowledgeState.status==='ALL'||String(item.status)===knowledgeState.status)&&
   (!knowledgeState.favoritesOnly||String(item.favorite)==='true')&&
@@ -106,6 +146,7 @@ function knowledgeRefreshResults(){
  const select=root.querySelector('#knowledgeStageFilter');
  if(select&&select.value!==knowledgeState.stage)select.value=knowledgeState.stage;
  const meta=knowledgeState.meta||{},source=root.querySelector('#knowledgeSourceInfo');
+ if(methodsMode()){methodRefreshResults(root,list,source);return;}
  source.innerHTML='<strong>'+knowledgeEsc(meta.sourceName||'SOP / База знаний')+'</strong>'+
   (meta.sourceVersion?' · '+knowledgeEsc(meta.sourceVersion):'')+
   '<div>'+knowledgeEsc(String(meta.detailedSopCards||0))+' подробных SOP-карточек из подтверждённого источника · '+
@@ -117,7 +158,7 @@ function knowledgeRefreshResults(){
  const items=knowledgeVisibleItems();
  root.querySelector('#knowledgeResultSummary').textContent=
   (knowledgeState.stage==='ALL'?'Все этапы':knowledgeNames[knowledgeState.stage])+
-  ' · показано '+items.length+' из '+knowledgeState.items.length;
+  ' · показано '+items.length+' из '+knowledgeState.items.filter(item=>!methodLocation(item)||methodLocation(item).linked).length;
  if(!items.length){list.innerHTML='<div class="card">Ничего не найдено. Измени этап, поиск/фильтры или добавь новый материал.</div>';return;}
  const groups=new Map();
  for(const item of items){
@@ -142,6 +183,27 @@ function knowledgeRefreshResults(){
      ' aria-label="'+(f?'Убрать из избранного':'Добавить в избранное')+'">'+(f?'★':'☆')+'</button></article>';
   }).join('')+'</section>').join('');
 }
+function methodRefreshResults(root,list,source){
+ source.textContent=knowledgeState.writeEnabled?'Общее хранилище с SOP. Методы не меняют рабочие процессы автоматически.':'Чтение; редактирование недоступно.';
+ if(knowledgeState.error){list.innerHTML='<div class="card" role="alert">'+knowledgeEsc(knowledgeState.error)+'</div>';return;}
+ if(!knowledgeState.loaded){list.innerHTML='<p class="muted">Загружаю методы…</p>';return;}
+ const items=knowledgeVisibleItems(),all=knowledgeState.items.filter(methodLocation);
+ root.querySelector('#knowledgeResultSummary').textContent='Показано '+items.length+' из '+all.length+' методов';
+ const groups=new Map();
+ for(const item of items){
+  const loc=methodLocation(item), key=loc.category;
+  if(!groups.has(key))groups.set(key,new Map());
+  const sub=groups.get(key);
+  if(!sub.has(loc.subcategory))sub.set(loc.subcategory,[]);
+  sub.get(loc.subcategory).push(item);
+ }
+ if(!items.length){list.innerHTML='<div class="card">Пока нет методов по выбранным фильтрам.</div>';return;}
+ list.innerHTML=methodCategoryOptions().filter(x=>groups.has(x)).map(category=>
+  '<section class="knowledge-stage-group"><h2>'+knowledgeEsc(category)+'</h2>'+
+  [...groups.get(category)].map(([sub,rows])=>'<h3 class="method-subheading">'+knowledgeEsc(sub)+' <span class="muted">('+rows.length+')</span></h3>'+
+   rows.map(item=>'<article class="knowledge-title-row"><button type="button" data-knowledge-open="'+knowledgeEsc(item.knowledgeId)+'"><span>'+knowledgeEsc(knowledgeDisplayTitle(item.title))+'</span><span aria-hidden="true">›</span></button>'+
+   '<button type="button" data-knowledge-favorite="'+knowledgeEsc(item.knowledgeId)+'"'+(knowledgeState.writeEnabled?'':' disabled')+' aria-label="'+(String(item.favorite)==='true'?'Убрать из избранного':'Добавить в избранное')+'">'+(String(item.favorite)==='true'?'★':'☆')+'</button></article>').join('')).join('')+'</section>').join('');
+}
 async function knowledgeLoad(force=false){
  if(knowledgeState.loading||knowledgeState.loaded&&!force)return;
  const epoch=knowledgeSessionEpoch;
@@ -159,7 +221,7 @@ async function knowledgeLoad(force=false){
   Object.assign(knowledgeState,{items:[],meta:null,writeEnabled:false,phase:'LEGACY',error:'Не удалось загрузить SOP / базу знаний. '+e.message,loaded:true});
  }
  finally{
-  if(epoch===knowledgeSessionEpoch){knowledgeState.loading=false;if(tab==='knowledge'){render();}}
+  if(epoch===knowledgeSessionEpoch){knowledgeState.loading=false;if(tab==='knowledge'||tab==='methods'){render();}}
  }
 }
 function knowledgeMount(){if(!knowledgeState.loaded&&!knowledgeState.loading)void knowledgeLoad();else knowledgeRefreshResults();}
@@ -179,8 +241,8 @@ function knowledgeDetail(id){
  const meta='<div class="knowledge-detail-meta">'+
   '<div><strong>Тип</strong><br>'+knowledgeEsc(item.type)+'</div>'+
   '<div><strong>Статус</strong><br>'+knowledgeEsc(item.status)+'</div>'+
-  '<div><strong>Этап</strong><br>'+knowledgeEsc(knowledgeStageKeys(item).map(k=>knowledgeNames[k]).join(' · ')||'Справка')+'</div>'+
-  '<div><strong>Версия / источник</strong><br>'+knowledgeEsc(item.version||'—')+
+  '<div><strong>'+ (methodLocation(item)?'Категория / подкатегория':'Этап')+'</strong><br>'+knowledgeEsc(methodLocation(item)?methodLocation(item).category+' / '+methodLocation(item).subcategory:knowledgeStageKeys(item).map(k=>knowledgeNames[k]).join(' · ')||'Справка')+'</div>'+
+  '<div><strong>Версия / источник</strong><br>'+knowledgeEsc(item.version||'—')+(item.sourceName?' · '+knowledgeEsc(item.sourceName):'')+
   (item.sourceVersion?' · источник '+knowledgeEsc(item.sourceVersion):'')+'</div></div>';
  knowledgeOpenDialog('<h2>'+knowledgeEsc((knowledgeDisplayCode(item.code)?item.code+' · ':'')+knowledgeDisplayTitle(item.title))+'</h2>'+meta+
   (item.summary?'<section class="card"><strong>Коротко</strong><div>'+knowledgeEsc(item.summary)+'</div></section>':'')+
@@ -195,7 +257,8 @@ function knowledgeEditor(id=''){
  if(!knowledgeState.writeEnabled){message('Запись SOP недоступна до подтверждения миграции.',true);return;}
  const item=id?knowledgeItem(id):null;
  if(id&&!item){message('Материал не найден.',true);return;}
- const row=item||{status:'active',type:'REFERENCE',priority:'MEDIUM',favorite:'false'};
+ const row=item||{status:methodsMode()?'draft':'active',type:'REFERENCE',priority:'MEDIUM',favorite:'false',
+  sectionPath:methodsMode()?'Методы / '+(knowledgeState.methodCategory==='ALL'?methodCategories[2]:knowledgeState.methodCategory)+' / ':''};
  const input=(name,title,max,extra='')=>'<label'+(extra?' class="'+extra+'"':'')+'>'+title+
   '<input name="'+name+'" value="'+knowledgeEsc(row[name]||'')+'" maxlength="'+max+'"'+
   (name==='title'?' required':'')+'></label>';
@@ -203,18 +266,20 @@ function knowledgeEditor(id=''){
   choices.map(([a,b])=>knowledgeOption(a,b,row[name])).join('')+'</select></label>';
  const textarea=(name,label,max)=>'<label class="wide">'+label+'<textarea name="'+name+
   '" maxlength="'+max+'">'+knowledgeEsc(row[name]||'')+'</textarea></label>';
- const html='<h2>'+(id?'Редактировать материал':'Новый материал')+'</h2>'+
+ const html='<h2>'+(methodsMode()?(id?'Редактировать метод':'Новый метод'):(id?'Редактировать материал':'Новый материал'))+'</h2>'+
   '<form id="knowledgeEditForm" class="knowledge-editor-grid" data-knowledge-form>'+
   '<input type="hidden" name="knowledgeId" value="'+knowledgeEsc(row.knowledgeId||'')+'">'+
   select('type','Тип',[['SOP','SOP'],['CHECKLIST','Чек-лист'],['RULE','Правило'],['STANDARD','Стандарт'],['EXPERIENCE','Опыт'],['REFERENCE','Справка']])+
   select('status','Статус',[['active','Действует'],['draft','Черновик'],['archived','Архив']])+
   input('code','Код',80)+input('version','Версия',60)+
-  input('title','Название',300,'wide')+input('sectionPath','Раздел / путь',300,'wide')+
+  input('title','Название',300,'wide')+
+  (methodsMode()&&!methodLocation(item)?.linked?'<label>Категория<select name="methodCategory">'+methodCategoryOptions().map(x=>knowledgeOption(x,x,methodLocation(row)?.category||methodCategories[2])).join('')+'</select></label>'+
+  '<label>Подкатегория<input name="methodSubcategory" value="'+knowledgeEsc(methodLocation(row)?.subcategory==='Общее'?'':methodLocation(row)?.subcategory||'')+'" maxlength="160"></label>':input('sectionPath','Раздел / путь',300,'wide'))+
   select('priority','Приоритет',[['LOW','Низкий'],['MEDIUM','Средний'],['HIGH','Высокий'],['CRITICAL','Критический']])+
   select('favorite','Избранное',[['false','Нет'],['true','Да']])+
   textarea('summary','Коротко',2000)+textarea('fullText','Полный текст',49000)+
   input('tags','Теги',1000,'wide')+
-  '<input type="hidden" name="sourceName" value="'+knowledgeEsc(row.sourceName||'')+'">'+
+  (methodsMode()&&!methodLocation(item)?.linked?input('sourceName','Источник',300,'wide'):'<input type="hidden" name="sourceName" value="'+knowledgeEsc(row.sourceName||'')+'">')+
   '<input type="hidden" name="sourceVersion" value="'+knowledgeEsc(row.sourceVersion||'')+'">'+
   '<input type="hidden" name="sortOrder" value="'+knowledgeEsc(row.sortOrder||0)+'">'+
   '<div class="actions wide"><button type="button" data-knowledge-close>Отмена</button>'+
@@ -226,6 +291,10 @@ async function knowledgeSubmit(form){
  const epoch=knowledgeSessionEpoch;
  const button=form.querySelector('button[type="submit"]');
  const payload=Object.fromEntries(new FormData(form));
+ if(payload.methodCategory){
+  payload.sectionPath=['Методы',payload.methodCategory,payload.methodSubcategory.trim()].filter(Boolean).join(' / ');
+  delete payload.methodCategory;delete payload.methodSubcategory;
+ }
  const requestKey=form.dataset.requestKey||crypto.randomUUID();
  form.dataset.requestKey=requestKey;
  button.disabled=true;button.textContent='Сохраняю…';
@@ -279,7 +348,7 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{
  const id=e.target?.id;
  const fields={knowledgeStageFilter:'stage',knowledgeTypeFilter:'type',
-  knowledgeStatusFilter:'status',knowledgeFavoritesOnly:'favoritesOnly'};
+  knowledgeStatusFilter:'status',knowledgeFavoritesOnly:'favoritesOnly',methodCategoryFilter:'methodCategory'};
  if(fields[id]){knowledgeState[fields[id]]=id==='knowledgeFavoritesOnly'?e.target.checked:e.target.value;knowledgeRefreshResults();}
 });
 document.addEventListener('submit',e=>{

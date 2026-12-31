@@ -181,3 +181,45 @@ test('S1: failed refresh clears previous card data and write permission',async()
  assert.equal(scope.knowledgeItem('KNW-2026-0001'),undefined);
  assert.match(scope.knowledgeView(),/data-knowledge-new disabled/);
 });
+
+test('Methods use same records, explicit paths, categories and existing delegation link without duplicates',async()=>{
+ const js=readFileSync(new URL('../public/knowledge.js',import.meta.url),'utf8');
+ const idx=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+ const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+ assert.match(idx,/data-tab="methods">Методы/);assert.match(app,/tab==='methods'\?knowledgeView\(\)/);
+ const listeners={};
+ const elements={knowledgeList:{},knowledgeResultSummary:{},knowledgeSourceInfo:{}};
+ const root={querySelector:s=>elements[s.slice(1)]||null,querySelectorAll:()=>[]};
+ const dialog={open:false,showModal(){this.open=true;},close(){this.open=false;},querySelector(){return null;}};
+ const scope={document:{addEventListener(n,cb){listeners[n]=cb;},querySelector:s=>s==='.knowledge-screen'?root:s==='#knowledgeDialog'?dialog:null},
+  tab:'methods',render(){},message(){},api:async()=>({items:[
+   item({knowledgeId:'praise',code:'M-P',title:'Похвала',status:'draft',sectionPath:'Методы / Лидерство и развитие сотрудников / Обратная связь'}),
+   item({knowledgeId:'redirect',code:'M-R',title:'Смена направления',status:'draft',sectionPath:'Методы / Лидерство и развитие сотрудников / Обратная связь'}),
+   item({knowledgeId:'finance',code:'M-F',title:'Резерв',status:'active',sectionPath:'Методы / Финансы и капитал / Риски'}),
+   item({knowledgeId:'original-delegation',code:'4.11-DELEGATION',title:'Делегирование',status:'draft',sectionPath:'Работа / Помощник'}),
+   item({knowledgeId:'original-sop',code:'4.11',title:'Работа помощника',status:'active'}),
+  ],writeEnabled:true,authority:'CLEAN'})};
+ runInNewContext(js,scope);
+ await scope.knowledgeLoad();
+ const html=scope.knowledgeView();
+ assert.match(html,/<h1>Методы<\/h1>/);assert.match(html,/Финансы и капитал/);
+ scope.knowledgeRefreshResults();
+ assert.match(elements.knowledgeList.innerHTML,/Обратная связь/);
+ assert.match(elements.knowledgeList.innerHTML,/Делегирование/);
+ assert.doesNotMatch(elements.knowledgeList.innerHTML,/Работа помощника/);
+ assert.match(elements.knowledgeResultSummary.textContent,/4 из 4/);
+ listeners.change({target:{id:'methodCategoryFilter',value:'Финансы и капитал'}});
+ assert.match(elements.knowledgeList.innerHTML,/Резерв/);
+ assert.doesNotMatch(elements.knowledgeList.innerHTML,/Похвала/);
+ scope.knowledgeEditor();
+ assert.match(dialog.innerHTML,/name="methodCategory"/);
+ assert.match(dialog.innerHTML,/value="Финансы и капитал" selected/);
+ assert.match(dialog.innerHTML,/name="methodSubcategory"/);
+ assert.match(dialog.innerHTML,/name="sourceName"/);
+ scope.tab='knowledge';scope.knowledgeView();
+ assert.deepEqual(Array.from(scope.knowledgeVisibleItems().map(x=>x.knowledgeId)),['original-sop']);
+ listeners.change({target:{id:'knowledgeStatusFilter',value:'ALL'}});
+ assert.deepEqual(Array.from(scope.knowledgeVisibleItems().map(x=>x.knowledgeId)),['original-delegation','original-sop']);
+ scope.tab='methods';scope.knowledgeView();
+ assert.equal(scope.knowledgeVisibleItems().length,4);
+});

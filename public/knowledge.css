@@ -48,3 +48,7 @@ html[data-theme="dark"] .knowledge-stage-group h2 span{border-color:var(--hairli
 html[data-theme="dark"] .knowledge-stage-chips button.active{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
 html[data-theme="dark"] .knowledge-dialog::backdrop{background:var(--overlay)}
 html[data-theme="dark"] .knowledge-detail-meta>div{background:var(--s2)}
+
+.method-subheading{margin:8px 0 0;font-size:15px;font-weight:600}
+[aria-label="Методы"] .knowledge-title-row>button:first-child>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+[aria-label="Методы"] .knowledge-title-row>button:first-child>span:nth-child(2){flex:0 0 auto}

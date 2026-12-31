@@ -4107,7 +4107,7 @@ function render(){
  if(tab!=='crm'){estimateWorkspaceOpen=false;if(crmDetailId){crmDetailId=null;crmReminderEditorLeadId=null;}}
  $('#tabs').querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  for(const group of $('#content').querySelectorAll('[data-lead-status-group],[data-lead-order-recovery]'))crmLeadGroupOpen[group.dataset.leadStatusGroup||'recovery']=group.open;
- renderContentWithChecklist(tab==='goals'?'<div id="goalsMount"><h1>Цели до 2031 года</h1><p class="muted">Загружаю…</p></div>':tab==='today'?todayView():tab==='myWork'?myWorkView():tab==='schedule'?scheduleView():tab==='crm'?crmView():tab==='knowledge'?knowledgeView():tab==='estimator'?estimatorView():tab==='clients'?clientsView():tab==='objects'?objectsView():tab==='orders'?ordersView():tab==='workers'?workersView():tab==='masters'?ms1View():tab==='serviceReference'?serviceReferenceView():tab==='historyOrders'?historyOrdersView():tab==='historyCrm'?historyCrmView():tab==='history'?historyView():tab==='catalog'?catalogView():tab==='engineering'?engineeringView():tab==='finance'||tab==='capital'?financeCapitalView(tab):tab==='analytics'?'<div id="analyticsA1Mount"><h1>Аналитика</h1><p class="muted">Загружаю…</p></div>':reportView());
+ renderContentWithChecklist(tab==='goals'?'<div id="goalsMount"><h1>Цели до 2031 года</h1><p class="muted">Загружаю…</p></div>':tab==='today'?todayView():tab==='myWork'?myWorkView():tab==='schedule'?scheduleView():tab==='crm'?crmView():tab==='knowledge'?knowledgeView():tab==='methods'?knowledgeView():tab==='estimator'?estimatorView():tab==='clients'?clientsView():tab==='objects'?objectsView():tab==='orders'?ordersView():tab==='workers'?workersView():tab==='masters'?ms1View():tab==='serviceReference'?serviceReferenceView():tab==='historyOrders'?historyOrdersView():tab==='historyCrm'?historyCrmView():tab==='history'?historyView():tab==='catalog'?catalogView():tab==='engineering'?engineeringView():tab==='finance'||tab==='capital'?financeCapitalView(tab):tab==='analytics'?'<div id="analyticsA1Mount"><h1>Аналитика</h1><p class="muted">Загружаю…</p></div>':reportView());
  const goalsMount=document.querySelector('#goalsMount');
  if(goalsMount)void import('./goals-v1-view.mjs').then(m=>{if(goalsMount.isConnected)m.mount(goalsMount,api);}).catch(()=>{if(goalsMount.isConnected)goalsMount.textContent='Цели не загрузились. Открой раздел повторно.';});
  const realChecklistMount=document.querySelector('#content [data-c1-estimate-order],#content [data-c1-manual-order]');
@@ -4133,7 +4133,7 @@ function render(){
   }
  }
  if(tab==='crm'&&!crmDetailId&&!estimateWorkspaceOpen)void mountLegacyTransfers();
- if(tab==='knowledge')knowledgeMount();
+ if(tab==='knowledge')knowledgeMount();if(tab==='methods')knowledgeMount();
  if(tab==='historyOrders')void mountHistoricalOrders();
  if(tab==='historyCrm')void mountHistoricalCrm();
  if(tab==='analytics')void mountAnalyticsA1View();

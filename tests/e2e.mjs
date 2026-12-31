@@ -4390,6 +4390,18 @@ try{
   console.log('C1_ORDER_SOURCE_PG_MIGRATION_ROLLBACK_EXISTING_HISTORY_OWNER_AUTH_REPLAY_STALE_NO_ESTIMATE_OR_WORKLOG_PASS');
 
  }
+ if(process.env.VBOS_METHODS_BROWSER==='1'){
+  await database.query(readFileSync(new URL('../migrations/0038_legacy_sop_knowledge_CANDIDATE.sql',import.meta.url),'utf8'));
+  await database.query("UPDATE public.mvp_knowledge_authority SET phase='CLEAN',source_snapshot_hash=$1",['a'.repeat(64)]);
+  for(const p of [
+   {title:'Синтетическое делегирование',code:'4.11-DELEGATION',sectionPath:'Работа / Помощник'},
+   {title:'Синтетическая похвала',code:'METHOD-TEST',sectionPath:'Методы / Лидерство и развитие сотрудников / Обратная связь'}
+  ]){
+   const r=await request('/api/knowledge/save',{requestKey:randomUUID(),payload:{...p,status:'draft',type:'REFERENCE',priority:'MEDIUM',favorite:'false'}},cookie);
+   assert.equal(r.status,200,r.body.error);
+  }
+  await (await import('./fixtures/methods-browser.mjs')).verifyMethodsBrowser({base,cookie});
+ }
  console.log('DISPOSABLE_REAL_POSTGRES_AUTH_HTTP_E2E_PASS');
 }finally{
  if(server){server.kill('SIGTERM');await sleep(150);}
