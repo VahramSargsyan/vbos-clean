@@ -205,6 +205,9 @@ test('Methods use same records, explicit paths, categories and existing delegati
  assert.match(html,/<h1>Методы<\/h1>/);assert.match(html,/Финансы и капитал/);
  scope.knowledgeRefreshResults();
  assert.match(elements.knowledgeList.innerHTML,/Обратная связь/);
+ assert.equal((elements.knowledgeList.innerHTML.match(/class="goals-year method-category"/g)||[]).length,10);
+ assert.doesNotMatch(elements.knowledgeList.innerHTML,/<details[^>]* open>/);
+ assert.match(html,/<details class="card method-filters" data-method-filters>/);
  assert.match(elements.knowledgeList.innerHTML,/Делегирование/);
  assert.doesNotMatch(elements.knowledgeList.innerHTML,/Работа помощника/);
  assert.match(elements.knowledgeResultSummary.textContent,/4 из 4/);

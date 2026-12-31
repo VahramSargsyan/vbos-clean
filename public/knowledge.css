@@ -52,3 +52,22 @@ html[data-theme="dark"] .knowledge-detail-meta>div{background:var(--s2)}
 .method-subheading{margin:8px 0 0;font-size:15px;font-weight:600}
 [aria-label="Методы"] .knowledge-title-row>button:first-child>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
 [aria-label="Методы"] .knowledge-title-row>button:first-child>span:nth-child(2){flex:0 0 auto}
+
+/* Methods use the familiar collapsible year-card pattern from Goals. */
+.method-directory{gap:8px}
+.method-directory .goals-year{margin:0;padding:9px 12px}
+.method-directory .goals-year>summary{min-height:46px;cursor:pointer}
+.method-directory .goals-year>summary b{font-size:17px;overflow-wrap:anywhere}
+.method-directory .goals-year>summary small,.method-subcategory>summary small{font-size:12px;color:var(--mute);white-space:nowrap}
+.method-subcategory{border-top:1px solid var(--hairline);padding:2px 0}
+.method-subcategory>summary,.method-filters>summary{display:flex;align-items:center;gap:8px;list-style:none;cursor:pointer;min-height:40px}
+.method-subcategory>summary:before,.method-filters>summary:before{content:'▸';color:var(--accent)}
+.method-subcategory[open]>summary:before,.method-filters[open]>summary:before{content:'▾'}
+.method-subcategory>summary>span{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.method-card-list{display:grid;gap:6px;padding-bottom:6px}
+.method-empty{margin:5px 0}
+.method-filters{padding:6px 12px}
+.method-filters>summary #knowledgeResultSummary{margin-left:auto;font-size:12px}
+.method-filters[open] #knowledgeSourceInfo{margin:0 0 8px}
+html[data-theme] .method-filters .knowledge-favorite-label input[type=checkbox],.method-filters .knowledge-favorite-label input[type=checkbox]{width:20px;height:20px;min-width:20px;min-height:20px;max-width:20px;flex:0 0 20px;margin:0;padding:0;accent-color:var(--accent)}
+.method-filters .knowledge-favorite-label{justify-content:flex-start}

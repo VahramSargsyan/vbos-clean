@@ -32,12 +32,12 @@ let knowledgeViewMode='knowledge';
 let knowledgeSessionEpoch=0;
 const knowledgeState={loaded:false,loading:false,items:[],error:'',meta:null,
  writeEnabled:false,phase:'LEGACY',query:'',type:'ALL',status:'active',stage:'ALL',favoritesOnly:false,
- methodCategory:'ALL',pendingFavorites:new Map()};
+ methodCategory:'ALL',methodLastCategory:'',methodOpenCategories:new Set(),methodOpenSubcategories:new Set(),methodFiltersOpen:false,pendingFavorites:new Map()};
 function knowledgeResetSession(){
  knowledgeSessionEpoch++;knowledgeViewMode='knowledge';
  Object.assign(knowledgeState,{loaded:false,loading:false,items:[],error:'',meta:null,
   writeEnabled:false,phase:'LEGACY',query:'',type:'ALL',status:'active',stage:'ALL',favoritesOnly:false,
-  methodCategory:'ALL',pendingFavorites:new Map()});
+  methodCategory:'ALL',methodLastCategory:'',methodOpenCategories:new Set(),methodOpenSubcategories:new Set(),methodFiltersOpen:false,pendingFavorites:new Map()});
  const dialog=document.querySelector('#knowledgeDialog');
  if(dialog?.open)dialog.close();
  if(dialog)dialog.textContent='';
@@ -83,7 +83,7 @@ function knowledgeView(){
  const methods=methodsMode();
  if(knowledgeViewMode!==(methods?'methods':'knowledge')){
   knowledgeViewMode=methods?'methods':'knowledge';
-  Object.assign(knowledgeState,{query:'',type:'ALL',status:methods?'ALL':'active',stage:'ALL',methodCategory:'ALL',favoritesOnly:false});
+  Object.assign(knowledgeState,{query:'',type:'ALL',status:methods?'ALL':'active',stage:'ALL',methodCategory:'ALL',methodLastCategory:'',methodOpenCategories:new Set(),methodOpenSubcategories:new Set(),methodFiltersOpen:false,favoritesOnly:false});
  }
  if(methods)return methodsView();
  let s='<section class="knowledge-screen" aria-label="SOP / База знаний"><div class="row knowledge-heading">'+
@@ -114,18 +114,18 @@ function knowledgeView(){
 }
 function methodsView(){
  return '<section class="knowledge-screen" aria-label="Методы"><div class="row knowledge-heading">'+
- '<div><h1>Методы</h1><p class="muted">Практические подсказки из книг и опыта. Черновики — для проверки на практике, не обязательные СОП.</p></div>'+
+ '<div><h1>Методы</h1><p class="muted">Шпаргалки из книг и опыта.</p></div>'+
  '<div class="actions"><button type="button" data-knowledge-refresh>Обновить</button>'+
  '<button type="button" class="primary" data-knowledge-new'+(knowledgeState.writeEnabled?'':' disabled')+'>+ Метод</button></div></div>'+
- '<section class="card"><div id="knowledgeSourceInfo" class="muted" aria-live="polite"></div>'+
+ '<details class="card method-filters" data-method-filters'+(knowledgeState.methodFiltersOpen?' open':'')+'><summary>Поиск и фильтры <span id="knowledgeResultSummary" class="muted" aria-live="polite"></span></summary><div id="knowledgeSourceInfo" class="muted" aria-live="polite"></div>'+
  '<div class="knowledge-filters"><label>Категория<select id="methodCategoryFilter">'+
  [['ALL','Все категории'],...methodCategoryOptions().map(x=>[x,x])].map(([id,title])=>knowledgeOption(id,title,knowledgeState.methodCategory)).join('')+'</select></label>'+
  '<label>Поиск<input type="search" id="knowledgeSearchInput" placeholder="Например, похвала" value="'+knowledgeEsc(knowledgeState.query)+'"></label>'+
  '<label>Статус<select id="knowledgeStatusFilter">'+
  [['ALL','Все'],['active','Действующие'],['draft','Черновики'],['archived','Архив']].map(([id,title])=>knowledgeOption(id,title,knowledgeState.status)).join('')+'</select></label>'+
  '<label class="knowledge-favorite-label"><input id="knowledgeFavoritesOnly" type="checkbox"'+(knowledgeState.favoritesOnly?' checked':'')+'> Только ★</label></div>'+
- '<div id="knowledgeResultSummary" class="muted" aria-live="polite"></div></section>'+
- '<div id="knowledgeList" class="knowledge-list" aria-live="polite"><p class="muted">Загружаю методы…</p></div>'+
+ '</details>'+
+ '<div id="knowledgeList" class="knowledge-list method-directory" aria-live="polite"><p class="muted">Загружаю методы…</p></div>'+
  '<dialog id="knowledgeDialog" class="knowledge-dialog" aria-label="Метод"></dialog></section>';
 }
 function knowledgeVisibleItems(){
@@ -183,8 +183,10 @@ function knowledgeRefreshResults(){
      ' aria-label="'+(f?'Убрать из избранного':'Добавить в избранное')+'">'+(f?'★':'☆')+'</button></article>';
   }).join('')+'</section>').join('');
 }
+function methodSubKey(category,sub){return JSON.stringify([category,sub]);}
+function methodHasFilters(){return !!knowledgeState.query.trim()||knowledgeState.methodCategory!=='ALL'||knowledgeState.status!=='ALL'||knowledgeState.favoritesOnly;}
 function methodRefreshResults(root,list,source){
- source.textContent=knowledgeState.writeEnabled?'Общее хранилище с SOP. Методы не меняют рабочие процессы автоматически.':'Чтение; редактирование недоступно.';
+ source.textContent=knowledgeState.writeEnabled?'Общее хранилище с SOP.':'Чтение; редактирование недоступно.';
  if(knowledgeState.error){list.innerHTML='<div class="card" role="alert">'+knowledgeEsc(knowledgeState.error)+'</div>';return;}
  if(!knowledgeState.loaded){list.innerHTML='<p class="muted">Загружаю методы…</p>';return;}
  const items=knowledgeVisibleItems(),all=knowledgeState.items.filter(methodLocation);
@@ -197,12 +199,22 @@ function methodRefreshResults(root,list,source){
   if(!sub.has(loc.subcategory))sub.set(loc.subcategory,[]);
   sub.get(loc.subcategory).push(item);
  }
- if(!items.length){list.innerHTML='<div class="card">Пока нет методов по выбранным фильтрам.</div>';return;}
- list.innerHTML=methodCategoryOptions().filter(x=>groups.has(x)).map(category=>
-  '<section class="knowledge-stage-group"><h2>'+knowledgeEsc(category)+'</h2>'+
-  [...groups.get(category)].map(([sub,rows])=>'<h3 class="method-subheading">'+knowledgeEsc(sub)+' <span class="muted">('+rows.length+')</span></h3>'+
-   rows.map(item=>'<article class="knowledge-title-row"><button type="button" data-knowledge-open="'+knowledgeEsc(item.knowledgeId)+'"><span>'+knowledgeEsc(knowledgeDisplayTitle(item.title))+'</span><span aria-hidden="true">›</span></button>'+
-   '<button type="button" data-knowledge-favorite="'+knowledgeEsc(item.knowledgeId)+'"'+(knowledgeState.writeEnabled?'':' disabled')+' aria-label="'+(String(item.favorite)==='true'?'Убрать из избранного':'Добавить в избранное')+'">'+(String(item.favorite)==='true'?'★':'☆')+'</button></article>').join('')).join('')+'</section>').join('');
+ const filtered=methodHasFilters();
+ const categories=methodCategoryOptions().filter(x=>!filtered||groups.has(x)||knowledgeState.methodCategory===x);
+ if(!categories.length){list.innerHTML='<div class="card">Пока нет методов по выбранным фильтрам.</div>';return;}
+ list.innerHTML=categories.map(category=>{
+  const subs=groups.get(category)||new Map(),count=[...subs.values()].reduce((n,rows)=>n+rows.length,0);
+  const expanded=filtered||knowledgeState.methodOpenCategories.has(category);
+  return '<details class="goals-year method-category" data-method-category="'+knowledgeEsc(category)+'"'+(expanded?' open':'')+'>'+
+   '<summary><span><b>'+knowledgeEsc(category)+'</b></span><small>'+count+'</small></summary>'+
+   (count?[...subs].map(([sub,rows])=>{
+    const key=methodSubKey(category,sub);
+    return '<details class="method-subcategory" data-method-subcategory="'+knowledgeEsc(key)+'"'+(filtered||knowledgeState.methodOpenSubcategories.has(key)?' open':'')+'>'+
+    '<summary><span>'+knowledgeEsc(sub)+'</span><small>'+rows.length+'</small></summary>'+
+    '<div class="method-card-list">'+rows.map(item=>'<article class="knowledge-title-row"><button type="button" data-knowledge-open="'+knowledgeEsc(item.knowledgeId)+'"><span>'+knowledgeEsc(knowledgeDisplayTitle(item.title))+'</span><span aria-hidden="true">›</span></button>'+
+    '<button type="button" data-knowledge-favorite="'+knowledgeEsc(item.knowledgeId)+'"'+(knowledgeState.writeEnabled?'':' disabled')+' aria-label="'+(String(item.favorite)==='true'?'Убрать из избранного':'Добавить в избранное')+'">'+(String(item.favorite)==='true'?'★':'☆')+'</button></article>').join('')+'</div></details>';
+   }).join(''):'<p class="muted method-empty">Пока нет методов.</p>')+'</details>';
+ }).join('');
 }
 async function knowledgeLoad(force=false){
  if(knowledgeState.loading||knowledgeState.loaded&&!force)return;
@@ -258,7 +270,7 @@ function knowledgeEditor(id=''){
  const item=id?knowledgeItem(id):null;
  if(id&&!item){message('Материал не найден.',true);return;}
  const row=item||{status:methodsMode()?'draft':'active',type:'REFERENCE',priority:'MEDIUM',favorite:'false',
-  sectionPath:methodsMode()?'Методы / '+(knowledgeState.methodCategory==='ALL'?methodCategories[2]:knowledgeState.methodCategory)+' / ':''};
+  sectionPath:methodsMode()?'Методы / '+(knowledgeState.methodCategory==='ALL'?(knowledgeState.methodLastCategory||methodCategories[2]):knowledgeState.methodCategory)+' / ':''};
  const input=(name,title,max,extra='')=>'<label'+(extra?' class="'+extra+'"':'')+'>'+title+
   '<input name="'+name+'" value="'+knowledgeEsc(row[name]||'')+'" maxlength="'+max+'"'+
   (name==='title'?' required':'')+'></label>';
@@ -301,6 +313,10 @@ async function knowledgeSubmit(form){
  try{
   await api('/api/knowledge/save',{payload,requestKey});
   if(epoch!==knowledgeSessionEpoch)return;
+  if(methodsMode()){
+   const loc=methodLocation(payload);
+   if(loc){knowledgeState.methodOpenCategories.add(loc.category);knowledgeState.methodOpenSubcategories.add(methodSubKey(loc.category,loc.subcategory));}
+  }
   document.querySelector('#knowledgeDialog')?.close();
   knowledgeState.loaded=false;await knowledgeLoad(true);
   if(epoch===knowledgeSessionEpoch)message(payload.knowledgeId?'Материал обновлён.':'Материал создан.');
@@ -328,6 +344,21 @@ async function knowledgeFavorite(id){
   if(dlg?.open&&knowledgeItem(id))knowledgeDetail(id);
  }catch(e){if(epoch===knowledgeSessionEpoch)message('Результат избранного не подтверждён. Обнови SOP; повтор использует прежний ключ. '+e.message,true);}
 }
+document.addEventListener('toggle',e=>{
+ const el=e.target;
+ if(!methodsMode()||!el?.isConnected)return;
+ if(el.hasAttribute?.('data-method-filters')){knowledgeState.methodFiltersOpen=el.open;return;}
+ if(methodHasFilters())return;
+ if(el.hasAttribute?.('data-method-category')){
+  const key=el.dataset.methodCategory;
+  if(el.open){knowledgeState.methodOpenCategories.add(key);knowledgeState.methodLastCategory=key;}
+  else knowledgeState.methodOpenCategories.delete(key);
+ }
+ if(el.hasAttribute?.('data-method-subcategory')){
+  const key=el.dataset.methodSubcategory;
+  if(el.open)knowledgeState.methodOpenSubcategories.add(key);else knowledgeState.methodOpenSubcategories.delete(key);
+ }
+},true);
 document.addEventListener('click',e=>{
  const t=e.target.closest('[data-knowledge-refresh],[data-knowledge-stage],[data-knowledge-open],'+
   '[data-knowledge-new],[data-knowledge-edit],[data-knowledge-favorite],[data-knowledge-close]');
