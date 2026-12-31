@@ -1073,6 +1073,13 @@ try{
  assert.equal((await request('/api/action',{type:'worker_qualification_save',payload:secondQual},cookie)).status,200);
  const historyQual=(await request(qualPath,undefined,cookie)).body;assert.equal(historyQual.current.rank_code,'H2');assert.equal(historyQual.current.coaching_stage,3);assert.deepEqual(historyQual.history.map(x=>x.rank_code),['H2','H1']);
  assert.equal((await request('/api/worker-qualification?workerId='+secondWorker.id,undefined,cookie)).body.current,null);
+ const qualificationState=(await request('/api/state',undefined,cookie)).body.workers;
+ const rosterRank=qualificationState.find(w=>w.id===worker.id),rosterEmpty=qualificationState.find(w=>w.id===secondWorker.id);
+ assert.equal(rosterRank.qualification_rank_code,'H2');assert.equal(rosterRank.qualification_coaching_stage,3);assert.equal(rosterRank.qualification_revision,2);
+ assert.equal(rosterEmpty.qualification_rank_code,null);assert.equal(rosterEmpty.qualification_revision,0);
+ assert.equal(Object.hasOwn(rosterRank,'change_note'),false);
+ console.log('WORKER_RANK_ROSTER_LATEST_SNAPSHOT_NOT_HISTORY_PASS');
+
  assert.equal((await database.query('SELECT revision FROM public.mvp_workers WHERE id=$1',[worker.id])).rows[0].revision,worker.revision);
  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_worker_tasks WHERE worker_id=$1',[worker.id])).rows[0].n,0);
  console.log('WORKER_QUALIFICATION_V1_NATIVE_AUTH_HISTORY_REVISION_NO_SCORE_NO_PAYROLL_PASS');

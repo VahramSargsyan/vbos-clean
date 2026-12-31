@@ -192,6 +192,15 @@ function qualificationSummary(x){
  if(!x)return 'Не назначено';
  return [x.rank_code,...qualificationAllowances.filter(a=>x[a[2]]!=null).map(a=>a[0]+x[a[2]]),x.coaching_stage?'Стадия '+x.coaching_stage:null].filter(Boolean).join(' · ')||'Не назначено';
 }
+function workerQualificationHeadline(w){
+ const cached=workerQualificationCache[w.id]?.payload;
+ const recent=cached&&cached.revision>=(w.qualification_revision??0)?cached.current:null;
+ const rank=recent?.rank_code??(cached&&cached.revision>=(w.qualification_revision??0)?null:w.qualification_rank_code);
+ const stage=recent?.coaching_stage??(cached&&cached.revision>=(w.qualification_revision??0)?null:w.qualification_coaching_stage);
+ if(!cached&&w.qualification_revision===undefined)return '';
+ const r=qualificationRanks[rank],c=coachingStages[stage];
+ return '<p class="small worker-qualification-headline"><strong>Разряд: '+esc(r?rank+' — '+r[0]:'Не назначен')+'</strong>'+(c?' <span class="muted">· Стадия '+esc(stage)+' — '+esc(c[0])+'</span>':'')+'</p>';
+}
 function workerQualificationPanel(w){
  const cache=workerQualificationCache[w.id],x=cache?.payload,q=x?.current;
  let html='<details class="worker-qualification"'+(cache?' open':'')+'><summary>Разряд, допуски и развитие'+(x?' · '+esc(qualificationSummary(q)):'')+'</summary>'+
@@ -223,7 +232,7 @@ function workerCard(w){
   select('status','Статус',Object.entries(workerStatusLabel)
    .map(([value,label])=>'<option value="'+esc(value)+'" '+(value===w.status?'selected':'')+'>'+esc(label)+'</option>').join(''));
  return '<article class="record"><div class="row"><strong>'+esc(w.name)+'</strong><span class="tag">'+esc(status)+'</span></div>'+
-  (w.role_title?'<p class="muted small">'+esc(w.role_title)+'</p>':'')+
+  workerQualificationHeadline(w)+(w.role_title?'<p class="muted small">'+esc(w.role_title)+'</p>':'')+
   (w.phone?'<p class="muted small">Тел.: '+esc(w.phone)+'</p>':'')+
   (w.notes?'<p class="muted small">'+esc(w.notes)+'</p>':'')+
   editRecord('worker_update',w,fields)+workerQualificationPanel(w)+workerBenchmarkPanel(w)+workerDayPanel(w)+'</article>';

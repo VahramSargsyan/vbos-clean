@@ -43,3 +43,13 @@ export async function workerQualificationSave({pool,p,key,uuid,AppError:E}){
   await c.query('COMMIT');return {saved:true,item};
  }catch(e){await c.query('ROLLBACK').catch(()=>{});if(e?.code==='23505')throw new E(409,'Квалификация или ключ запроса уже изменились.');throw e;}finally{c.release();}
 }
+
+// Bounded roster projection of the latest saved qualification; no history or notes in /api/state.
+export async function workerQualificationRoster(pool,workers){
+ if(!workers.length)return workers;
+ let latest;
+ try{latest=(await pool.query('SELECT DISTINCT ON (worker_id) worker_id,revision,rank_code,coaching_stage FROM public.mvp_worker_qualification_history WHERE worker_id=ANY($1::uuid[]) ORDER BY worker_id,revision DESC',[workers.map(w=>w.id)])).rows;}
+ catch(e){if(e?.code==='42P01')return workers;throw e;} // Older isolated schemas may not have deployed qualification yet.
+ const byId=new Map(latest.map(q=>[q.worker_id,q]));
+ return workers.map(w=>{const q=byId.get(w.id);return {...w,qualification_revision:q?.revision??0,qualification_rank_code:q?.rank_code??null,qualification_coaching_stage:q?.coaching_stage??null};});
+}

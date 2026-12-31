@@ -1,4 +1,4 @@
-import {workerQualificationRead,workerQualificationSave} from './worker-qualification.mjs';
+import {workerQualificationRead,workerQualificationSave,workerQualificationRoster} from './worker-qualification.mjs';
 import {readWorkerTaskScope} from './assistant-worker-task-contract.mjs';
 import {readWorkerShift} from './assistant-worker-shift-contract.mjs';
 import {readWorkerCreate} from './assistant-worker-create-contract.mjs';
@@ -371,6 +371,7 @@ async function state(){
   listsTruncated:rows.some(x=>x.rows.length>500)||linked.some(x=>x.rows.length>500)||legacyOrders.rows.length>500||crmLinks.rows.length>500||crmIntakes.rows.length>500||leadTransfers.rows.length>500||archivedClients.rows.length>500};
  for(let i=0;i<names.length;i++)result[['leads','clients','objects','orders','days','sessions','logs'][i]]=rows[i].rows.slice(0,500);
  for(let i=0;i<workerSources.length;i++)result[['workers','workerOrderAssignments','manualPlanWorkers','workerDays','workerDayOrders','workerTasks'][i]]=linked[i].rows.slice(0,500);
+ result.workers=await workerQualificationRoster(pool,result.workers);
  return result;
 }
 // Bounded, stable keyset: day + creation timestamp + immutable UUID.

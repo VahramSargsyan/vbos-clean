@@ -9,6 +9,7 @@ export async function verifyQualificationBrowser({base,cookie,workerId,emptyWork
   await p.goto(base);await p.locator('#menuToggle').click();await p.getByText('Исполнение и история',{exact:true}).click();await p.locator('[data-tab=workers]').click();
   for(const [id,expected] of [[workerId,'H2'],[emptyWorkerId,width===375?'Не назначено':'H0']]){
    const btn=p.locator('[data-worker-qualification-load="'+id+'"]');await btn.waitFor({state:'attached'});
+   const headline=btn.locator('xpath=ancestor::article[1]').locator('.worker-qualification-headline');assert.ok((await headline.innerText()).includes(id===workerId?'H2 — Помощник II':width===375?'Не назначен':'H0 — Кандидат'));
    const panel=btn.locator('xpath=ancestor::details[1]');if(await panel.getAttribute('open')===null)await panel.locator('summary').first().click();await btn.click();
    await panel.locator('form[data-act="worker_qualification_save"]').waitFor();
    assert.ok((await panel.innerText()).includes(expected));assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
@@ -23,9 +24,10 @@ export async function verifyQualificationBrowser({base,cookie,workerId,emptyWork
     await f.getByRole('button',{name:'Сохранить решение руководителя'}).click();
     const reply=await response;assert.equal(reply.status(),200);assert.equal((await reply.json()).item.rank_code,'H0');
     await panel.locator('summary').first().getByText(/H0/).waitFor({timeout:10000}).catch(async()=>{await panel.locator('form[data-act="worker_qualification_save"]').waitFor();assert.equal(await panel.locator('select[name="rankCode"]').inputValue(),'H0')});
+    assert.ok((await headline.innerText()).includes('H0 — Кандидат'));
    }
   }
   assert.deepEqual(errors,[]);await ctx.close();
  }}finally{await browser.close();}
- console.log('WORKER_QUALIFICATION_V1_MOBILE_375_390_AUTH_HTTP_VIEW_PASS');
+ console.log('WORKER_QUALIFICATION_V1_MOBILE_375_390_AUTH_HTTP_VIEW_AND_ROSTER_RANK_PASS');
 }
