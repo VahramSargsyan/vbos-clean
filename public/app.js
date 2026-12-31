@@ -3385,6 +3385,7 @@ function orderDetails(x){
   workerOrderPanel(x)+
   (operational?'<div class="order-work-actions"><button type="button" class="primary wide-button" data-act="work_start_order" data-order-id="'+esc(x.id)+'">Начать работу</button>'+
    '<button type="button" class="wide-button" data-workflow-open="log" data-order-id="'+esc(x.id)+'">+ Записать работу</button></div>':'')+
+  (x.status==='done'?customerFeedbackEditor((data.feedback?.customer||[]).find(r=>r.order_id===x.id)):'')+
   orderFinanceView(x)+orderTimePlanView(x)+orderCalendarPlanView(x)+orderWorklogsView(x)+orderContactsView(x)+
   '<section class="order-close-preview card" aria-label="Проверка закрытия заказа"><h2>Закрытие заказа</h2>'
   +'<p class="muted">Предварительная проверка: заказ и расчёты не меняются.</p>'

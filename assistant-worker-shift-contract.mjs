@@ -1,4 +1,5 @@
 import {createHash,sign} from 'node:crypto';
+import {workerFeedbackPrompt} from './feedback.mjs';
 import {normalizeWorkerShiftCommand,normalizeWorkerShiftRead,isWorkerShiftId} from './worker-shift-command-contract.mjs';
 const v4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -20,7 +21,8 @@ export async function readWorkerShift(pool,input,E){
  const shift=d.rows[0]??null;
  const links=shift?(await pool.query("SELECT work_order_id AS order_id FROM public.mvp_worker_day_orders WHERE worker_day_id=$1 AND status='active' ORDER BY work_order_id LIMIT 101",[shift.id])).rows:[];
  const bounds=shift?(await pool.query("SELECT (SELECT count(*)::int FROM public.mvp_worker_tasks WHERE worker_day_id=$1 AND status='active') AS active_tasks,(SELECT max(end_at) FROM public.mvp_worker_tasks WHERE worker_day_id=$1 AND status='completed') AS latest_task_end,(SELECT max(d.end_clock)::text FROM public.mvp_work_log_details d JOIN public.mvp_work_days wd ON wd.id=d.work_day_id WHERE d.worker_id=$2 AND wd.day_date=$3::date) AS latest_worklog_end",[shift.id,p.workerId,p.date])).rows[0]:null;
- return {worker:w.rows[0],date:p.date,shift,bounds,otherOpen:other.rows[0]??null,assignedOrders:orders.rows.slice(0,100),linkedOrderIds:links.slice(0,100).map(x=>x.order_id),truncated:orders.rows.length>100||links.length>100,model:'worker_attendance_only'};
+ const feedback=await workerFeedbackPrompt(pool,p.workerId,shift?.id??null);
+ return {worker:w.rows[0],date:p.date,shift,bounds,otherOpen:other.rows[0]??null,assignedOrders:orders.rows.slice(0,100),linkedOrderIds:links.slice(0,100).map(x=>x.order_id),truncated:orders.rows.length>100||links.length>100,model:'worker_attendance_only',...(feedback?{feedback}:{})};
 }
 export async function preflightWorkerShift({parsed,E,read,dayYerevan,now=()=>new Date()}){
  const p=parsed.p;const fail=(msg)=>{throw new E(409,msg)};

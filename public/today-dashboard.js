@@ -36,6 +36,7 @@ function todayDashboardView(){
   todayRouteButton('finance','Деньги')+todayRouteButton('analytics','Месячный отчёт TXT')+'</div>';
  s+=ownerActivityPane({quick:true});
  s+=a1Card();
+ s+=typeof feedbackTodayView==='function'?feedbackTodayView():'';
  s+='<section class="card"><div class="row"><h2>Требует внимания</h2>'+todayRouteButton('crm','Открыть CRM')+'</div>';
  if(!crm)s+=todayStatusError('crm');
  else{

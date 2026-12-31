@@ -325,7 +325,9 @@ function workerDayPanel(worker){
  const links=data.workerDayOrders||[];
  const assignedIds=(data.workerOrderAssignments||[]).filter(a=>a.worker_id===worker.id&&a.status==='active').map(a=>a.order_id);
  const orders=(data.orders||[]).filter(o=>assignedIds.includes(o.id)&&!(data?.archivedLegacyOrderIds||[]).includes(o.id)&&['open','active'].includes(o.status));
- let html='<details class="worker-day-panel"><summary>Приход и уход · смены: '+fmt(days.length)+'</summary>'+
+ const feedback=(data.feedback?.worker||[]).filter(r=>r.worker_id===worker.id);
+ const pending=feedback.filter(r=>r.status==='deferred');
+ let html='<details class="worker-day-panel"'+(pending.length?' open':'')+'><summary>Приход и уход · смены: '+fmt(days.length)+(pending.length?' · Обсудить позже: '+fmt(pending.length):'')+'</summary>'+
  '<p class="muted small">Это фактическое присутствие исполнителя, отдельно от WorkLog, задач, зарплаты и рабочего дня владельца.</p>';
  if(worker.status==='active'&&orders.length){
   const available=open?orders.filter(o=>!links.some(l=>l.worker_day_id===open.id&&l.work_order_id===o.id)):orders;
@@ -344,6 +346,8 @@ function workerDayPanel(worker){
  }else if(worker.status!=='active')html+='<p class="muted small">Новый приход недоступен неактивному исполнителю.</p>';
  else html+='<p class="muted small">Для прихода сначала назначь сотрудника на действующий заказ.</p>';
  if(!days.length)html+='<p class="muted">Смен пока нет.</p>';
+ // Carry deferred feedback even when the original shift is outside the latest six.
+ if(pending.some(r=>!days.some(d=>d.id===r.worker_day_id)))html+='<p class="muted small">Есть отложенные разговоры за предыдущие смены.</p>'+pending.filter(r=>!days.some(d=>d.id===r.worker_day_id)).map(r=>workerFeedbackEditor(r,{showDay:true,expanded:false})).join('');
  for(const day of days){
   const linked=links.filter(l=>l.worker_day_id===day.id&&l.status==='active');
   const orderNames=linked.map(l=>(data.orders||[]).find(o=>o.id===l.work_order_id)?.title||'Заказ вне текущего списка');
@@ -359,8 +363,10 @@ function workerDayPanel(worker){
      editText('departureAt','Уход (дата и время)','','datetime-local','required')+
      workerDayReasonSelect()+
      editText('closeReasonNote','Пояснение','','textarea','maxlength="2000"')+
+     (data.feedback?.available?'<p class="muted small">После отметки ухода спроси: что получилось, что было трудно, о чём договорились. Можно обсудить позже; это не блокирует уход.</p>':'')+
      '<button type="submit" class="primary wide">Отметить уход</button></form>'
     :'')+
+   workerFeedbackEditor(feedback.find(r=>r.worker_day_id===day.id),{expanded:pending[0]?.worker_day_id===day.id})+
    '<details><summary>Исправить время или примечание</summary><form data-act="worker_day_correct" class="grid">'+
    '<input type="hidden" name="id" value="'+esc(day.id)+'">'+
    '<input type="hidden" name="revision" value="'+esc(day.revision)+'">'+
@@ -371,4 +377,55 @@ function workerDayPanel(worker){
    '<button type="submit" class="primary wide">Сохранить исправление</button></form></details></article>';
  }
  return html+'</details>';
+}
+
+// V1 feedback: distinct from task scoring, employment and financial/acceptance records.
+const workerFeedbackLabels={deferred:'Обсудить позже',discussed:'Обсудили',not_applicable:'Не было подходящей работы'};
+const customerFeedbackLabels={prepared:'Подготовлен',sent:'Отправлен',answered:'Ответил'};
+const feedbackChoices=(items,value,blank=false)=> (blank?'<option value="">Нет ответа</option>':'')+Object.entries(items).map(([v,t])=>'<option value="'+esc(v)+'"'+(v===String(value)?' selected':'')+'>'+esc(t)+'</option>').join('');
+function workerFeedbackEditor(record,{showDay=false,expanded}={}){
+ if(!record)return '';
+ const pending=record.status==='deferred';
+ return '<details class="record worker-feedback"'+((expanded??pending)?' open':'')+'><summary>Обратная связь · '+esc(workerFeedbackLabels[record.status]||record.status)+(showDay?' · '+esc(record.day_date):'')+'</summary>'+
+ '<p class="muted small">Со слов сотрудника. Если он уже ушёл, оставь «Обсудить позже». Смена уже закрыта. На оценку задач и оплату не влияет.</p>'+
+ (record.status==='discussed'?'<p><strong>Получилось:</strong> '+esc(record.went_well||'—')+'</p><p><strong>Трудности:</strong> '+esc(record.difficulties||'—')+'</p><p><strong>Договорились:</strong> '+esc(record.next_step||'—')+'</p>':'')+
+ '<form class="grid" data-act="worker_feedback_save">'+
+ '<input type="hidden" name="workerDayId" value="'+esc(record.worker_day_id)+'"><input type="hidden" name="revision" value="'+esc(record.revision)+'">'+
+ select('status','Состояние разговора',feedbackChoices(record.status==='discussed'?{discussed:'Обсудили'}:workerFeedbackLabels,record.status))+
+ editText('wentWell','Что получилось хорошо?',record.went_well,'textarea','maxlength="2000"')+
+ editText('difficulties','Что было трудно / что улучшить?',record.difficulties,'textarea','maxlength="2000"')+
+ editText('nextStep','О чём договорились?',record.next_step,'textarea','maxlength="2000"')+
+ '<button type="submit">Сохранить обратную связь сотрудника</button></form></details>';
+}
+const surveyText='Короткая обратная связь Fluviera Systems:\n1. Всё ли работает как ожидалось? Да / Нет / Не проверяли.\n2. Насколько довольны работой, от 0 до 10?\n3. Были ли понятны сроки, стоимость и ход работы? Да / Частично / Нет.\n4. Что можно улучшить? (по желанию)\nСпасибо за ваше мнение!';
+function customerFeedbackEditor(record,{queue=false}={}){
+ if(!record)return '';
+ const functionLabels={yes:'Да',no:'Нет',not_checked:'Не проверяли'};
+ const clarityLabels={yes:'Да',partial:'Частично',no:'Нет'};
+ const options=record.status==='answered'?{answered:'Ответил'}:record.status==='sent'?{sent:'Отправлен',answered:'Ответил'}:customerFeedbackLabels;
+ return '<details class="record customer-feedback"'+(!queue&&record.status!=='answered'?' open':'')+'><summary>Обратная связь клиента · '+esc(customerFeedbackLabels[record.status]||record.status)+'</summary>'+
+ '<p class="muted small">Связаться примерно '+esc(record.due_date)+' · один опрос на заказ. Только ручная запись. Не является приёмкой, гарантией или подтверждением оплаты.</p>'+
+ '<details><summary>Текст для копирования или печати</summary><textarea rows="6" readonly aria-label="Текст опроса">'+esc(surveyText)+'</textarea><p class="muted small">Скопируй или распечатай текст; VBOS ничего не отправляет.</p></details>'+
+ (record.status==='answered'?'<p>Функция: '+esc(functionLabels[record.function_status]||'Нет ответа')+' · довольство: '+esc(record.satisfaction===null?'Нет ответа':record.satisfaction+'/10')+' · ясность: '+esc(clarityLabels[record.clarity]||'Нет ответа')+'</p><p>'+esc(record.improvement||'')+'</p><p>'+esc(record.next_step||'')+'</p>':'')+
+ '<form class="grid" data-act="customer_feedback_save">'+
+ '<input type="hidden" name="orderId" value="'+esc(record.order_id)+'"><input type="hidden" name="revision" value="'+esc(record.revision)+'">'+
+ select('status','Состояние опроса',feedbackChoices(options,record.status))+
+ select('functionStatus','Всё ли работает?',feedbackChoices(functionLabels,record.function_status,true),false)+
+ editText('satisfaction','Довольство клиента (0–10, необязательно)',record.satisfaction??'','number','min="0" max="10" step="1" inputmode="numeric"')+
+ select('clarity','Понятны ли сроки, стоимость и ход работ?',feedbackChoices(clarityLabels,record.clarity,true),false)+
+ editText('improvement','Что можно улучшить?',record.improvement,'textarea','maxlength="2000"')+
+ editText('nextStep','Договорённый следующий шаг (если есть)',record.next_step,'textarea','maxlength="2000"')+
+ '<button type="submit">Сохранить обратную связь клиента</button></form></details>';
+}
+function feedbackTodayView(){
+ const f=data?.feedback;if(!f?.available)return '';
+ const employee=f.worker.filter(r=>r.status==='deferred');
+ const outstanding=f.customer.filter(r=>r.status!=='answered');
+ const due=outstanding.filter(r=>r.due_date<=data.today);
+ if(!employee.length&&!outstanding.length)return '';
+ return '<section class="card" aria-label="Обратная связь на сегодня"><h2>Обратная связь</h2>'+
+ (employee.length?'<p class="muted small">Отложено разговоров с сотрудниками: '+fmt(employee.length)+'</p>'+employee.slice(0,4).map(r=>'<article><strong>'+esc(r.worker_name)+'</strong>'+workerFeedbackEditor(r,{showDay:true,expanded:false})+'</article>').join(''):'')+
+ (due.length?'<p class="muted small">Опросы клиентов на сегодня / просрочено: '+fmt(due.length)+'</p>'+due.slice(0,4).map(r=>'<article><strong>'+esc(r.order_title)+'</strong>'+customerFeedbackEditor(r,{queue:true})+'</article>').join(''):'')+
+ (outstanding.length>due.length?'<p class="muted small">Будущие опросы: '+fmt(outstanding.length-due.length)+' · ближайший '+esc(outstanding.filter(r=>r.due_date>data.today)[0]?.due_date||'')+'</p>':'')+
+ (employee.length>4||due.length>4||f.truncated?'<p class="muted small">Показаны первые записи; остальные появятся по мере обработки. Ответы доступны также в карточках.</p>':'')+'</section>';
 }

@@ -74,6 +74,7 @@ import {orderClosePreview} from './order-close-preview.mjs';
 import {nativeOrderCloseAction,nativeOrderCloseFactRead} from './native-order-close.mjs';
 import {workerAction} from './workers.mjs';
 import {workerDayAction,workerDaysRead} from './worker-days.mjs';
+import {saveFeedback,feedbackState,feedbackExport} from './feedback.mjs';
 import {workerTaskAction,workerTasksRead} from './worker-tasks.mjs';
 import {workerBenchmarksRead} from './worker-benchmarks.mjs';
 import {benchmarkProposalsRead,benchmarkApprovalAction} from './benchmark-approvals.mjs';
@@ -372,6 +373,7 @@ async function state(){
  for(let i=0;i<names.length;i++)result[['leads','clients','objects','orders','days','sessions','logs'][i]]=rows[i].rows.slice(0,500);
  for(let i=0;i<workerSources.length;i++)result[['workers','workerOrderAssignments','manualPlanWorkers','workerDays','workerDayOrders','workerTasks'][i]]=linked[i].rows.slice(0,500);
  result.workers=await workerQualificationRoster(pool,result.workers);
+ result.feedback=await feedbackState(pool);
  return result;
 }
 // Bounded, stable keyset: day + creation timestamp + immutable UUID.
@@ -531,6 +533,7 @@ async function action(type,p){
  if(['legacy_orders_archive','legacy_orders_restore'].includes(type))return legacyOrderArchiveAction({pool,type,p,uuid,AppError});
  if(type==='close_work_order')return nativeOrderCloseAction({pool,p,key,uuid,safeDate,safeRevision,AppError});
  if(type==='worker_qualification_save')return workerQualificationSave({pool,p,key,uuid,AppError});
+ if(type==='worker_feedback_save'||type==='customer_feedback_save')return saveFeedback({pool,kind:type==='worker_feedback_save'?'worker':'customer',p,key,uuid,AppError});
  if(['worker_create','worker_update','worker_assign_order','worker_remove_order'].includes(type))return workerAction({pool,type,p,key,uuid,AppError});
  if(['worker_day_arrive','worker_day_depart','worker_day_correct'].includes(type))return workerDayAction({pool,type,p,key,uuid,safeDate,dayYerevan,AppError});
  if(['worker_task_start','worker_task_finish'].includes(type))return workerTaskAction({pool,type,p,key,uuid,AppError});
@@ -1408,7 +1411,7 @@ async function handler(req,res){
       if(objectInteractionExport.rows.length>500)throw new AppError(409,'Экспорт контактов объектов превышает 500 записей. Используй постраничную историю объекта.');
      if(interactionExport.rows.length>500)throw new AppError(409,'Экспорт контактов превышает 500 записей. Используй постраничный журнал.');
      res.setHeader('Content-Disposition','attachment; filename="vbos-mvp-backup-'+dayYerevan()+'.json"');
-     return json(res,200,{exportedAt:new Date().toISOString(),...data,a1Records:a1Export.rows,objectPresence:visitExport.rows,ownerActivityRecords:ownerExport.rows,scheduleItems:scheduleExport.rows,scheduleOrderItems:autoScheduleExport.rows,scheduleLeadItems:crmPlanExport.rows,crmSignalRequests:signalRequestsExport.rows,crmScoreHistory:scoreHistoryExport.rows,crmScoreHistoryMeta:scoreHistoryMetaExport.rows,benchmarkProposals:benchmarkExports[0].rows,benchmarkApprovals:benchmarkExports[1].rows,benchmarkApprovalEvents:benchmarkExports[2].rows,crmInteractions:interactionExport.rows,objectInteractions:objectInteractionExport.rows,orderInteractions:orderInteractionExport.rows});
+     return json(res,200,{exportedAt:new Date().toISOString(),...data,a1Records:a1Export.rows,objectPresence:visitExport.rows,ownerActivityRecords:ownerExport.rows,scheduleItems:scheduleExport.rows,scheduleOrderItems:autoScheduleExport.rows,scheduleLeadItems:crmPlanExport.rows,crmSignalRequests:signalRequestsExport.rows,crmScoreHistory:scoreHistoryExport.rows,crmScoreHistoryMeta:scoreHistoryMetaExport.rows,benchmarkProposals:benchmarkExports[0].rows,benchmarkApprovals:benchmarkExports[1].rows,benchmarkApprovalEvents:benchmarkExports[2].rows,crmInteractions:interactionExport.rows,objectInteractions:objectInteractionExport.rows,orderInteractions:orderInteractionExport.rows,...await feedbackExport(pool,AppError)});
    }
    if(pathname==='/api/action'&&req.method==='POST'){
      const body=await readBody(req),type=String(body.type||''),p=body.payload||{};

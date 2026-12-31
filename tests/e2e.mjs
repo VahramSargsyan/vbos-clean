@@ -16,7 +16,7 @@ const port=34271,base='http://127.0.0.1:'+port;
 const claim='CI-ONLY-SYNTHETIC-ACTIVATION-CODE';
 const password='CI-only-strong-password-1234';
 let server;
-let msWorklogService,msArchivedServiceId;
+let msWorklogService,msArchivedServiceId,feedbackWorkerDayId;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function request(path,payload,cookie='') {
  const r=await fetch(base+path,{
@@ -1934,6 +1934,18 @@ try{
  assert.equal(approvalsExport.body.benchmarkApprovalEvents.length,4);
  console.log('V9H_OWNER_ONLY_SOURCE_UNAPPROVED_APPROVE_REPLAY_MISMATCH_STALE_REVOKE_REAPPROVE_AUDIT_EXPORT_PASS');
 
+ // Additive feedback pilot: an existing old closed day/order must remain untouched.
+ const feedbackSql=readFileSync(new URL('../migrations/feedback_pilot_v1_CANDIDATE_TEST_ONLY.sql',import.meta.url),'utf8');
+ await database.query('BEGIN');
+ try{
+  await database.query("INSERT INTO public.mvp_worker_days(worker_id,day_date,status,arrival_at,departure_at,departure_recorded_at,close_reason_code) VALUES($1,'2001-01-01','closed','2001-01-01T09:00','2001-01-01T10:00',now(),'work_done_early')",[worker.id]);
+  await database.query("INSERT INTO public.mvp_orders(request_key,object_id,title,status) VALUES($1,$2,'Historical fixture','done')",[randomUUID(),object.id]);
+  await database.query(feedbackSql);await database.query(feedbackSql);
+  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_worker_feedback_events')).rows[0].n,0);
+  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_customer_feedback_events')).rows[0].n,0);
+ }finally{await database.query('ROLLBACK');}
+ await database.query(feedbackSql);await database.query(feedbackSql);
+ console.log('FEEDBACK_MIGRATION_ADDITIVE_TWICE_NO_HISTORICAL_BACKFILL_PASS');
  // Failed close must preserve open day and must not create duplicate receipt.
  assert.equal((await request('/api/action',{type:'worker_day_depart',payload:{
   id:day.id,revision:day.revision,departureAt:'2026-11-04T08:00',closeReasonCode:'activity_not_recorded'}},cookie)).status,400);
@@ -1943,6 +1955,15 @@ try{
   departureAt:'2026-11-04T17:00',closeReasonCode:'activity_not_recorded'},cookie);
  assert.equal(departed.status,'closed');assert.equal(departed.departure_at,'2026-11-04T17:00');
  assert.equal(departed.revision,day.revision+1);
+ feedbackWorkerDayId=day.id;
+ const initialFeedback=(await database.query('SELECT * FROM public.mvp_worker_feedback_events WHERE worker_day_id=$1',[day.id])).rows;
+ assert.equal(initialFeedback.length,1);assert.equal(initialFeedback[0].status,'deferred');assert.equal(initialFeedback[0].went_well,'');
+ assert.equal((await request('/api/action',{type:'worker_feedback_save',payload:{workerDayId:day.id,revision:1,status:'discussed',wentWell:'not authorized'}})).status,401);
+ assert.equal((await request('/api/action',{type:'worker_feedback_save',payload:{workerDayId:day.id,revision:1,status:'discussed',requestKey:randomUUID()}},cookie)).status,400);
+ const workerPrompt=await (await import('../feedback.mjs')).workerFeedbackPrompt(database,worker.id,null);
+ assert.ok(workerPrompt.items.some(r=>r.worker_day_id===day.id&&r.status==='deferred'));
+ assert.ok(!JSON.stringify(workerPrompt).includes('went_well'));
+
  assert.equal((await request('/api/action',{type:'worker_day_arrive',payload:{
   workerId:worker.id,orderId:v9dFirstOrder.id,date:'2026-11-04',arrivalAt:'2026-11-04T09:15'}},cookie)).status,409);
  assert.equal((await request('/api/action',{type:'worker_day_correct',payload:{
@@ -2189,6 +2210,36 @@ try{
   assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_native_client_assessments')).rows[0].n,1);
   assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_native_close_requests WHERE request_key=$1',[reqKey])).rows[0].n,1);
   console.log('V13B2_NATIVE_CLOSE_REAL_PG_FINANCE_MANUAL_OWNER_SCORE_ATOMIC_ROLLBACK_REPLAY_GOOGLE_GUARD_PASS');
+  const feedbackAction=(type,payload,c=cookie)=>request('/api/action',{type,payload:{requestKey:randomUUID(),...payload}},c);
+  const rows=(await database.query('SELECT *,due_date::text AS due_date FROM public.mvp_customer_feedback_events WHERE order_id=$1',[native.id])).rows;
+  assert.equal(rows.length,1);assert.equal(rows[0].status,'prepared');assert.equal(rows[0].due_date,'2026-11-12');assert.equal(rows[0].satisfaction,null);
+  assert.equal((await feedbackAction('customer_feedback_save',{orderId:imported.id,revision:1,status:'sent'})).status,404);
+  assert.equal((await feedbackAction('customer_feedback_save',{orderId:native.id,revision:1,status:'answered',satisfaction:'11'})).status,400);
+  assert.equal((await feedbackAction('customer_feedback_save',{orderId:native.id,revision:1,status:'sent'},'')).status,401);
+  if(process.env.VBOS_FEEDBACK_BROWSER==='1'){
+   await (await import('./fixtures/feedback-browser.mjs')).verifyFeedbackBrowser({base,cookie,workerDayId:feedbackWorkerDayId,orderId:native.id});
+  }else{
+   assert.equal((await feedbackAction('customer_feedback_save',{orderId:native.id,revision:1,status:'sent'})).status,200);
+   assert.equal((await feedbackAction('customer_feedback_save',{orderId:native.id,revision:2,status:'answered',functionStatus:'not_checked',satisfaction:0})).status,200);
+   assert.equal((await feedbackAction('worker_feedback_save',{workerDayId:feedbackWorkerDayId,revision:1,status:'discussed',wentWell:'Синтетический факт сотрудника'})).status,200);
+  }
+  const stateFeedback=(await request('/api/state',undefined,cookie)).body.feedback;
+  const workerRead=stateFeedback.worker.find(r=>r.worker_day_id===feedbackWorkerDayId),customerRead=stateFeedback.customer.find(r=>r.order_id===native.id);
+  assert.equal(workerRead.status,'discussed');assert.equal(customerRead.status,'answered');assert.equal(customerRead.satisfaction,0);
+  assert.equal(customerRead.function_status,'not_checked');assert.equal(customerRead.clarity,null);
+  assert.equal((await feedbackAction('worker_feedback_save',{workerDayId:feedbackWorkerDayId,revision:workerRead.revision,status:'deferred'})).status,409);
+  assert.equal((await feedbackAction('customer_feedback_save',{orderId:native.id,revision:1,status:'answered',satisfaction:8})).status,409);
+  const key=randomUUID(),correction={orderId:native.id,revision:customerRead.revision,status:'answered',functionStatus:'yes',satisfaction:'',clarity:'yes',requestKey:key};
+  const first=await feedbackAction('customer_feedback_save',correction), replay=await feedbackAction('customer_feedback_save',correction);
+  assert.equal(first.status,200);assert.equal(first.body.item.satisfaction,null);assert.equal(replay.body.deduplicated,true);
+  assert.equal((await feedbackAction('customer_feedback_save',{...correction,satisfaction:8})).status,409);
+  await assert.rejects(database.query("DELETE FROM public.mvp_customer_feedback_events WHERE order_id=$1",[native.id]),e=>e.code==='55000');
+  assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_customer_feedback_events WHERE order_id=$1',[native.id])).rows[0].n,4);
+  assert.equal((await database.query('SELECT satisfaction,score FROM public.mvp_native_client_assessments WHERE order_id=$1',[native.id])).rows[0].score,100);
+  assert.equal((await database.query('SELECT to_jsonb(c) AS f FROM public.mvp_native_order_close_facts c WHERE order_id=$1',[native.id])).rows[0].f.payment_status,'UNVERIFIED_IN_CLEAN');
+  assert.equal((await database.query('SELECT status FROM public.mvp_worker_days WHERE id=$1',[feedbackWorkerDayId])).rows[0].status,'closed');
+  console.log('FEEDBACK_REAL_PG_AUTH_PENDING_PROMPT_ZERO_NULL_STALE_REPLAY_IMMUTABLE_NO_CLOSE_SCORE_CHANGE_PASS');
+
  }
 
  // CRM-01: genuine additive PostgreSQL contract, all fixture data disposable.

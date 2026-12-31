@@ -27,6 +27,7 @@ try{await db.connect();const i=(await q("SELECT current_database() db,current_us
  await q("UPDATE public.mvp_masters_services_authority SET phase='CLEAN',master_snapshot_hash=$1,dependency_receipt_hash=$1 WHERE id=1",['a'.repeat(64)]);await q("INSERT INTO public.mvp_services_catalog(service_id,status,category,service_name,default_unit,action_code) VALUES('SRV-2026-0900','active','Test roof','Synthetic canonical drain install','item','MOUNT')");const dayDate='2030-03-15',dayId=await scalar("INSERT INTO public.mvp_work_days(day_date,status) VALUES($1,'open') RETURNING id",[dayDate]);await q("INSERT INTO public.mvp_sessions(request_key,day_id,order_id,description) VALUES($1,$2,$3,'Synthetic session')",[randomUUID(),dayId,orderId]);const work={orderId,dayDate,startClock:'08:00',endClock:'08:45',performerMode:'OWNER',location:'AI TEST Runtime zone',category:'Test roof',actionCode:'MOUNT',serviceId:'SRV-2026-0900',quantity:2,unit:'ед.',complexity:3,lossMinutes:0,reworkStatus:'no'};const w=b('worklog',work);signed(await request(path('worklog'),w,auth),'worklog',w.requestId);const w2=b('worklog',{...work,startClock:'08:45',endClock:'09:00',quantity:1});signed(await request(path('worklog'),w2,auth),'worklog',w2.requestId);assert.equal(await count('mvp_work_logs'),2);assert.equal(await count('mvp_clients'),2);assert.equal(await count('mvp_objects'),1);assert.equal(await count('mvp_orders'),1);assert.equal(await count('mvp_ai_runtime_commands'),8);const rec=await request('/api/assistant/runtime/receipt',{requestId:w2.requestId},auth);signed(rec,'worklog',w2.requestId);
  // Synthetic current-date worker attendance, using native HTTP entry points.
  for(const f of ['migrations/assistant_runtime_schedule_v1_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_owner_activity_v1_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_a1_workday_assignment_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_staff_create_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_worker_shift_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_worker_shift_CANDIDATE_TEST_ONLY.sql'])await q(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
+ for(const f of ['migrations/0013_native_order_close_MANUAL_FINANCE_TEST_ONLY.sql','migrations/feedback_pilot_v1_CANDIDATE_TEST_ONLY.sql','migrations/feedback_pilot_v1_CANDIDATE_TEST_ONLY.sql'])await q(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
  const today=new Date(Date.now()+14400000).toISOString().slice(0,10);
  const wid=await scalar("INSERT INTO public.mvp_workers(name,status) VALUES('Shift fixture','active') RETURNING id");
  const order2=await scalar("INSERT INTO public.mvp_orders(request_key,object_id,title) VALUES($1,$2,'Another order') RETURNING id",[randomUUID(),oid]);
@@ -56,6 +57,16 @@ try{await db.connect();const i=(await q("SELECT current_database() db,current_us
  sig(await write(close),close,{shiftId:sid,revision:2,status:'closed',departureAt:today+'T00:01',reasonCode:'manager_decision',orderId:null});
  sig(await request('/api/assistant/runtime/receipt',{requestId:close.requestId},auth),close,{shiftId:sid,revision:2,status:'closed'});
  await check(write(cmd('close_shift',sid,2,{departureTime:'00:01',reasonCode:'manager_decision'})),409);
+ const prompt=await check(read(),200);
+ assert.deepEqual(prompt.feedback.items,[{worker_day_id:sid,status:'deferred',date:today}]);
+ assert.equal(prompt.feedback.questions.length,3);
+ assert.equal(await count('mvp_worker_feedback_events'),1);
+ assert.equal(await scalar('SELECT went_well FROM public.mvp_worker_feedback_events WHERE worker_day_id=$1',[sid]),'');
+ // Current permission remains attendance-only: no extra response fields or arbitrary native actions.
+ await check(write({...close,requestId:randomUUID(),workerShift:{...close.workerShift,wentWell:'forbidden'}}),400);
+ assert.equal((await request('/api/action',{type:'worker_feedback_save',payload:{workerDayId:sid,revision:1,status:'discussed',wentWell:'unauthorized'}},auth)).status,401);
+ console.log('FEEDBACK_SIGNED_VOICE_SHIFT_CLOSE_DEFERRED_READ_QUESTIONS_NO_SCOPE_EXPANSION_PASS');
+
  assert.equal(await scalar('SELECT status FROM public.mvp_orders WHERE id=$1',[orderId]),'open');assert.equal(await scalar('SELECT status FROM public.mvp_work_days WHERE id=$1',[day]),'open');assert.equal(await count('mvp_worker_tasks'),0);assert.equal(await count('mvp_legacy_finance_report'),0);
  await check(policy({action:'revoke'}),200);await check(read(),403);await check(write(close),403);
  console.log('WORKER_SHIFT_RUNTIME_PG_PASS: read/open/attach/close, signed replay, stale/invalid, joint WorkLog, close-before-work guard, no order/owner/finance changes, revoke');
