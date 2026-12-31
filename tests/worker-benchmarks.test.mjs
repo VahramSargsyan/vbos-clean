@@ -87,3 +87,46 @@ test('V9F2: previous-window overflow fails closed',async()=>{
   {uuid:x=>x,safeDate:x=>x,dayYerevan:()=> '2026-11-04',AppError}),e=>e.status===409);
  console.log('V9F2_PREVIOUS_HISTORY_LIMIT_FAIL_CLOSED_PASS');
 });
+
+// Legacy 0–100 restoration, explicitly observational and only separately recorded WorkerTasks.
+import {evaluateWorkerTask,summarizeWorkerEvaluation,uniqueApprovedBenchmarks} from '../worker-evaluation.mjs';
+const evaluatedTask=(more={})=>sample(12.5,90,{management_minutes:10,outcome:'COMPLETED',problem:false,rework:false,rework_minutes:0,end_at:'2026-11-04T11:00',...more});
+const approval=(more={})=>({benchmark_id:'test-bench',work_type:'Прокладка трубы',result_unit:'м',status:'APPROVED',approved_rate:'10',...more});
+test('Worker evaluation: original four subindices and missing speed are transparent',()=>{
+ const b=summarizeWorkerEvaluation([evaluatedTask()]);
+ assert.deepEqual(b.dimensions,{quality:100,independence:80,reliability:100,speed:null});
+ assert.equal(b.score,93);assert.deepEqual(b.coverage,{quality:1,independence:1,reliability:1,speed:0});
+ assert.equal(b.scoredTasks,1);assert.equal(b.preliminary,true);assert.equal(b.isPayrollBasis,false);assert.equal(b.isQualificationBasis,false);
+ const a=summarizeWorkerEvaluation([evaluatedTask()], [approval()]);
+ assert.equal(a.dimensions.speed,100);assert.equal(a.score,95);
+ assert.equal(summarizeWorkerEvaluation([]).score,null);
+});
+test('Worker evaluation: legacy speed bands, exact normalized unit/type, ambiguity, revoked norm',()=>{
+ const b=uniqueApprovedBenchmarks([approval({work_type:'  ПРОКЛАДКА  ТРУБЫ ',result_unit:'М'})]);
+ for(const [qty,speed] of [[8,100],[6.4,85],[4.8,70],[3.2,55],[2,40]])assert.equal(evaluateWorkerTask(evaluatedTask({duration_minutes:60,result_qty:qty}),b).speed,speed);
+ assert.equal(evaluateWorkerTask(evaluatedTask({result_unit:'шт'}),b).speed,null);
+ assert.equal(evaluateWorkerTask(evaluatedTask({task_type:'Демонтаж'}),b).speed,null);
+ assert.equal(evaluateWorkerTask(evaluatedTask(),uniqueApprovedBenchmarks([approval(),approval({benchmark_id:'another'})])).speed,null);
+ assert.equal(evaluateWorkerTask(evaluatedTask(),uniqueApprovedBenchmarks([approval({status:'REVOKED'})])).speed,null);
+});
+test('Worker evaluation: external/unknown problems excluded visibly; no false empty/active score; rework and incomplete outcome retained',()=>{
+ const a=summarizeWorkerEvaluation([evaluatedTask(),evaluatedTask({problem:true,problem_type:'Нет материалов',outcome:'PARTIAL'}),evaluatedTask({status:'active'}),evaluatedTask({management_minutes:null})]);
+ assert.equal(a.totalTasks,3);assert.equal(a.scoredTasks,1);assert.equal(a.excludedTasks,2);assert.equal(a.excludedReasons.unattributedProblem,1);assert.equal(a.excludedReasons.missingFacts,1);assert.equal(a.problemTasks,1);assert.equal(a.score,93);
+ const reworked=evaluateWorkerTask(evaluatedTask({rework:true,rework_minutes:30,management_minutes:60,outcome:'NOT_COMPLETED'}));
+ assert.deepEqual(reworked,{quality:0,independence:20,reliability:33,speed:null});
+ assert.equal(summarizeWorkerEvaluation([evaluatedTask({problem:true})]).score,null);
+});
+test('Worker evaluation: optional API is bounded, uses only individual WorkerTasks; no extra queries on old route',async()=>{
+ const wid='11111111-1111-4111-8111-111111111111',AppError=class extends Error{constructor(status,m){super(m);this.status=status;}};
+ const deps={uuid:x=>x,safeDate:x=>x,dayYerevan:()=> '2026-11-04',AppError};
+ const calls=[];const rows=[evaluatedTask(),evaluatedTask({problem:true,outcome:'PARTIAL',result_qty:null})];
+ const pool={query:async(sql,params)=>{calls.push(sql);if(sql.startsWith('SELECT id FROM'))return {rows:[{id:wid}]};if(sql.includes('JOIN public.mvp_benchmark_approvals'))return {rows:[approval()]};if(sql.includes('management_minutes'))return {rows};return {rows:[rows[0]]};}};
+ const url=new URL('https://example.invalid/api/worker-benchmarks?workerId='+wid+'&from=2026-11-04&to=2026-11-04');
+ const old=await workerBenchmarksRead(pool,url,deps);assert.equal(old.evaluation,undefined);assert.equal(calls.length,2);
+ url.searchParams.set('evaluation','1');const result=await workerBenchmarksRead(pool,url,deps);
+ assert.equal(result.evaluation.score,95);assert.equal(result.evaluation.totalTasks,2);assert.equal(result.sampleCount,1);
+ assert.ok(calls.every(sql=>!sql.includes('mvp_work_logs')));
+ const over={query:async(sql)=>sql.includes('management_minutes')?{rows:Array.from({length:501},()=>evaluatedTask())}:pool.query(sql)};
+ await assert.rejects(workerBenchmarksRead(over,url,deps),e=>e.status===409);
+ url.searchParams.set('evaluation','bad');await assert.rejects(workerBenchmarksRead(pool,url,deps),e=>e.status===400);
+});

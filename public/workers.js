@@ -7,21 +7,22 @@ async function loadWorkerBenchmarks(workerId){
  if(workerBenchmarkCache[workerId]?.loading)return;
  workerBenchmarkCache[workerId]={loading:true};render();
  try{
-  const payload=await api('/api/worker-benchmarks?workerId='+encodeURIComponent(workerId)+'&compare=previous');
+  const payload=await api('/api/worker-benchmarks?workerId='+encodeURIComponent(workerId)+'&compare=previous&evaluation=1');
   workerBenchmarkCache[workerId]={loaded:true,payload};
  }catch(e){workerBenchmarkCache[workerId]={error:String(e.message||e)};}
  render();
 }
 function workerBenchmarkPanel(worker){
  const snapshot=workerBenchmarkCache[worker.id],result=snapshot?.payload;
- let html='<details class="worker-benchmarks"'+(snapshot?' open':'')+'><summary>Фактическая скорость работы · наблюдения</summary>'+
-  '<p class="muted small">Только завершённые задачи с положительным количеством. Это не утверждённый норматив, не баллы и не основание для зарплаты. Старая история Google не импортирована.</p>'+
+ let html='<details class="worker-benchmarks"'+(snapshot?' open':'')+'><summary>Оценка выполнения задач · темп</summary>'+
+  '<p class="muted small">Темп: только завершённые задачи с измеримым результатом. Это не утверждённый норматив и не основание для зарплаты. Старая история Google не импортирована.</p>'+
   '<button type="button" class="compact" data-worker-benchmark-load="'+esc(worker.id)+'"'+(snapshot?.loading?' disabled':'')+'>90 дней · сравнить с предыдущими · обновить</button>';
  if(snapshot?.loading)html+='<p class="muted">Считаю по сохранённым задачам…</p>';
  if(snapshot?.error)html+='<p class="muted">Не удалось рассчитать: '+esc(snapshot.error)+'</p>';
  if(result){
   html+='<p class="muted small">Период '+esc(result.from)+' — '+esc(result.to)+
    ' · подходящих задач: '+fmt(result.sampleCount)+'</p>';
+  if(result.evaluation)html+=workerEvaluationView(result.evaluation);
   if(result.compareMode==='previous')
    html+='<p class="muted small">Предыдущий период: '+esc(result.previousFrom)+' — '+esc(result.previousTo)+
     ' · измеримых задач: '+fmt(result.previousSampleCount)+'. Сравнение наблюдений, не норматив.</p>';
@@ -46,6 +47,20 @@ function workerBenchmarkPanel(worker){
   }
  }
  return html+'</details>';
+}
+
+
+function workerEvaluationView(e){
+ const score=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':fmt(v)+'/100';
+ const dims=e.dimensions||{},coverage=e.coverage||{};
+ const labels=[['quality','Качество'],['independence','Самостоятельность'],['reliability','Надёжность'],['speed','Скорость']];
+ let html='<article class="record worker-evaluation"><div class="row"><strong>Индекс выполнения задач</strong><span class="tag">'+esc(score(e.score))+'</span></div>'+
+ '<p class="muted small">'+(e.score==null?'Нет достаточных данных.':e.preliminary?'Предварительная оценка; не оценка личности.':'Наблюдения за период; не оценка личности.')+' Оценено '+fmt(e.scoredTasks)+' из '+fmt(e.totalTasks)+' отдельных задач. Совместная работа владельца и бригады не учитывается.</p>';
+ for(const [k,label] of labels)html+='<div class="row"><span>'+label+'</span><strong>'+esc(score(dims[k]))+'</strong></div><p class="muted small">Учтено задач: '+fmt(coverage[k])+'</p>';
+ html+='<p class="muted small">Выполнено: '+fmt(e.completedTasks)+' · проблемы: '+fmt(e.problemTasks)+' · переделки: '+fmt(e.reworkTasks)+' · помощь: '+fmt(e.managementMinutes)+' мин.</p>';
+ if(e.excludedTasks)html+='<p class="muted small">Не оценены: '+fmt(e.excludedTasks)+' (причина проблемы не установлена: '+fmt(e.excludedReasons?.unattributedProblem||0)+'; недостаточно фактов: '+fmt(e.excludedReasons?.missingFacts||0)+'). Не считаем проблему виной работника.</p>';
+ html+='<p class="muted small">Скорость: цель 80% единственного утверждённого сопоставимого эталона, по текущему состоянию. Без эталона скорость не штрафует. Индекс не является допуском или основанием оплаты.</p></article>';
+ return html;
 }
 
 

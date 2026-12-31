@@ -1,4 +1,5 @@
 /* V9F — source-backed observed worker productivity; read-only, never salary or approved norm. */
+import {readWorkerEvaluation} from './worker-evaluation.mjs';
 const round3=x=>Math.round((x+Number.EPSILON)*1000)/1000;
 const token=v=>String(v??'').trim().toLowerCase().replace(/\s+/g,' ');
 
@@ -30,6 +31,8 @@ export async function workerBenchmarksRead(pool,url,{uuid,safeDate,dayYerevan,Ap
  const rawId=url.searchParams.get('workerId');
  if(!rawId)throw new AppError(400,'Выбери исполнителя для наблюдений.');
  const workerId=uuid(rawId);
+ const evaluation=url.searchParams.get('evaluation')||'';
+ if(evaluation&&evaluation!=='1')throw new AppError(400,'Неизвестный режим оценки.');
  const compare=url.searchParams.get('compare')||'';
  if(compare&&compare!=='previous')throw new AppError(400,'Неизвестный режим сравнения периодов.');
  const to=safeDate(url.searchParams.get('to')||dayYerevan());
@@ -64,8 +67,9 @@ export async function workerBenchmarksRead(pool,url,{uuid,safeDate,dayYerevan,Ap
     observedChangePct:prev?round3((item.observedPerHour/prev.observedPerHour-1)*100):null};
   });
  }
+ const evaluationResult=evaluation==='1'?await readWorkerEvaluation(pool,workerId,from,to,AppError):null;
  return {source:'CLEAN_WORKER_TASKS_ONLY',status:items.length?'OBSERVED_ONLY':'NO_SAMPLES',
   workerId,from,to,sampleCount:rows.length,items:comparisons,
   compareMode:compare||'none',previousFrom,previousTo,previousSampleCount,
-  isApprovedBenchmark:false,isPayrollBasis:false,legacyHistoryImported:false};
+  isApprovedBenchmark:false,isPayrollBasis:false,legacyHistoryImported:false,...(evaluation==='1'?{evaluation:evaluationResult}:{})};
 }

@@ -51,3 +51,9 @@ assert.match(approvalView,/Твой утверждённый норматив/);
 assert.ok(approvalView.includes('&lt;script&gt;bad&lt;/script&gt;'));
 assert.ok(!approvalView.includes('<script>bad</script>'));
 console.log('V9H_PRELIMINARY_VS_APPROVED_OWNER_CONFIRM_REVOKE_ESCAPING_UI_PASS');
+
+vm.runInContext('workerBenchmarkCache['+JSON.stringify(id)+']='+JSON.stringify({loaded:true,payload:{from:'2026-08-07',to:'2026-11-04',sampleCount:1,items:[],evaluation:{score:93,dimensions:{quality:100,independence:80,reliability:100,speed:null},coverage:{quality:1,independence:1,reliability:1,speed:0},totalTasks:2,scoredTasks:1,excludedTasks:1,excludedReasons:{unattributedProblem:1,missingFacts:0},problemTasks:1,reworkTasks:0,completedTasks:1,managementMinutes:10,preliminary:true}}}),sandbox);
+const evaluationView=view();
+assert.match(evaluationView,/93\/100/);assert.match(evaluationView,/80\/100/);assert.match(evaluationView,/Скорость<\/span><strong>—/);assert.match(evaluationView,/Оценено 1 из 2 отдельных задач/);assert.match(evaluationView,/Совместная работа владельца и бригады не учитывается/);assert.match(evaluationView,/Не оценены: 1/);assert.match(evaluationView,/не является допуском или основанием оплаты/);
+vm.runInContext('workerBenchmarkCache['+JSON.stringify(id)+'].payload.evaluation.score=null',sandbox);assert.match(view(),/Нет достаточных данных/);
+console.log('WORKER_EVALUATION_V1_UI_SCORE_COVERAGE_AND_UNKNOWN_PASS');
