@@ -104,6 +104,8 @@ try{
  const taskTables=await database.query("SELECT to_regclass('public.mvp_worker_tasks') IS NOT NULL AS tasks,to_regclass('public.mvp_worker_task_requests') IS NOT NULL AS receipts");
  assert.deepEqual(taskTables.rows[0],{tasks:true,receipts:true});
  console.log('V9E_WORKER_TASK_SCHEMA_IDEMPOTENCE_TWICE_PASS');
+ const qualSql=readFileSync(new URL('../migrations/worker_qualification_v1_CANDIDATE_TEST_ONLY.sql',import.meta.url),'utf8');await database.query(qualSql);await database.query(qualSql);
+
 
  const benchmarkSchemaSql=readFileSync(new URL('../migrations/0010_benchmark_approvals.sql',import.meta.url),'utf8');
  await database.query(benchmarkSchemaSql);await database.query(benchmarkSchemaSql);
@@ -1053,6 +1055,29 @@ try{
  assert.equal((await request('/api/action',{type:'worker_create',payload:{name:'Плохой телефон',phone:'123'}},cookie)).status,400);
  const secondWorker=await create('worker_create',{name:'Второй сотрудник',phone:'091234567',roleTitle:'Помощник'},cookie);
  assert.notEqual(secondWorker.id,worker.id);
+ const qualPath='/api/worker-qualification?workerId='+worker.id;
+ assert.equal((await request(qualPath)).status,401);
+ const beforeQual=await request(qualPath,undefined,cookie);assert.equal(beforeQual.status,200);assert.equal(beforeQual.body.current,null);assert.equal(beforeQual.body.revision,0);
+ const qualPayload={type:'worker_qualification_save',payload:{workerId:worker.id,revision:0,rankCode:'H1',wLevel:'1',sLevel:'0',hLevel:'',cLevel:'',dLevel:'',qaLevel:'',lLevel:'',coachingStage:'2',changeNote:'Synthetic observed task',requestKey:randomUUID()}};
+ assert.equal((await request('/api/action',qualPayload)).status,401);
+ assert.equal((await request('/api/action',{...qualPayload,payload:{...qualPayload.payload,payAmount:100}},cookie)).status,400);
+ assert.equal((await request('/api/action',{...qualPayload,payload:{...qualPayload.payload,qaExtra:3}},cookie)).status,400);
+ const firstQual=await request('/api/action',qualPayload,cookie);assert.equal(firstQual.status,200,JSON.stringify(firstQual.body));assert.equal(firstQual.body.item.rank_code,'H1');assert.equal(firstQual.body.item.s_level,0);assert.equal(firstQual.body.item.h_level,null);assert.equal(firstQual.body.item.coaching_stage,2);
+ assert.equal((await request('/api/action',qualPayload,cookie)).body.deduplicated,true);
+ assert.equal((await request('/api/action',{...qualPayload,payload:{...qualPayload.payload,rankCode:'H2'}},cookie)).status,409);
+ assert.equal((await request('/api/action',{...qualPayload,payload:{...qualPayload.payload,rankCode:'M4',requestKey:randomUUID()}},cookie)).status,400);
+ assert.equal((await request('/api/action',{...qualPayload,payload:{...qualPayload.payload,wLevel:'4',requestKey:randomUUID()}},cookie)).status,400);
+ assert.equal((await request('/api/action',{...qualPayload,payload:{...qualPayload.payload,coachingStage:'5',requestKey:randomUUID()}},cookie)).status,400);
+ assert.equal((await request('/api/action',{...qualPayload,payload:{...qualPayload.payload,requestKey:randomUUID()}},cookie)).status,409);
+ const secondQual={...qualPayload.payload,revision:1,rankCode:'H2',coachingStage:'3',changeNote:'Synthetic completed assessment',requestKey:randomUUID()};
+ assert.equal((await request('/api/action',{type:'worker_qualification_save',payload:secondQual},cookie)).status,200);
+ const historyQual=(await request(qualPath,undefined,cookie)).body;assert.equal(historyQual.current.rank_code,'H2');assert.equal(historyQual.current.coaching_stage,3);assert.deepEqual(historyQual.history.map(x=>x.rank_code),['H2','H1']);
+ assert.equal((await request('/api/worker-qualification?workerId='+secondWorker.id,undefined,cookie)).body.current,null);
+ assert.equal((await database.query('SELECT revision FROM public.mvp_workers WHERE id=$1',[worker.id])).rows[0].revision,worker.revision);
+ assert.equal((await database.query('SELECT count(*)::int n FROM public.mvp_worker_tasks WHERE worker_id=$1',[worker.id])).rows[0].n,0);
+ console.log('WORKER_QUALIFICATION_V1_NATIVE_AUTH_HISTORY_REVISION_NO_SCORE_NO_PAYROLL_PASS');
+ if(process.env.VBOS_WORKER_QUALIFICATION_BROWSER==='1')await (await import('./fixtures/worker-qualification-browser.mjs')).verifyQualificationBrowser({base,cookie,workerId:worker.id,emptyWorkerId:secondWorker.id});
+
  const renamedWorker=await create('worker_update',{id:worker.id,revision:worker.revision,name:'Арам Исполнитель',phone:'+374 91 777 221',roleTitle:'Мастер',notes:'Обновлено',status:'active'},cookie);
  assert.equal(renamedWorker.revision,worker.revision+1);
  assert.equal((await request('/api/action',{type:'worker_update',payload:{id:worker.id,revision:1,name:'Старые данные'}},cookie)).status,409);

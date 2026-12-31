@@ -1,3 +1,4 @@
+import {workerQualificationRead,workerQualificationSave} from './worker-qualification.mjs';
 import {readWorkerTaskScope} from './assistant-worker-task-contract.mjs';
 import {readWorkerShift} from './assistant-worker-shift-contract.mjs';
 import {readWorkerCreate} from './assistant-worker-create-contract.mjs';
@@ -528,6 +529,7 @@ async function action(type,p){
  if(['legacy_lead_complete','legacy_lead_reopen'].includes(type))return legacyLeadCompletionAction({pool,type,p,uuid,safeRevision,AppError});
  if(['legacy_orders_archive','legacy_orders_restore'].includes(type))return legacyOrderArchiveAction({pool,type,p,uuid,AppError});
  if(type==='close_work_order')return nativeOrderCloseAction({pool,p,key,uuid,safeDate,safeRevision,AppError});
+ if(type==='worker_qualification_save')return workerQualificationSave({pool,p,key,uuid,AppError});
  if(['worker_create','worker_update','worker_assign_order','worker_remove_order'].includes(type))return workerAction({pool,type,p,key,uuid,AppError});
  if(['worker_day_arrive','worker_day_depart','worker_day_correct'].includes(type))return workerDayAction({pool,type,p,key,uuid,safeDate,dayYerevan,AppError});
  if(['worker_task_start','worker_task_finish'].includes(type))return workerTaskAction({pool,type,p,key,uuid,AppError});
@@ -1040,6 +1042,7 @@ async function handler(req,res){
    if(pathname==='/api/estimator/pricebook'&&req.method==='GET')return json(res,200,await estimatorPricebookRead({pool,AppError}));
    if(pathname==='/api/orders/close-preview'&&req.method==='GET')return json(res,200,await orderClosePreview(pool,new URL(req.url,'http://localhost'),{authorizeOwner:()=>sessionValid(req),AppError}));
    if(pathname==='/api/orders/close-fact'&&req.method==='GET')return json(res,200,await nativeOrderCloseFactRead({pool,id:new URL(req.url,'http://localhost').searchParams.get('id'),uuid,AppError}));
+   if(pathname==='/api/worker-qualification'&&req.method==='GET')return json(res,200,await workerQualificationRead(pool,new URL(req.url,'http://localhost').searchParams.get('workerId'),{uuid,AppError}));
    if(pathname==='/api/worker-days'&&req.method==='GET')return json(res,200,await workerDaysRead(pool,new URL(req.url,'http://localhost'),{uuid,safeDate,AppError}));
    if(pathname==='/api/worker-tasks'&&req.method==='GET')return json(res,200,await workerTasksRead(pool,new URL(req.url,'http://localhost'),{uuid,safeDate,AppError}));
     if(pathname==='/api/worker-benchmarks'&&req.method==='GET')return json(res,200,await workerBenchmarksRead(pool,new URL(req.url,'http://localhost'),{uuid,safeDate,dayYerevan,AppError}));

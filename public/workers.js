@@ -151,6 +151,69 @@ function workerOrderPanel(order){
   result+='<p class="muted small">Заказ закрыт: новые назначения заблокированы, история сохранена.</p>';
  return result;
 }
+// Legacy Worker rank/allowance guide, restored without pay recommendations.
+const qualificationRanks={
+ H0:['Кандидат','Учебная операция','Базовая безопасность, назначение инструмента, системы и диаметры; разметка, организация места.','Учебные операции рядом с мастером. Самостоятельный монтаж запрещён; остановиться и спросить при сомнении.'],
+ H1:['Помощник I','Подготовительная операция','Материалы, фитинги, уклоны; готовит инструмент, трубы, штробы по разметке и крепёж.','Подготовка самостоятельно, простые соединения только под контролем. Не менять трассу и не закрывать скрытое.'],
+ H2:['Помощник II','Простая монтажная операция','Читает простую схему, переносит размеры; открытые типовые участки, самопроверка и фото.','Участок от А до Б с проверкой критических точек мастером. Не принимать неизвестные инженерные решения.'],
+ H3:['Старший помощник / стажёр мастера','Законченный участок','Чертёж, последовательность, точки контроля. Планирует небольшой участок, выполняет разрешённые испытания и готовит паспорт.','Небольшой завершённый участок воды/канализации с проверкой ключевых точек. Сложные решения остаются у мастера.'],
+ M1:['Младший мастер','Типовой санузел / небольшая зона','Проверяет чертёж и размеры, рассчитывает базовые материалы, организует помощника, выполняет монтаж и испытания.','Типовая небольшая зона в пределах допусков; остановка и эскалация вне компетенции.'],
+ M2:['Мастер','Типовой объект','Планирует, распределяет работу, проверяет качество, проводит испытания, формирует фото и паспорт, сдаёт объект.','Типовой объект в пределах допусков. Владелец проверяет контрольные точки и исключения; мастер отвечает за качество команды.'],
+ M3:['Ведущий мастер','Сложный объект и бригада','Сложная диагностика и нестандартные узлы, ревизия работы других, риск, обучение и руководство.','Сложный объект и техническое руководство только в пределах допусков; отвечает за качество и безопасность команды.']
+};
+const qualificationAllowances=[
+ ['W','wLevel','w_level','Водоснабжение','Подготовка и простые соединения','Типовая вода по чертежу и СОП','Сложные узлы, проверка и аттестация'],
+ ['S','sLevel','s_level','Канализация','Подготовка и простые D50/D110','Типовые участки, уклоны, крепёж и пролив','Сложные узлы и контроль'],
+ ['H','hLevel','h_level','Отопление','Радиаторы, трубы, арматура с проверкой','Типовой монтаж и разрешённая регулировка','Сложные гидравлические узлы и контроль'],
+ ['C','cLevel','c_level','Скрытые системы','Участие; закрытие после проверки','Типовой скрытый монтаж; закрытие по разряду и QA','Проверка чужих узлов; закрытие в пределах полномочий'],
+ ['D','dLevel','d_level','Диагностика','Симптомы и проверки по указанию','Типовые неисправности и безопасный ремонт','Сложная диагностика и контроль выводов'],
+ ['QA','qaLevel','qa_level','Контроль и сдача','Самопроверка и испытания с подтверждением','Типовые испытания, паспорт, подготовка к сдаче','Приёмка чужой работы и участие в аттестации'],
+ ['L','lLevel','l_level','Руководство бригадой','Координация помощника по готовому плану','Небольшая бригада на типовом объекте','Планирование, обучение, распределение по допускам']
+];
+// Leading Simple, Grundl Leadership Institut work module "Menschen fördern", lessons 1,4–7.
+// Local management prompts, not classifications of personality or technical credentials.
+const coachingStages={
+ 1:['Ориентация','Навык пока мал, интерес к новой задаче высокий.','Дай чёткое задание, покажи ожидаемый результат и контрольные точки; похвали прогресс.','Человек объясняет задачу своими словами и воспроизводит безопасную операцию.'],
+ 2:['Разочарование','Уже появился опыт, но столкновение с трудностями снизило вовлечённость.','Тренируй конкретные операции, слушай препятствия, дели результат на промежуточные цели и давай обратную связь.','Стабильнее выполняет операции и сообщает о проблемах без сокрытия.'],
+ 3:['Решение','Высокая компетентность, вовлечённость пока нестабильна.','Согласуй измеримый результат, передай часть планирования и поддержи самостоятельные решения в пределах допуска.','Сам планирует и регулярно достигает согласованного результата; эскалирует исключения.'],
+ 4:['Продуктивность','Навык и готовность отвечать за согласованный результат устойчивы.','Делегируй результат и полномочия в пределах допуска, проверяй качество по контрольным точкам.','Подтверждай стабильность фактами; при новой задаче поддержку можно временно усилить.']
+};
+let workerQualificationCache={};
+async function loadWorkerQualification(workerId){
+ if(workerQualificationCache[workerId]?.loading)return;
+ workerQualificationCache[workerId]={loading:true};render();
+ try{const x=await api('/api/worker-qualification?workerId='+encodeURIComponent(workerId));if(x.workerId!==workerId)throw Error('Не совпал исполнитель.');workerQualificationCache[workerId]={payload:x};}
+ catch(e){workerQualificationCache[workerId]={error:String(e.message||e)};}render();
+}
+function qualificationOptions(values,current,empty='Не назначено'){
+ return '<option value=""'+(current==null||current===''?' selected':'')+'>'+esc(empty)+'</option>'+values.map(([v,label])=>'<option value="'+esc(v)+'"'+(String(current??'')===String(v)?' selected':'')+'>'+esc(label)+'</option>').join('');
+}
+function qualificationSummary(x){
+ if(!x)return 'Не назначено';
+ return [x.rank_code,...qualificationAllowances.filter(a=>x[a[2]]!=null).map(a=>a[0]+x[a[2]]),x.coaching_stage?'Стадия '+x.coaching_stage:null].filter(Boolean).join(' · ')||'Не назначено';
+}
+function workerQualificationPanel(w){
+ const cache=workerQualificationCache[w.id],x=cache?.payload,q=x?.current;
+ let html='<details class="worker-qualification"'+(cache?' open':'')+'><summary>Разряд, допуски и развитие'+(x?' · '+esc(qualificationSummary(q)):'')+'</summary>'+
+ '<p class="muted small">Разряд определяет масштаб ответственности. Допуски относятся к видам работ. Стадия развития подсказывает способ наставничества; ни балл, ни стадия не выдают технический допуск.</p>'+
+ '<button type="button" class="compact" data-worker-qualification-load="'+esc(w.id)+'"'+(cache?.loading?' disabled':'')+'>Открыть / обновить квалификацию</button>';
+ if(cache?.loading)html+='<p>Загрузка…</p>';
+ if(cache?.error)html+='<p class="muted">'+esc(cache.error)+'</p>';
+ if(!x)return html+'</details>';
+ html+='<p><strong>'+esc(qualificationSummary(q))+'</strong></p>';
+ if(w.status==='active')html+='<form data-act="worker_qualification_save" class="grid">'+
+ '<input type="hidden" name="workerId" value="'+esc(w.id)+'"><input type="hidden" name="revision" value="'+esc(x.revision)+'">'+
+ '<label>Разряд<select name="rankCode">'+qualificationOptions(Object.entries(qualificationRanks).map(([k,v])=>[k,k+' — '+v[0]]),q?.rank_code)+'</select></label>'+
+ qualificationAllowances.map(a=>'<label>'+esc(a[0]+' — '+a[3])+'<select name="'+a[1]+'">'+qualificationOptions([[0,'0 — нет допуска'],[1,'1 — под контролем'],[2,'2 — самостоятельно'],[3,'3 — эксперт']],q?.[a[2]])+'</select></label>').join('')+
+ '<label>Стадия развития (ориентир)<select name="coachingStage">'+qualificationOptions(Object.entries(coachingStages).map(([k,v])=>[k,k+' — '+v[0]]),q?.coaching_stage)+'</select></label>'+
+ '<label class="wide">Основание / наблюдаемый факт и контекст работы<textarea name="changeNote" maxlength="2000" required></textarea></label><button class="primary wide" type="submit">Сохранить решение руководителя</button></form>';
+ html+='<details><summary>Шпаргалка разрядов H0–M3</summary>'+Object.entries(qualificationRanks).map(([k,v])=>'<article class="record"><strong>'+esc(k+' — '+v[0])+'</strong><p>'+esc(v[1]+' · '+v[2])+'</p><p>'+esc(v[3])+'</p></article>').join('')+'</details>';
+ html+='<details><summary>Что означают технические допуски W/S/H/C/D/QA/L</summary><p>Не назначено — неизвестно; 0 — допуск отсутствует. 1 — под надзором; 2 — только типовые работы по СОП в пределах разряда; 3 — эксперт в пределах полномочий.</p>'+qualificationAllowances.map(a=>'<article class="record"><strong>'+esc(a[0]+' — '+a[3])+'</strong><p>'+esc('1: '+a[4]+'; 2: '+a[5]+'; 3: '+a[6])+'</p></article>').join('')+'</details>';
+ html+='<details'+(q?.coaching_stage?' open':'')+'><summary>Четыре карточки развития Шефера и Грундля</summary>'+Object.entries(coachingStages).map(([k,v])=>'<article class="record"><strong>'+esc(k+' — '+v[0])+'</strong><p>'+esc(v[1])+'</p><p><strong>Как руководить:</strong> '+esc(v[2])+'</p><p><strong>На что смотреть:</strong> '+esc(v[3])+'</p></article>').join('')+'<p class="muted small">Это ориентиры для конкретной работы, не оценка характера и не норматив допуска. Источник: Leading Simple, Menschen fördern, Grundl Leadership Institut.</p></details>';
+ html+='<details><summary>История решений · '+fmt(x.history.length)+(x.hasMore?'+':'')+'</summary>'+(x.history.length?x.history.map(h=>'<article class="record"><strong>'+esc('Версия '+h.revision+' · '+qualificationSummary(h))+'</strong><p>'+esc(h.change_note)+'</p><small>'+esc(when(h.created_at))+'</small></article>').join(''):'<p class="muted">История пока пуста.</p>')+'</details>';
+ return html+'</details>';
+}
+
 function workerCard(w){
  const status=workerStatusLabel[w.status]||w.status;
  let fields=editText('name','Имя',w.name,'text','maxlength="160" required')+
@@ -163,7 +226,7 @@ function workerCard(w){
   (w.role_title?'<p class="muted small">'+esc(w.role_title)+'</p>':'')+
   (w.phone?'<p class="muted small">Тел.: '+esc(w.phone)+'</p>':'')+
   (w.notes?'<p class="muted small">'+esc(w.notes)+'</p>':'')+
-  editRecord('worker_update',w,fields)+workerBenchmarkPanel(w)+workerDayPanel(w)+'</article>';
+  editRecord('worker_update',w,fields)+workerQualificationPanel(w)+workerBenchmarkPanel(w)+workerDayPanel(w)+'</article>';
 }
 function workersView(){
  const workers=data.workers||[];
