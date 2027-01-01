@@ -58,7 +58,7 @@ const normalize=(type,p)=>{
  if(type==='alias_add')return {materialId:id(p.materialId),revision:revision(p.revision),name:txt(p.name,500),languageCode:opt(p.languageCode,16),evidenceRef:e};
  if(type==='spec_add')return {materialId:id(p.materialId),revision:revision(p.revision),attributes:attributes(p.attributes),evidenceRef:e};
  if(type==='supplier_create'||type==='manufacturer_create')return {name:txt(p.name,500),externalIdentity:type==='supplier_create'?opt(p.externalIdentity):null,distinctReason:opt(p.distinctReason,500),evidenceRef:e};
- if(type==='variant_create')return {materialId:id(p.materialId),name:txt(p.name,500),manufacturerId:opt(p.manufacturerId),manufacturerCode:opt(p.manufacturerCode),barcode:opt(p.barcode),evidenceRef:e};
+ if(type==='variant_create')return {...(p.inventoryRevision===undefined?{}:{inventoryRevision:revision(p.inventoryRevision)}),materialId:id(p.materialId),name:txt(p.name,500),manufacturerId:opt(p.manufacturerId),manufacturerCode:opt(p.manufacturerCode),barcode:opt(p.barcode),evidenceRef:e};
  if(type==='offer_create')return {variantId:txt(p.variantId),supplierId:txt(p.supplierId),sku:opt(p.sku),originalName:txt(p.originalName,500),barcode:opt(p.barcode),evidenceRef:e};
  if(type==='pack_add')return {offerId:txt(p.offerId),expectedRevision:revision(p.expectedRevision),purchaseUnit:txt(p.purchaseUnit,30),factor:decimal(p.factor,true),effectiveFrom:date(p.effectiveFrom),evidenceRef:e};
  if(type==='proposal_draft'){
@@ -163,7 +163,12 @@ async function apply(c,type,p,actor){
   return {entityId,before:null,after:{record:row,distinctReason:p.distinctReason},[supplier?'supplierId':'manufacturerId']:row[col]};
  }
  if(type==='variant_create'){
-  const m=await material(c,p.materialId),variantId='VAR-'+randomUUID();
+  const m=await material(c,p.materialId,p.inventoryRevision??null),variantId='VAR-'+randomUUID();
+  if(p.inventoryRevision!==undefined){
+   // Serialized with all native catalog actions. Never guess which existing SKU was meant.
+   const variants=await c.query('SELECT name FROM public.mvp_material_variants WHERE material_id=$1 AND manufacturer_id IS NOT DISTINCT FROM $2',[m.material_id,p.manufacturerId]);
+   if(variants.rows.some(v=>normalizeMaterialLookup(v.name)===normalizeMaterialLookup(p.name)))fail(409,'VARIANT_ALREADY_EXISTS');
+  }
   const row=(await c.query("INSERT INTO public.mvp_material_variants(variant_id,material_id,base_unit,manufacturer_id,name,manufacturer_code,barcode,origin) VALUES($1,$2,$3,$4,$5,$6,$7,'OWNER') RETURNING *",[variantId,m.material_id,m.base_unit,p.manufacturerId,p.name,p.manufacturerCode,p.barcode])).rows[0];
   return {entityId:variantId,variantId,materialId:m.material_id,before:null,after:row};
  }

@@ -10,7 +10,7 @@ function show(n){
  return String(n/scale)+('.'+String(n%scale).padStart(12,'0')).replace(/0+$/,'').replace(/\.$/,'');
 }
 const balance=v=>v.balance==null?'неизвестно':show(amount(v.balance));
-const label=v=>[v.name,v.brand,v.variant,v.base_unit,v.variant_id].filter(Boolean).join(' · ');
+const label=v=>[v.name,v.brand||'Бренд не указан',v.variant,v.base_unit,v.variant_id].filter(Boolean).join(' · ');
 function add(parent,tag,text=''){
  const el=document.createElement(tag);
  el.textContent=text;
@@ -101,10 +101,26 @@ export async function openStock(root,api,estimate){
   const view=add(report,'section');
   try{await coverage(view,api,order.value);}catch(err){view.textContent=err.message;}
  };
- if(!items.length)return add(root,'p','Создайте вариант в карточке материала.');
+ const intake=add(root,'details');
+ intake.open=!items.length;
+ add(intake,'summary','Инвентаризация · добавить фактический вариант');
  add(root,'h4','Движение по выбранному заказу или без заказа');
  const select=choose(root,'Материал и вариант',items.map(v=>[v.variant_id,label(v)]));
  const detail=add(root,'div');
+ const useVariant=async id=>{
+  const fresh=(await api(url)).items;
+  if(!fresh.some(v=>v.variant_id===id))throw Error('Вариант не найден. Проверьте каталог.');
+  items.splice(0,items.length,...fresh);
+  select.length=1;
+  for(const v of items)select.add(new Option(label(v),v.variant_id));
+  select.value=id;
+  order.value='none';report.replaceChildren();intake.open=false;
+  await select.onchange();
+  detail.scrollIntoView({block:'nearest'});
+ };
+ const init=()=>inventory(intake,api,useVariant,items).catch(err=>add(intake,'p',err.message));
+ intake.ontoggle=()=>{if(intake.open&&intake.childElementCount===1)init();};
+ if(intake.open||sessionStorage.getItem(catalogKey)){intake.open=true;init();}
  select.onchange=async()=>{
   detail.replaceChildren();
   const v=items.find(x=>x.variant_id===select.value);
@@ -113,6 +129,7 @@ export async function openStock(root,api,estimate){
   add(box,'p',label(v));
   add(box,'strong','В наличии: '+balance(v)+' '+v.base_unit);
   const kind=choose(box,'Операция',Object.entries(kinds).filter(([key])=>v.id||key==='count'));
+  if(!v.id)kind.value='count';
   const qty=field(box,'Количество ('+v.base_unit+'), для инвентаризации — весь остаток');
   const note=field(box,'Причина / примечание (необязательно)');
   note.inputMode='text';note.maxLength=200;
@@ -180,4 +197,96 @@ function plan(root,items,estimate,linked){
   }
  }
  calculate();
+}
+
+const catalogKey='vbos.r4.catalog.v1';
+async function pages(api,path){
+ const rows=[];
+ let cursor='';
+ do{
+  const page=await api('/api/estimator/materials'+path+'limit=100&cursor='+encodeURIComponent(cursor));
+  if(page.authority!=='CLEAN')throw Error('Каталог недоступен.');
+  rows.push(...page.items);
+  cursor=page.nextCursor;
+ }while(cursor);
+ return rows;
+}
+function button(root,title,click){
+ const el=add(root,'button',title);
+ el.type='button';el.onclick=click;
+ return el;
+}
+async function inventory(root,api,useVariant,items){
+ const panel=add(root,'div');
+ const status=add(root,'p');
+ const saved=JSON.parse(sessionStorage.getItem(catalogKey)||'null');
+ async function send(request){
+  panel.replaceChildren();
+  status.textContent='Проверка каталога…';
+  try{
+   sessionStorage.setItem(catalogKey,JSON.stringify(request));
+   const result=await api('/api/estimator/materials/action',request);
+   if(request.type==='variant_create'){
+    await useVariant(result.variantId);
+    sessionStorage.removeItem(catalogKey);
+    root.replaceChildren(root.firstElementChild);
+   }else{
+    await fill(request.payload.name,result.manufacturerId,request.context);
+    sessionStorage.removeItem(catalogKey);
+   }
+  }catch(err){
+   if([400,404,409].includes(err.status)){
+    sessionStorage.removeItem(catalogKey);
+    status.textContent=err.status===409?'Возможный дубль или карточка изменилась. Обновите склад и выберите существующий вариант.':err.message;
+   }else{
+    status.textContent='Исход не подтверждён. '+request.payload.name+' · '+request.requestKey;
+    button(panel,'Проверить тем же ключом',()=>send(request));
+   }
+  }
+ }
+ if(saved){
+  status.textContent='Не подтверждено: '+saved.payload.name+' · '+saved.requestKey;
+  button(panel,'Проверить тем же ключом',()=>send(saved));
+  return;
+ }
+ async function fill(created='',makerId='',context={}){
+  const [cards,brands]=await Promise.all([pages(api,'?status=active&'),pages(api,'/lookup?kind=manufacturers&')]);
+  panel.replaceChildren();
+  status.textContent=created?'Производитель добавлен: '+created:'';
+  const card=choose(panel,'Карточка материала',cards.map(m=>[m.material_id,[m.name,m.base_unit,m.material_id].join(' · ')]));
+  button(panel,'Нет материала? Новый материал').dataset.matEditor='material_create';
+  const body=add(panel,'div');
+  card.onchange=()=>{
+   body.replaceChildren();
+   const m=cards.find(x=>x.material_id===card.value);
+   if(!m)return;
+   for(const v of items.filter(x=>x.material_id===m.material_id)){
+    button(body,'Выбрать существующий · '+label(v),()=>useVariant(v.variant_id).catch(err=>status.textContent=err.message));
+   }
+   const name=field(body,'Фактический вариант',context.materialId===m.material_id?context.name:'');
+   name.inputMode='text';name.maxLength=500;
+   const brand=choose(body,'Производитель',[['none','Без бренда / не указан'],...brands.map(b=>[b.id,b.label+' · '+b.id]),['new','Новый производитель']]);
+   brand.value=context.materialId===m.material_id?makerId:'';
+   const extra=add(body,'div');
+   const save=button(body,'Создать вариант и перейти к пересчёту',()=>{
+    if(!name.value.trim()||!brand.value||brand.value==='new'){status.textContent='Укажите вариант и выберите производителя или «Без бренда».';return;}
+    const manufacturerId=brand.value==='none'?null:brand.value;
+    if(confirm([m.name,m.base_unit,name.value,brand.selectedOptions[0].text,'Создать вариант без остатка?'].join(' · ')))
+     send({type:'variant_create',requestKey:crypto.randomUUID(),payload:{materialId:m.material_id,inventoryRevision:m.revision,name:name.value.trim(),manufacturerId,evidenceRef:'Warehouse inventory'}});
+   });
+   brand.onchange=()=>{
+    extra.replaceChildren();
+    save.hidden=brand.value==='new';
+    if(!save.hidden)return;
+    const maker=field(extra,'Название производителя');
+    maker.inputMode='text';
+    button(extra,'Добавить производителя',()=>{
+     if(maker.value.trim()&&confirm('Добавить производителя '+maker.value.trim()+'?'))
+      send({type:'manufacturer_create',requestKey:crypto.randomUUID(),payload:{name:maker.value.trim(),evidenceRef:'Warehouse inventory'},context:{materialId:m.material_id,name:name.value}});
+    });
+   };
+  };
+  if(context.materialId){card.value=context.materialId;card.onchange();}
+ }
+ await fill();
 }

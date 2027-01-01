@@ -94,8 +94,70 @@ try{
  const saved=await req('/api/estimates/save',{type:'estimate_save',payload:{estimateId:draft.id,revision:1,title:'Synthetic estimate',notes:'',lines,calculationBatches:[batch],requestKey:randomUUID()}});
  assert.equal(saved.status,200,saved.body.error);
  const before=(await req('/api/estimates?leadId='+lead.id)).body;
+ // The production guard must reject this fixture. Rehearse the identical body in a rolled-back transaction.
+ const {warehouseDDL}=await import('../scripts/warehouse-release.mjs');
+ const ddl=warehouseDDL({database:'release_target',branch:'br-synthetic',role:'release_owner'});
+ await assert.rejects(db.query(ddl),/WRONG_TARGET/);
+ await db.query('ROLLBACK');
+ const rehearsal=ddl.replace("current_database()<>'release_target' OR current_user<>'release_owner'","current_database()<>'vbos_material_ci'").replace("current_setting('neon.branch_id',true) IS DISTINCT FROM 'br-synthetic'","inet_server_addr() <> '127.0.0.1'::inet").replace('COMMIT;','ROLLBACK;');
+ await db.query(rehearsal);
+ assert.deepEqual((await db.query("SELECT to_regclass('public.mvp_stock_events') AS t,to_regprocedure('public.mvp_stock_immutable()') AS f")).rows[0],{t:null,f:null});
+ console.log('R4 RELEASE GUARD AND ROLLBACK PASS');
  await db.query("SET vbos.r4_rehearsal='on'");
  await db.query(readFileSync(new URL('../migrations/warehouse_R4_TEST_ONLY.sql',import.meta.url),'utf8'));
+ if(process.env.R4_BROWSER){
+  const {chromium}=await import('playwright');
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+  try{
+   const page=await browser.newPage({viewport:{width:360,height:800},isMobile:true,hasTouch:true});
+   page.setDefaultTimeout(3000);
+   await page.context().addCookies([{name:'vbos_sid',value:cookie.split('=')[1],url:base}]);
+   await page.goto(base);
+   await page.click('#menuToggle');
+   await page.getByText('Инструменты',{exact:true}).click();
+   await page.click('[data-tab=estimator]');
+   await page.click('[data-estimator-subtab=materials]');
+   await page.click('[data-stock=stock]');
+   const panel=page.locator('[data-stock=stock] + div');
+   page.on('dialog',d=>d.accept());
+   const selectCard=async()=>{
+    await panel.getByLabel('Карточка материала').selectOption(mid);
+    await panel.getByLabel('Фактический вариант').fill('Pipe 32');
+   };
+   await selectCard();
+   await panel.getByLabel('Производитель').selectOption('new');
+   await panel.getByLabel('Название производителя').fill('RealBrandTest');
+   await panel.getByText('Добавить производителя').click();
+   await panel.getByText(/Производитель добавлен/).waitFor();
+   assert.equal(await panel.getByLabel('Карточка материала').inputValue(),mid);
+   await page.route('**/materials/action',async route=>{await route.fetch();await route.abort();},{times:1});
+   await panel.getByText('Создать вариант и перейти к пересчёту').click();
+   await panel.getByText('Проверить тем же ключом').click();
+   await panel.getByText(/В наличии: неизвестно/).waitFor();
+   assert.equal((await req('/api/estimator/warehouse')).body.items.length,1);
+   await panel.getByLabel('Количество (').fill('1.0000000000001');
+   await panel.getByText('Подтвердить движение').click();
+   await panel.getByText(/Укажите операцию/).waitFor();
+   assert.equal((await req('/api/estimator/warehouse')).body.items[0].balance,null);
+   await panel.locator('summary').click();
+   await selectCard();
+   await panel.getByLabel('Производитель').selectOption('none');
+   await panel.getByText('Создать вариант и перейти к пересчёту').click();
+   await panel.getByText(/В наличии: неизвестно/).waitFor();
+   await panel.getByText(/Бренд не указан · Pipe 32/).filter({visible:true}).first().waitFor();
+   const v=(await req('/api/estimator/warehouse')).body.items;
+   assert.equal(v.length,2);assert.ok(v.some(x=>x.brand===null)&&v.some(x=>x.brand==='RealBrandTest'));
+   assert.equal((await action('variant_create',{materialId:mid,name:'pipe 32',manufacturerId:null,inventoryRevision:1})).status,409);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   await panel.getByLabel('Количество (').fill('3,25');
+   await panel.getByText('Подтвердить движение').click();
+   await panel.getByText(/Записано №/).waitFor();
+   const balances=(await req('/api/estimator/warehouse')).body.items;
+   assert.equal(balances.find(x=>!x.brand).balance,'3.250000000000');
+   assert.equal(balances.find(x=>x.brand).balance,null);
+   console.log('EMPTY VARIANTS MOBILE REPLAY PASS');
+  }finally{await browser.close();}
+ }
  const make=async name=>{
   const maker=await action('manufacturer_create',{name});
   assert.equal(maker.status,200,maker.body.error);
