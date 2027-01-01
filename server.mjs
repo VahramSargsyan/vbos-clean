@@ -39,6 +39,7 @@ import {estimatorCardsRead,estimatorCardAction} from './estimator-cards.mjs';
 import {cardRecipeImport} from './card-recipe-bulk-import.mjs';
 import {estimatorPricebookRead,estimatorPricebookAction} from './estimator-pricebook.mjs';
 import {materialCatalogPage,materialCatalogDetail,materialCatalogLookup} from './material-catalog-read.mjs';
+import {stock,move} from './warehouse.mjs';
 import {commitMaterialPurchase} from './material-catalog-purchase.mjs';
 import {receiptImport} from './receipt-import.mjs';
 import {materialPricesRead,materialPricesImport} from './material-reference-prices.mjs';
@@ -135,6 +136,7 @@ const files = {
  '/estimate-material-pricing.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-material-pricing.mjs',import.meta.url))],
  '/estimate-client-export.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-client-export.mjs',import.meta.url))],
  '/estimate-pricebook.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/estimate-pricebook.mjs',import.meta.url))],
+ '/warehouse-view.mjs':['text/javascript; charset=utf-8',readFileSync(new URL('./public/warehouse-view.mjs',import.meta.url))],
  '/material-catalog-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-view.mjs',import.meta.url))],
  '/material-catalog-owner-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/material-catalog-owner-view.mjs',import.meta.url))],
  '/services-bulk-import-view.mjs': ['text/javascript; charset=utf-8',readFileSync(new URL('./public/services-bulk-import-view.mjs',import.meta.url))],
@@ -1013,10 +1015,17 @@ async function handler(req,res){
     return json(res,200,await materialPricesImport({pool,body,mode:pathname.endsWith('/confirm')?'confirm':'preview',authorizeOwner:()=>sessionValid(req),AppError}));
    }
    // MAT-01: owner-only catalog reads and purchase registration; no automatic activation.
-   if((req.method==='GET'&&['/api/estimator/materials','/api/estimator/materials/detail','/api/estimator/materials/lookup'].includes(pathname))||
-      (req.method==='POST'&&['/api/estimator/materials/purchase','/api/estimator/materials/action','/api/estimator/materials/import/preview','/api/estimator/materials/import/confirm','/api/estimator/materials/receipts/import/preview','/api/estimator/materials/receipts/import/confirm'].includes(pathname))){
+   if((req.method==='GET'&&['/api/estimator/warehouse','/api/estimator/materials','/api/estimator/materials/detail','/api/estimator/materials/lookup'].includes(pathname))||
+      (req.method==='POST'&&['/api/estimator/warehouse','/api/estimator/materials/purchase','/api/estimator/materials/action','/api/estimator/materials/import/preview','/api/estimator/materials/import/confirm','/api/estimator/materials/receipts/import/preview','/api/estimator/materials/receipts/import/confirm'].includes(pathname))){
     try{
      const authorizeOwner=()=>sessionValid(req);
+     if(pathname==='/api/estimator/warehouse'){
+      if(!authorizeOwner())throw new AppError(401,'Войди в приложение.');
+      if(req.method==='GET')return json(res,200,await stock(pool,new URL(req.url,'http://localhost').searchParams.get('history')));
+      if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
+      req.setEncoding('utf8');
+      return json(res,200,await move(pool,await ownerLogin(),await readBody(req,4096)));
+     }
      if(req.method==='GET'){
       const params=new URL(req.url,'http://localhost').searchParams;
       const read=pathname.endsWith('/detail')?materialCatalogDetail:pathname.endsWith('/lookup')?materialCatalogLookup:materialCatalogPage;

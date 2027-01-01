@@ -1164,7 +1164,7 @@ function savedEstimateOverview(lead){
  const totals=r.totals;
  const group=(kind,title)=>{const rows=(r.lines||[]).filter(x=>x.kind===kind);return '<details class="card"><summary>'+title+' · '+rows.length+' поз.</summary>'+rows.map(x=>'<div class="record"><strong>'+esc(x.description)+'</strong><p class="muted small">'+esc(x.quantity)+' '+esc(x.unit)+' × '+estimateAMD(x.unitPriceAMD)+' = '+estimateAMD(x.lineTotalAMD)+'</p></div>').join('')+'</details>';};
  return '<section class="card" data-saved-estimate-overview><h2>Смета · '+esc(lead.title)+'</h2>'+
- (est?'<p class="muted small">Версия '+esc(est.revision)+' · '+esc(est.status==='accepted'?'Согласована':'Черновик')+'</p><div class="summary"><div class="card"><span>Работы</span><strong>'+estimateAMD(totals.laborKnownAMD)+'</strong></div><div class="card"><span>Материалы</span><strong>'+estimateAMD(totals.materialsKnownAMD)+'</strong></div><div class="card"><span>Известный итог</span><strong>'+estimateAMD(totals.knownTotalAMD)+'</strong></div></div><p>Позиций: '+totals.lineCount+' · Без цены: '+totals.unpricedCount+'</p>'+group('WORK','Работы')+group('MATERIAL','Материалы'):'<p>Смета ещё не создана.</p>')+
+ (est?'<p class="muted small">Версия '+esc(est.revision)+' · '+esc(est.status==='accepted'?'Согласована':'Черновик')+'</p><div class="summary"><div class="card"><span>Работы</span><strong>'+estimateAMD(totals.laborKnownAMD)+'</strong></div><div class="card"><span>Материалы</span><strong>'+estimateAMD(totals.materialsKnownAMD)+'</strong></div><div class="card"><span>Известный итог</span><strong>'+estimateAMD(totals.knownTotalAMD)+'</strong></div></div><p>Позиций: '+totals.lineCount+' · Без цены: '+totals.unpricedCount+'</p>'+group('WORK','Работы')+group('MATERIAL','Материалы')+warehouseButton(true):'<p>Смета ещё не создана.</p>')+
  ((!est&&lead.status!=='lost'||est?.status==='draft')?'<button type="button" class="primary" data-estimate-start-calculation>'+(est?'Добавить расчёт':'Рассчитать смету')+'</button>':'')+'</section>';
 }
 function plumbingWorkspace(lead){
@@ -1311,10 +1311,13 @@ async function mountMaterialBulk(){
   slot.append(s.bulkRoot);s.bulkPanel.setAllowed();
  }catch(e){if(slot&&slot===$('#materialBulkMount'))slot.textContent='Импорт недоступен: '+String(e.message||e);if(priceSlot&&priceSlot===$('#materialPriceMount'))priceSlot.textContent='Прайс недоступен: '+String(e.message||e);}
 }
+function warehouseButton(plan=false){
+ return '<section class="card"><button type="button" data-stock="'+(plan?'plan':'stock')+'">'+(plan?'Что докупить по смете':'Склад · пригодные остатки')+'</button><div style="overflow-wrap:anywhere"></div></section>';
+}
 function materialEstimatorMarkup(){
  const s=materialCatalogUI;
  if(s.editor&&s.forms)return s.forms.ownerFormsMarkup(s);
- return (!s.detail?'<div id="materialBulkMount"></div><div id="materialPriceMount"></div>':'')+(s.module?s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>');
+ return warehouseButton()+(!s.detail?'<div id="materialBulkMount"></div><div id="materialPriceMount"></div>':'')+(s.module?s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>');
 }
 var estimatorCardState={loaded:false,loading:false,error:'',items:[],heatingRecipes:[],editor:null,requestKey:null,saving:false,returnToCalculator:false};
 function estimatorCardCatalog(){return estimatorCardState.loaded?estimatorCardState.items:[];}
@@ -1914,7 +1917,7 @@ function estimateView(lead){
   return '<section class="card"><h3>Смета согласована</h3>'+
    '<p class="muted small">Версия '+esc(estimate.acceptedRevision||estimate.revision)+
    ' · Согласовано: '+esc(when(estimate.acceptedAt))+
-   ' · Изменение согласованной сметы заблокировано.</p>'+summary+items+estimateBatchesMarkup(result.calculationBatches,true)+
+   ' · Изменение согласованной сметы заблокировано.</p>'+summary+items+warehouseButton(true)+estimateBatchesMarkup(result.calculationBatches,true)+
    '<p><strong>Согласованный итог: '+estimateAMD(estimate.acceptedTotalAMD)+'</strong></p>'+
    (estimate.workOrderId?'<p>Создан открытый заказ: '+esc(estimate.workOrderId)+'</p>'+
     '<button type="button" data-estimate-order-open="'+esc(estimate.workOrderId)+'">Открыть заказ</button>':'<p class="error">Связанный заказ не найден. Обратись к диагностике.</p>')+
@@ -5391,6 +5394,19 @@ $('#content').addEventListener('click',async e=>{
     estimateUI.materialPicker=null;render();message('Материал добавлен в черновик. Укажи цену и сохрани смету.');
    }finally{catalogConfirm.disabled=false;}
   }catch(err){message(String(err.message||err).includes('MATERIAL_ALREADY_PRESENT')?'Этот материал уже есть в смете. Измени количество существующей строки.':String(err.message||err),true);}
+  return;
+ }
+ const warehouse=e.target.closest('button[data-stock]');
+ if(warehouse){
+  const panel=warehouse.nextElementSibling;
+  panel.textContent='Загрузка…';
+  warehouse.disabled=true;
+  try{
+   const view=await import('/warehouse-view.mjs');
+   await view.openStock(panel,api,warehouse.dataset.stock==='plan'?estimateUI.result:null);
+   warehouse.textContent='Обновить остатки';
+  }catch(err){panel.textContent=err.message;}
+  finally{warehouse.disabled=false;}
   return;
  }
  const addLine=e.target.closest('button[data-estimate-add]');
