@@ -20,7 +20,9 @@ CREATE TABLE public.mvp_stock_events(
  previous_balance numeric(30,12),
  balance numeric(30,12) GENERATED ALWAYS AS
  (CASE kind WHEN 'count' THEN quantity WHEN 'out' THEN previous_balance-quantity ELSE previous_balance+quantity END) STORED NOT NULL CHECK(balance>=0),
- note text NOT NULL CHECK(length(btrim(note)) BETWEEN 1 AND 200),
+ order_id uuid REFERENCES public.mvp_orders(id) ON DELETE RESTRICT,
+ note text NOT NULL CHECK(length(note)<=200),
+ CHECK(kind<>'count' OR order_id IS NULL),
  CHECK((previous_id IS NULL)=(previous_balance IS NULL)),
  CHECK(previous_id IS NOT NULL OR kind='count'),
  UNIQUE NULLS NOT DISTINCT(variant_id,previous_id),
@@ -28,6 +30,7 @@ CREATE TABLE public.mvp_stock_events(
  FOREIGN KEY(variant_id,previous_id,previous_balance) REFERENCES public.mvp_stock_events(variant_id,id,balance)
 );
 CREATE INDEX ON public.mvp_stock_events(variant_id,id DESC);
+CREATE INDEX ON public.mvp_stock_events(order_id,variant_id) WHERE order_id IS NOT NULL;
 CREATE FUNCTION public.mvp_stock_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'APPEND_ONLY'; END $$;
 CREATE TRIGGER stock_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON public.mvp_stock_events

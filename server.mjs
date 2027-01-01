@@ -1021,7 +1021,7 @@ async function handler(req,res){
      const authorizeOwner=()=>sessionValid(req);
      if(pathname==='/api/estimator/warehouse'){
       if(!authorizeOwner())throw new AppError(401,'Войди в приложение.');
-      if(req.method==='GET')return json(res,200,await stock(pool,new URL(req.url,'http://localhost').searchParams.get('history')));
+      if(req.method==='GET')return json(res,200,await stock(pool,new URL(req.url,'http://localhost').searchParams));
       if(!financeStrictSameOrigin(req))throw new AppError(403,'Запрос отклонён.');
       req.setEncoding('utf8');
       return json(res,200,await move(pool,await ownerLogin(),await readBody(req,4096)));
