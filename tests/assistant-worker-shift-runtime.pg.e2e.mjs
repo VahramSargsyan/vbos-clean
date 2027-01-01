@@ -70,4 +70,91 @@ try{await db.connect();const i=(await q("SELECT current_database() db,current_us
  assert.equal(await scalar('SELECT status FROM public.mvp_orders WHERE id=$1',[orderId]),'open');assert.equal(await scalar('SELECT status FROM public.mvp_work_days WHERE id=$1',[day]),'open');assert.equal(await count('mvp_worker_tasks'),0);assert.equal(await count('mvp_legacy_finance_report'),0);
  await check(policy({action:'revoke'}),200);await check(read(),403);await check(write(close),403);
  console.log('WORKER_SHIFT_RUNTIME_PG_PASS: read/open/attach/close, signed replay, stale/invalid, joint WorkLog, close-before-work guard, no order/owner/finance changes, revoke');
+ // Feedback voice extension, same owner/token/runtime and native writers. All data synthetic and loopback.
+ const preGrants=await count('mvp_ai_runtime_grants'),preCommands=await count('mvp_ai_runtime_commands');
+ for(const f of ['migrations/assistant_runtime_worker_task_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_feedback_CANDIDATE_TEST_ONLY.sql','migrations/assistant_runtime_feedback_CANDIDATE_TEST_ONLY.sql'])await q(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
+ assert.equal(await count('mvp_ai_runtime_grants'),preGrants);assert.equal(await count('mvp_ai_runtime_commands'),preCommands);
+ const fr=x=>request('/api/assistant/runtime/feedback-read',x,auth),fw=x=>request('/api/assistant/runtime/feedback-update',x,auth);
+ const fb=(kind,targetId,revision,status,fields={})=>({requestId:randomUUID(),feedback:{kind,targetId,revision,status,...fields}});
+ const actual=fb('worker',sid,1,'discussed',{wentWell:'Synthetic fact',difficulties:null,nextStep:'Synthetic next step'});
+ await check(fr({kind:'worker',operation:'pending'}),403);await check(fw(actual),403);
+ await check(policy({action:'enable',scopes:['worker_shift'],days:1,password}),200);await check(fr({kind:'worker',operation:'pending'}),403);
+ await check(policy({action:'enable',scopes:['feedback'],days:1,password}),200);
+ await check(read(),403);await check(write(close),403);
+ await check(request('/api/assistant/runtime/feedback-read',{kind:'worker',operation:'pending'},{}),401);
+ await check(request('/api/assistant/runtime/feedback-read',{kind:'worker',operation:'pending'},{...auth,Origin:base}),403);
+ const pend=await check(fr({kind:'worker',operation:'pending'}),200);assert.equal(pend.items.length,1);assert.equal(pend.items[0].targetId,sid);assert.equal(pend.items[0].revision,1);assert.ok(!Object.hasOwn(pend.items[0],'wentWell'));
+ const exact=await check(fr({kind:'worker',operation:'item',targetId:sid}),200);assert.equal(exact.item.wentWell,'');
+ await check(fr({kind:'customer',operation:'item',targetId:sid}),404);
+ let commandsBefore=await count('mvp_ai_runtime_commands');
+ await check(fw({...actual,feedback:{...actual.feedback,revision:3}}),409);
+ await check(fw({...actual,feedback:{...actual.feedback,wentWell:null,difficulties:null,nextStep:null}}),400);
+ assert.equal(await count('mvp_ai_runtime_commands'),commandsBefore);
+ const sigFeedback=(r,p,revision)=>{assert.equal(r.status,200,JSON.stringify(r));const raw=r.body.receipt,keys='version contract committed operation requestId requestKey kind targetId revision status createdAt release payloadDigest keyId'.split(' '),receipt=Object.fromEntries(keys.map(k=>[k,raw[k]]));assert.equal(receipt.contract,'AI_FEEDBACK_RUNTIME_V1');assert.equal(receipt.kind,p.feedback.kind);assert.equal(receipt.requestId,p.requestId);assert.equal(receipt.targetId,p.feedback.targetId);assert.equal(receipt.revision,revision);assert.equal(receipt.status,p.feedback.status);assert.ok(verify(null,Buffer.from(JSON.stringify(receipt)),publicKey,Buffer.from(r.body.signature,'base64')));return receipt;};
+ sigFeedback(await fw(actual),actual,2);sigFeedback(await fw(actual),actual,2);
+ sigFeedback(await request('/api/assistant/runtime/receipt',{requestId:actual.requestId},auth),actual,2);
+ await check(fw({...actual,feedback:{...actual.feedback,wentWell:'Different'}}),409);
+ await check(fw(fb('worker',sid,1,'not_applicable')),409);
+ await check(fw(fb('worker',sid,2,'deferred')),409);
+ assert.equal((await check(fr({kind:'worker',operation:'pending'}),200)).items.length,0);
+ assert.equal((await check(fr({kind:'worker',operation:'item',targetId:sid}),200)).item.wentWell,'Synthetic fact');
+ assert.equal(await scalar('SELECT status FROM public.mvp_worker_days WHERE id=$1',[sid]),'closed');
+ // Order already present; actual synthetic native order-close action creates prepared survey.
+ const closeOrder={orderId:order2,revision:1,completionDate:today,financeChecked:'yes',financeReference:'Synthetic source check',unfinishedObligationsStatus:'NONE',clientAssessment:{satisfaction:'UNKNOWN',acceptance:'UNKNOWN',paymentBehavior:'UNKNOWN',communicationQuality:'UNKNOWN',scopeChanges:'UNKNOWN',workAgain:'UNKNOWN'}};
+ const nativeClose=await request('/api/action',{type:'close_work_order',payload:{...closeOrder,requestKey:randomUUID()}},{Origin:base,Cookie:cookie});
+ assert.equal(nativeClose.status,200,JSON.stringify(nativeClose));assert.equal(nativeClose.body.item.status,'done');
+ const prepared=await check(fr({kind:'customer',operation:'pending',dueOnly:false}),200);assert.equal(prepared.items.length,1);assert.equal(prepared.items[0].targetId,order2);assert.equal(prepared.items[0].status,'prepared');assert.equal((await check(fr({kind:'customer',operation:'pending'}),200)).items.length,0);
+ await check(fw(fb('customer',order2,1,'prepared')),409); // no change
+ const sent=fb('customer',order2,1,'sent');sigFeedback(await fw(sent),sent,2);
+ const answered=fb('customer',order2,2,'answered',{functionStatus:'not_checked',satisfaction:0,clarity:null,improvement:null,nextStep:null});sigFeedback(await fw(answered),answered,3);
+ let item=(await check(fr({kind:'customer',operation:'item',targetId:order2}),200)).item;assert.equal(item.satisfaction,0);assert.equal(item.clarity,null);
+ const correction=fb('customer',order2,3,'answered',{functionStatus:'not_checked',satisfaction:null,clarity:'yes',improvement:null,nextStep:null});sigFeedback(await fw(correction),correction,4);
+ item=(await check(fr({kind:'customer',operation:'item',targetId:order2}),200)).item;assert.equal(item.satisfaction,null);assert.equal(item.clarity,'yes');
+ assert.equal(await scalar('SELECT count(*)::int FROM public.mvp_customer_feedback_events WHERE order_id=$1',[order2]),4);assert.equal(await scalar('SELECT payment_status FROM public.mvp_native_order_close_facts WHERE order_id=$1',[order2]),'UNVERIFIED_IN_CLEAN');
+ assert.equal(await scalar('SELECT status FROM public.mvp_orders WHERE id=$1',[order2]),'done');
+ // Optional exact local MCP bundle integration through actual JSON-RPC. No network other than local fixture.
+ if(process.env.AI_FEEDBACK_ADAPTER_FILE){
+  const {pathToFileURL}=await import('node:url');
+  const localFetch=globalThis.fetch;
+  globalThis.fetch=(url,opts)=>{const u=new URL(url);if(u.origin==='https://vbos-clean-mvp-2026.onrender.com'){assert.ok(u.pathname==='/health'||u.pathname.startsWith('/api/assistant/runtime/'));return localFetch(base+u.pathname,opts);}return localFetch(url,opts);};
+  try{
+   const adapter=(await import(pathToFileURL(process.env.AI_FEEDBACK_ADAPTER_FILE).href)).default;
+   const env={AI01_OWNER_EMAIL:'synthetic@example.invalid',AI_RUNTIME_RELEASE:release,AI_RUNTIME_TOKEN:token,AI_RUNTIME_PUBLIC_KEY:publicKey.export({type:'spki',format:'der'}).toString('base64')};
+   const call=(name,args,email='synthetic@example.invalid')=>adapter.fetch(new Request('https://fixture.invalid/mcp',{method:'POST',headers:{'oai-authenticated-user-id':'synthetic-owner','oai-authenticated-user-email':email},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}),env);
+   assert.equal((await call('vbos_feedback_read',{kind:'customer',operation:'item',targetId:order2},'other@example.invalid')).status,403);
+   const out=async(name,args)=>{const r=await call(name,args);assert.equal(r.status,200);const j=await r.json();assert.equal(j.result.isError,false,JSON.stringify(j));return JSON.parse(j.result.content[0].text);};
+   const wr=await out('vbos_feedback_read',{kind:'worker',operation:'item',targetId:sid});assert.equal(wr.item.revision,2);
+   const wf=await out('vbos_feedback_update',{feedback:{kind:'worker',targetId:sid,revision:2,status:'discussed',wentWell:wr.item.wentWell,difficulties:'MCP synthetic detail',nextStep:wr.item.nextStep}});assert.equal(wf.status,'COMMITTED_VBOS_RUNTIME');assert.equal(wf.receipt.revision,3);
+   const cr=await out('vbos_feedback_read',{kind:'customer',operation:'item',targetId:order2});assert.equal(cr.item.revision,4);
+   const cf=await out('vbos_feedback_update',{feedback:{kind:'customer',targetId:order2,revision:4,status:'answered',functionStatus:cr.item.functionStatus,satisfaction:0,clarity:cr.item.clarity,improvement:null,nextStep:null}});assert.equal(cf.receipt.revision,5);
+   const receipt=await out('vbos_command_receipt',{requestId:cf.receipt.requestId});assert.equal(receipt.receipt.targetId,order2);
+   console.log('FEEDBACK_VOICE_REAL_MCP_OWNER_GATE_READ_BEFORE_WRITE_SIGNED_WORKER_CUSTOMER_RECEIPT_PASS');
+  }finally{globalThis.fetch=localFetch;}
+ }
+ await check(policy({action:'revoke'}),200);await check(fr({kind:'worker',operation:'pending'}),403);await check(fw(actual),403);
+ console.log('FEEDBACK_VOICE_SCOPE_MIGRATION_PG_AUTH_STALE_REPLAY_NO_CHANGE_ZERO_NULL_REVOCATION_PASS');
+ if(process.env.VBOS_FEEDBACK_PERMISSION_BROWSER==='1'){
+  const {chromium}=await import('playwright');const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/tmp/chromium',args:['--no-sandbox','--disable-dev-shm-usage']});
+  try{for(const width of [375,390]){
+   const ctx=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true});
+   const [name,...value]=cookie.split('=');await ctx.addCookies([{name,value:value.join('='),url:base}]);
+   const page=await ctx.newPage();await page.goto(base+'/assistant-access');await page.locator('#enable').waitFor();
+   await page.waitForFunction(()=>!document.querySelector('#enable').disabled);
+   const box=page.locator('input[name=scope][value=feedback]');assert.equal(await box.isChecked(),false);
+   assert.equal(await page.locator('input[name=scope]').count(),15);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+   await box.check();await page.locator('input[name=password]').fill(password);
+   const granted=page.waitForResponse(r=>r.url().endsWith('/api/assistant-runtime-policy')&&r.request().method()==='POST');
+   await page.locator('#enable').click();assert.equal((await granted).status(),200);
+   await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('обратная связь сотрудников и клиентов'));
+   assert.deepEqual((await policy(undefined)).body.grant.scopes,['feedback']);
+   const revoked=page.waitForResponse(r=>r.url().endsWith('/api/assistant-runtime-policy')&&r.request().method()==='POST');
+   await page.locator('#revoke').click();assert.equal((await revoked).status(),200);
+   await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Доступ отключён'));
+   await ctx.close();
+  }}finally{await browser.close();}
+  console.log('FEEDBACK_VOICE_MOBILE_375_390_EXPLICIT_SINGLE_SCOPE_OPTIN_REVOKE_PASS');
+ }
+
+
 }finally{if(server&&server.exitCode===null)await new Promise(r=>{server.once('exit',r);server.kill();});await db.end();}
