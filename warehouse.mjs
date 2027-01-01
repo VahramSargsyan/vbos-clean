@@ -13,8 +13,8 @@ export async function stock(pool,params){
  if((await pool.query(clean)).rows[0]?.phase!=='CLEAN')fail(409,'Каталог недоступен.');
  if(history)return {events:(await pool.query(`SELECT id,order_id,request_key,recorded_at,actor,kind,quantity,previous_balance,balance,note,base_unit
  FROM public.mvp_stock_events WHERE variant_id=$1 ORDER BY id DESC LIMIT 30`,[history])).rows};
- const orders=(await pool.query(`SELECT o.id,o.title,o.status,e.id AS estimate_id,e.source_lead_id
-  FROM public.mvp_orders o LEFT JOIN public.mvp_estimates e ON e.work_order_id=o.id AND e.status='accepted' AND e.source_lead_id=o.lead_id
+ const orders=(await pool.query(`SELECT o.id,o.title,o.status,obj.name AS object_name,o.created_at,e.id AS estimate_id,e.source_lead_id
+  FROM public.mvp_orders o JOIN public.mvp_objects obj ON obj.id=o.object_id LEFT JOIN public.mvp_estimates e ON e.work_order_id=o.id AND e.status='accepted' AND e.source_lead_id=o.lead_id
   WHERE $1::uuid IS NULL OR o.id=$1 ORDER BY o.created_at DESC`,[order])).rows;
  if(order&&!orders.length)fail(404,'Заказ не найден.');
  return {orders,items:(await pool.query(`SELECT v.variant_id,v.material_id,v.base_unit,m.name,v.name AS variant,

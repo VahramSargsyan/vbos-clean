@@ -116,8 +116,9 @@ try{
    await page.click('#menuToggle');
    await page.getByText('Инструменты',{exact:true}).click();
    await page.click('[data-tab=estimator]');
-   await page.click('[data-estimator-subtab=materials]');
-   await page.click('[data-stock=stock]');
+   await page.route('**/api/estimator/warehouse',route=>route.abort(),{times:1});
+   await page.click('[data-estimator-subtab=stock]');
+   await page.getByText('Повторить загрузку',{exact:true}).click();
    const panel=page.locator('[data-stock=stock] + div');
    page.on('dialog',d=>d.accept());
    const selectCard=async()=>{
@@ -125,6 +126,8 @@ try{
     await panel.getByLabel('Фактический вариант').fill('Pipe 32');
    };
    await selectCard();
+   assert.equal(await page.locator('#materialPriceMount,#materialBulkMount').count(),0);
+   if(process.env.R4_PROOF)await page.screenshot({path:process.env.R4_PROOF+'/stock.png'});
    await panel.getByLabel('Производитель').selectOption('new');
    await panel.getByLabel('Название производителя').fill('RealBrandTest');
    await panel.getByText('Добавить производителя').click();
@@ -139,7 +142,7 @@ try{
    await panel.getByText('Подтвердить движение').click();
    await panel.getByText(/Укажите операцию/).waitFor();
    assert.equal((await req('/api/estimator/warehouse')).body.items[0].balance,null);
-   await panel.locator('summary').click();
+   await panel.locator('summary').first().click();
    await selectCard();
    await panel.getByLabel('Производитель').selectOption('none');
    await panel.getByText('Создать вариант и перейти к пересчёту').click();
@@ -151,10 +154,24 @@ try{
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
    await panel.getByLabel('Количество (').fill('3,25');
    await panel.getByText('Подтвердить движение').click();
-   await panel.getByText(/Записано №/).waitFor();
+   await panel.getByText(/Записано ·/).waitFor();
    const balances=(await req('/api/estimator/warehouse')).body.items;
    assert.equal(balances.find(x=>!x.brand).balance,'3.250000000000');
    assert.equal(balances.find(x=>x.brand).balance,null);
+   await page.click('[data-estimator-subtab=materials]');
+   await page.waitForSelector('#materialBulkMount > *');
+   await page.waitForSelector('#materialPriceMount > *');
+   if(process.env.R4_PROOF)await page.screenshot({path:process.env.R4_PROOF+'/catalog.png'});
+   await page.click('[data-estimator-subtab=stock]');
+   await panel.locator('summary').first().click();
+   await panel.getByText('Нет материала? Новый материал').click();
+   const check=page.locator('#materialOwnerForm input[name=confirmed]');
+   await check.scrollIntoViewIfNeeded();
+   const rect=await check.boundingBox();
+   assert.equal(rect.width,20);assert.equal(rect.height,20);
+   await page.locator('label.catalog-confirm').click();
+   assert.equal(await check.isChecked(),true);
+   if(process.env.R4_PROOF)await page.screenshot({path:process.env.R4_PROOF+'/confirm.png'});
    console.log('EMPTY VARIANTS MOBILE REPLAY PASS');
   }finally{await browser.close();}
  }
@@ -203,7 +220,7 @@ try{
   assert.equal(r.status,200,r.body.error);
   return r.body.orderId;
  }
- const first=await handoff('Project One'),second=await handoff('Project Two'),pipe=await make('Delta');
+ const first=await handoff('Project One'),second=await handoff('Project One'),pipe=await make('Delta');
  const count=await post({variant:pipe,quantity:'0'});
  const linked={orderId:first,variant:pipe,note:'',kind:'in',previous:count.body.id,quantity:'4',requestKey:randomUUID()};
  assert.equal((await post({...linked,orderId:randomUUID()})).status,404);
@@ -240,14 +257,15 @@ try{
    page.on('pageerror',e=>console.log(e.message));
    await page.context().addCookies([{name:'vbos_sid',value:cookie.split('=')[1],url:base}]);
    page.on('response',r=>{if(r.status()>=400)console.log(r.status(),r.url())});
+   await page.setViewportSize({width:390,height:844});
+   await page.addInitScript(()=>localStorage.setItem('vbos_theme','dark'));
    await page.goto(base);
 
    const enterStock=async()=>{
    await page.click('#menuToggle');
    await page.getByText('Инструменты',{exact:true}).click();
    await page.click('[data-tab=estimator]');
-   await page.click('[data-estimator-subtab=materials]');
-   await page.click('[data-stock=stock]');
+   await page.click('[data-estimator-subtab=stock]');
    };
    await enterStock();
    const panel=page.locator('[data-stock=stock] + div');
@@ -263,11 +281,14 @@ try{
    },{times:1});
    await panel.getByText('Подтвердить движение').click();
    await panel.getByText(/Исход неизвестен/).waitFor();
-   await page.reload();
-   await enterStock();
-   await panel.getByText(/Записано №/).waitFor();
+   await panel.getByText('Проверить движение',{exact:true}).click();
+   await panel.getByText(/Записано ·/).waitFor();
    assert.equal((await req(url+'?history='+other)).body.events.length,1);
-   await page.click('[data-stock=stock]');
+   assert.equal(await panel.getByLabel('Материал и вариант').inputValue(),other);
+   assert.doesNotMatch(await panel.innerText(),/[a-f0-9]{8}-[a-f0-9]{4}-/i);
+   const labels=await panel.locator('select').first().locator('option').allTextContents();
+   assert.equal(new Set(labels).size,labels.length);
+   assert.ok(labels.some(t=>t.includes('Synthetic site')));
    await panel.locator('select').first().selectOption(first);
    await panel.locator('section select').first().selectOption(pipe);
    await panel.getByText(/чистая выдача 0.75 м.*докупить 1.125 м/).waitFor();
@@ -275,6 +296,7 @@ try{
    await panel.locator('section select').first().selectOption(pipe);
    await panel.getByText(/чистая выдача 1 м.*докупить 0.875 м/).waitFor();
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   if(process.env.R4_PROOF)await page.screenshot({path:process.env.R4_PROOF+'/dark.png'});
    // Lost before commit. Reload must not offer a new key.
    await panel.getByLabel('Материал и вариант').selectOption(pipe);
    await panel.getByLabel('Операция').selectOption('out');
@@ -294,7 +316,9 @@ try{
    const replay=page.waitForRequest(r=>r.method()==='POST'&&r.url()===base+url);
    await panel.getByText('Повторить тот же запрос').click();
    assert.deepEqual((await replay).postDataJSON(),expected);
-   await panel.getByText(/Записано №/).waitFor();
+   await panel.getByText(/Записано ·/).waitFor();
+   assert.equal(await panel.locator('select').first().inputValue(),second);
+   assert.equal(await panel.getByLabel('Материал и вариант').inputValue(),pipe);
    assert.equal(Number((await readFlow(second)).issued),1.25);
    assert.equal(Number((await readFlow(first)).issued),2);
    await page.click('#menuToggle');

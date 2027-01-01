@@ -893,3 +893,13 @@ html[data-theme] .order-time-fields input{min-width:0;width:100%}
 [data-plumbing-route] .route-system-choices label.plumbing-choice{width:auto;flex:0 0 auto;min-height:36px;margin:0;padding:0}
 [data-plumbing-route] .route-segment>p{margin:3px 0}
 [data-plumbing-route] .route-segment{margin:8px 0}
+
+.stock-view{overflow-wrap:anywhere;min-width:0}
+.stock-view [hidden]{display:none!important}
+.stock-view select,.stock-view input{max-width:100%;min-width:0}
+.stock-view summary{cursor:pointer;padding:12px 0;font-weight:600}
+.stock-view h4{margin:14px 0 6px}
+.stock-view p{margin:8px 0}
+#materialOwnerForm label.catalog-confirm{display:flex;align-items:center;gap:10px;min-height:48px;cursor:pointer}
+#materialOwnerForm .catalog-confirm input[type=checkbox]{width:20px;height:20px;min-height:20px;flex:0 0 20px;padding:0;margin:0}
+@media(max-width:520px){html[data-theme] .estimator-legacy-tabs button{flex:1 1 28%;min-width:88px}}

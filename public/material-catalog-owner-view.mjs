@@ -2,7 +2,7 @@
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const input=(name,label,value='',attrs='')=>'<label>'+esc(label)+'<input name="'+name+'" value="'+esc(value)+'" '+attrs+'></label>';
 const select=(name,label,choices,value='')=>'<label>'+esc(label)+'<select name="'+name+'">'+choices.map(([k,t])=>'<option value="'+esc(k)+'"'+(String(k)===String(value)?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>';
-const check=(name,label)=>'<label><input type="checkbox" name="'+name+'" required> '+esc(label)+'</label>';
+const check=(name,label)=>'<label class="catalog-confirm"><input type="checkbox" name="'+name+'" required> '+esc(label)+'</label>';
 const money=(name,label,required=false)=>input(name,label,'','inputmode="decimal" '+(required?'required':''));
 const modes=[['material_create','Новый материал'],['material_update','Редактировать материал'],['alias_add','Новое название'],['spec_add','Характеристика'],['supplier_create','Поставщик'],['manufacturer_create','Производитель'],['variant_create','Вариант изделия'],['offer_create','Артикул поставщика'],['pack_add','Упаковка'],['purchase','Закупка'],['duplicate','Предложить объединение ID'],['proposals','Предложения AI']];
 const labels={systemCode:'Система',categoryCode:'Категория',productType:'Тип',manufacturingMaterial:'Материал изготовления'};

@@ -1311,13 +1311,22 @@ async function mountMaterialBulk(){
   slot.append(s.bulkRoot);s.bulkPanel.setAllowed();
  }catch(e){if(slot&&slot===$('#materialBulkMount'))slot.textContent='Импорт недоступен: '+String(e.message||e);if(priceSlot&&priceSlot===$('#materialPriceMount'))priceSlot.textContent='Прайс недоступен: '+String(e.message||e);}
 }
+async function showWarehouse(trigger){
+ const panel=trigger.nextElementSibling;
+ trigger.hidden=true;
+ panel.textContent='Загрузка склада…';
+ try{
+  const view=await import('/warehouse-view.mjs');
+  await view.openStock(panel,api,trigger.dataset.stock==='plan'?estimateUI.result:null);
+ }catch(err){panel.textContent=err.message;trigger.hidden=false;trigger.textContent='Повторить загрузку';}
+}
 function warehouseButton(plan=false){
- return '<section class="card"><button type="button" data-stock="'+(plan?'plan':'stock')+'">'+(plan?'Что докупить по смете':'Склад · пригодные остатки')+'</button><div style="overflow-wrap:anywhere"></div></section>';
+ return '<section class="card stock-view"><button type="button" data-stock="'+(plan?'plan':'stock')+'"'+(plan?'':' hidden')+'>'+(plan?'Что докупить по смете':'Повторить загрузку')+'</button><div aria-live="polite"></div></section>';
 }
 function materialEstimatorMarkup(){
  const s=materialCatalogUI;
  if(s.editor&&s.forms)return s.forms.ownerFormsMarkup(s);
- return warehouseButton()+(!s.detail?'<div id="materialBulkMount"></div><div id="materialPriceMount"></div>':'')+(s.module?s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>');
+ return (!s.detail?'<div id="materialBulkMount"></div><div id="materialPriceMount"></div>':'')+(s.module?s.module.materialCatalogMarkup(s)+(s.forms?s.forms.ownerToolbarMarkup(s):s.authority==='CLEAN'?'<section class="card"><button type="button" data-mat-enable-forms>Операции каталога</button></section>':''):'<section class="card"><p role="status">'+esc(s.error||'Загружаю каталог материалов…')+'</p><button type="button" data-mat-reload>Повторить</button></section>');
 }
 var estimatorCardState={loaded:false,loading:false,error:'',items:[],heatingRecipes:[],editor:null,requestKey:null,saving:false,returnToCalculator:false};
 function estimatorCardCatalog(){return estimatorCardState.loaded?estimatorCardState.items:[];}
@@ -1714,11 +1723,12 @@ async function submitEstimatorBridge(action,serviceId){
 function estimatorView(){
  const active=estimatorSubtab;
  const nav='<nav class="estimator-legacy-tabs" aria-label="Вкладки калькуляции">'+
-  [['calculator','Расчёт'],['prices','Цены'],['cards','Карточки'],['materials','Материалы']].map(([code,title])=>
+  [['calculator','Расчёт'],['prices','Цены'],['cards','Карточки'],['materials','Материалы'],['stock','Склад']].map(([code,title])=>
    '<button type="button" data-estimator-subtab="'+code+'" class="'+(active===code?'active':'')+
    '" aria-current="'+(active===code?'page':'false')+'">'+title+'</button>').join('')+'</nav>';
  const head='<header class="estimator-section-head"><h1>Калькуляция</h1>'+
   '<p class="muted">Сантехника и отопление · общая калькуляция</p></header>'+nav;
+ if(active==='stock')return head+warehouseButton();
  if(active==='materials')return head+materialEstimatorMarkup();
  const mod=plumbingUI.module;
  if(!mod)return head+'<section class="card"><p class="muted" role="status">'+
@@ -4124,6 +4134,10 @@ function render(){
  if(checklistMount)void import('./checklist-c1c-view.mjs').then(m=>{checklistModule=m;if(checklistMount.isConnected)m.mount(checklistMount,api);}).catch(()=>{if(checklistMount.isConnected)checklistMount.textContent='Ход работ не загружен. Открой заказ повторно.';});
  if(tab==='estimator'&&estimatorSubtab==='cards')mountEstimatorBridgeDialog();
  if(tab==='estimator'&&estimatorSubtab==='materials')void mountMaterialBulk();
+ if(tab==='estimator'&&estimatorSubtab==='stock'){
+  const trigger=$('[data-stock="stock"]');
+  if(trigger)void showWarehouse(trigger);
+ }
  if(tab==='myWork'&&workFlowModalState.kind){
   // render() replaces #content; a recreated WorkLog must be owner-scoped again.
   // Never silently apply a saved draft: offer explicit recovery before input or replay.
@@ -5050,7 +5064,7 @@ $('#content').addEventListener('click',async e=>{
  const estimatorSubtabButton=e.target.closest('button[data-estimator-subtab]');
  if(estimatorSubtabButton){
   const choice=estimatorSubtabButton.dataset.estimatorSubtab;
-  if(!['calculator','prices','cards','materials'].includes(choice))return;
+  if(!['calculator','prices','cards','materials','stock'].includes(choice))return;
   try{if(estimatorSubtab==='materials'&&materialCatalogUI.editor)materialCaptureOwnerForm();estimatorSaveVisibleWizard();}catch(error){plumbingShowStepError(error);return;}
   estimatorBridgePanel=null;estimatorSubtab=choice;render();if(choice==='prices')void loadEstimatorPricebook();if(choice==='materials'&&!materialCatalogUI.loaded)void loadMaterialCatalog();window.scrollTo(0,0);return;
  }
@@ -5397,16 +5411,11 @@ $('#content').addEventListener('click',async e=>{
   return;
  }
  const warehouse=e.target.closest('button[data-stock]');
- if(warehouse){
-  const panel=warehouse.nextElementSibling;
-  panel.textContent='Загрузка…';
-  warehouse.disabled=true;
-  try{
-   const view=await import('/warehouse-view.mjs');
-   await view.openStock(panel,api,warehouse.dataset.stock==='plan'?estimateUI.result:null);
-   warehouse.textContent='Обновить остатки';
-  }catch(err){panel.textContent=err.message;}
-  finally{warehouse.disabled=false;}
+ if(warehouse){await showWarehouse(warehouse);return;}
+ if(e.target.closest('[data-stock-create]')){
+  estimatorSubtab='materials';materialCatalogUI.detail=null;render();
+  if(!materialCatalogUI.loaded)await loadMaterialCatalog();
+  if(estimatorSubtab==='materials'&&materialCatalogUI.authority==='CLEAN')await materialOpenEditor('material_create');
   return;
  }
  const addLine=e.target.closest('button[data-estimate-add]');
