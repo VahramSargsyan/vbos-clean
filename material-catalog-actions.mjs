@@ -2,7 +2,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {normalizeMaterialLookup} from './material-catalog-contract.mjs';
 import {applyMaterialRecipeProposal} from './material-catalog-recipe.mjs';
-import {packageDigest,packageKey,selection} from './bulk-import-contract.mjs';
+import {packageDigest,packageKey,selection,near} from './bulk-import-contract.mjs';
 import {classifyMaterials,readMaterialImportSnapshot,normalizeImportRow} from './material-bulk-import.mjs';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -252,6 +252,77 @@ async function actionInTransaction(c,actor,requestKey,type,p){
   await c.query("INSERT INTO public.mvp_material_requests(request_key,actor_id,operation,payload_sha256,response) VALUES($1,$2,'catalog_action',$3,$4)",[requestKey,actor,checksum,JSON.stringify(response)]);
   await c.query('INSERT INTO public.mvp_material_catalog_events(request_key,action,entity_id,material_id,actor_id,evidence_ref,before_state,after_state) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[requestKey,type,result.entityId,result.materialId??null,actor,p.evidenceRef,before===null?null:JSON.stringify(before),JSON.stringify(after)]);
  return response;
+}
+// Voice reads expose only bounded identities, never offers, prices, receipts or stock.
+async function voiceSnapshot(c){
+ const take=async(sql,n)=>{const r=(await c.query(sql+' LIMIT '+(n+1))).rows;if(r.length>n)fail(409,'CATALOG_LIMIT_REQUIRES_REVIEW');return r;};
+ return {
+  materials:await take('SELECT material_id,name,base_unit,status,redirect_to,revision FROM public.mvp_material_identities ORDER BY material_id',5000),
+  aliases:await take('SELECT material_id,original_name FROM public.mvp_material_aliases ORDER BY alias_id',20000),
+  makers:await take('SELECT manufacturer_id,name FROM public.mvp_material_manufacturers ORDER BY manufacturer_id',5000),
+  variants:await take('SELECT variant_id,material_id,base_unit,manufacturer_id,name,manufacturer_code,barcode FROM public.mvp_material_variants ORDER BY variant_id',10000)
+ };
+}
+const voiceNorm=x=>String(x??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const voiceNear=(a,b)=>near(voiceNorm(a),voiceNorm(b));
+const capped=x=>({items:x.slice(0,20),truncated:x.length>20});
+function voicePreview(s,p){
+ const blocks=[],matches=[];
+ const block=x=>{if(!blocks.includes(x))blocks.push(x);};
+ if(p.action==='material_create'){
+  // Reuse existing units; whitelist common exact units for empty/novel catalog.
+  if(!s.materials.some(x=>x.base_unit===p.baseUnit)&&!['шт','м','кг','л','м²','м³','компл','упак','рулон'].includes(p.baseUnit))block('UNKNOWN_BASE_UNIT');
+  const byId=new Map(s.materials.map(x=>[x.material_id,x]));
+  for(const a of [...s.materials.map(m=>({material_id:m.material_id,original_name:m.name})),...s.aliases])if(voiceNear(a.original_name,p.name)){
+   const m=byId.get(a.material_id),r=byId.get(m?.redirect_to??m?.material_id);
+   if(r&&!matches.some(x=>x.material_id===r.material_id))matches.push(r);
+  }
+  if(matches.length)block('POTENTIAL_MATERIAL_DUPLICATE');
+  const words=' '+voiceNorm(p.name)+' ';
+  if(s.makers.some(m=>words.includes(' '+voiceNorm(m.name)+' ')))block('BRAND_IN_CANONICAL_NAME');
+ }else if(p.action==='manufacturer_create'){
+  matches.push(...s.makers.filter(x=>voiceNear(x.name,p.name)));
+  if(matches.length)block('POTENTIAL_MANUFACTURER_DUPLICATE');
+ }else{
+  const m=s.materials.find(x=>x.material_id===p.materialId);
+  if(!m||m.status!=='active'||m.redirect_to)block('ACTIVE_CANONICAL_MATERIAL_REQUIRED');
+  if(m&&(m.revision!==p.revision||m.base_unit!==p.baseUnit))block('STALE_MATERIAL_OR_UNIT');
+  if(p.manufacturerId!==null&&!s.makers.some(x=>x.manufacturer_id===p.manufacturerId))block('MANUFACTURER_NOT_FOUND');
+  matches.push(...s.variants.filter(v=>v.material_id===p.materialId&&v.manufacturer_id===p.manufacturerId&&voiceNear(v.name,p.name)||p.barcode&&v.barcode===p.barcode||p.manufacturerCode&&p.manufacturerId!==null&&v.manufacturer_id===p.manufacturerId&&v.manufacturer_code===p.manufacturerCode));
+  if(matches.length)block('POTENTIAL_VARIANT_DUPLICATE');
+ }
+ return {operation:'preview',candidate:p,ready:blocks.length===0,blockers:blocks,matches:matches.slice(0,20),truncated:matches.length>20,previewDigest:digest({snapshot:s,candidate:p})};
+}
+export async function catalogVoiceRead(pool,p){
+ const c=await pool.connect();
+ try{
+  await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  if((await c.query('SELECT phase FROM public.mvp_material_authority WHERE id=1')).rows[0]?.phase!=='CLEAN')fail(409,'MATERIAL_WRITER_BLOCKED');
+  const s=await voiceSnapshot(c);let result;
+  if(p.operation==='preview')result=voicePreview(s,p.candidate);
+  else{
+   const q=voiceNorm(p.query),has=x=>x&&q&&voiceNorm(x).includes(q),matches=(a,b)=>has(a)||has(b)||voiceNear(a,p.query);
+   if(p.kind==='materials'){
+    const ids=new Set(s.aliases.filter(a=>matches(a.original_name,a.material_id)).map(a=>a.material_id));
+    const known=s.materials.filter(m=>matches(m.name,m.material_id)||ids.has(m.material_id)),canonical=new Set(known.map(m=>m.redirect_to??m.material_id));
+    result=capped(s.materials.filter(m=>canonical.has(m.material_id)));
+   }else if(p.kind==='manufacturers')result=capped(s.makers.filter(m=>matches(m.name,m.manufacturer_id)));
+   else result=capped(s.variants.filter(m=>(!p.materialId||m.material_id===p.materialId)&&(matches(m.name,m.variant_id)||has(m.material_id)||has(m.barcode)||has(m.manufacturer_code))));
+   result={operation:'search',kind:p.kind,...result};
+  }
+  await c.query('COMMIT');return result;
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+}
+export async function catalogVoiceCreate({pool,requestKey,candidate:p,previewDigest}){
+ // Recheck full preview under the SAME native catalog lock before any mutation.
+ return catalogTransaction(pool,async c=>{
+  const v=voicePreview(await voiceSnapshot(c),p);
+  if(!v.ready||v.previewDigest!==previewDigest)fail(409,'CATALOG_PREVIEW_CHANGED_OR_BLOCKED');
+  const actor=(await c.query("SELECT setting_value FROM public.mvp_settings WHERE setting_key='owner_login'")).rows[0]?.setting_value;
+  if(!actor)fail(403,'OWNER_REQUIRED');
+  const payload=p.action==='variant_create'?{...p,inventoryRevision:p.revision}:p;
+  return actionInTransaction(c,actor,requestKey,p.action,normalize(p.action,payload));
+ });
 }
 export async function materialCatalogBulkImport({pool,authorizeOwner,actorId,mode,body}){
  if(typeof authorizeOwner!=='function'||await authorizeOwner()!==true)fail(403,'OWNER_REQUIRED');

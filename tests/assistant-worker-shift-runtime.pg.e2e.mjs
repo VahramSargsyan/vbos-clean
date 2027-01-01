@@ -141,7 +141,7 @@ try{await db.connect();const i=(await q("SELECT current_database() db,current_us
    const page=await ctx.newPage();await page.goto(base+'/assistant-access');await page.locator('#enable').waitFor();
    await page.waitForFunction(()=>!document.querySelector('#enable').disabled);
    const box=page.locator('input[name=scope][value=feedback]');assert.equal(await box.isChecked(),false);
-   assert.equal(await page.locator('input[name=scope]').count(),15);
+   assert.equal(await page.locator('input[name=scope]').count(),16);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
    await box.check();await page.locator('input[name=password]').fill(password);
    const granted=page.waitForResponse(r=>r.url().endsWith('/api/assistant-runtime-policy')&&r.request().method()==='POST');
@@ -157,4 +157,86 @@ try{await db.connect();const i=(await q("SELECT current_database() db,current_us
  }
 
 
+ // Catalog voice scope qualification, synthetic only. Guarded fixture migrations are remapped to this exact loopback PG17 runtime DB only.
+ const migrations=['material_catalog_v1_CANDIDATE_TEST_ONLY.sql','warehouse_R4_TEST_ONLY.sql'];
+ for(const [j,f] of migrations.entries()){
+  await q(j===0?"SET vbos.mat01_rehearsal='on'":"SET vbos.r4_rehearsal='on'");
+  await q(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8').replace("current_database() <> 'vbos_material_ci'","current_database() <> 'vbos_ai_runtime_ci'"));
+ }
+ await q("UPDATE public.mvp_material_authority SET phase='CLEAN',snapshot_sha256=repeat('a',64),fence_receipt_sha256=repeat('b',64) WHERE id=1");
+ const oldGrants=await count('mvp_ai_runtime_grants'),oldCommands=await count('mvp_ai_runtime_commands');
+ for(let j=0;j<2;j++)await q(readFileSync(new URL('../migrations/assistant_runtime_catalog_materials_CANDIDATE_TEST_ONLY.sql',import.meta.url),'utf8'));
+ assert.equal(await count('mvp_ai_runtime_grants'),oldGrants);assert.equal(await count('mvp_ai_runtime_commands'),oldCommands);
+ const catread=p=>request('/api/assistant/runtime/catalog-materials-read',p,auth),catwrite=p=>request('/api/assistant/runtime/catalog-materials-update',p,auth);
+ const search={operation:'search',kind:'materials',query:'Pipe'};
+ await check(catread(search),403);await check(policy({action:'enable',scopes:['feedback'],days:1,password}),200);await check(catread(search),403);
+ await check(policy({action:'enable',scopes:['catalog_materials'],days:1,password}),200);await check(fr({kind:'worker',operation:'pending'}),403);
+ const fixture={action:'material_create',name:'Synthetic pipe 32',baseUnit:'м',brandFree:true,evidenceRef:'Synthetic owner confirmation'};
+ const preview=async candidate=>await check(catread({operation:'preview',candidate}),200);
+ const envelope=(candidate,previewDigest)=>({requestId:randomUUID(),catalog:{candidate,previewDigest,confirmed:true}});
+ const p0=await preview(fixture);assert.equal(p0.ready,true);await check(catwrite(envelope(fixture,'0'.repeat(64))),409);
+ await check(catread({operation:'search',kind:'prices',query:'Pipe'}),400);await check(catread({operation:'preview',candidate:{...fixture,price:10}}),400);
+ const m=envelope(p0.candidate,p0.previewDigest);const mr=await check(catwrite(m),200);const mid=mr.receipt.materialId;
+ assert.equal(mr.receipt.entityId,mid);assert.ok(verify(null,Buffer.from(JSON.stringify(mr.receipt)),publicKey,Buffer.from(mr.signature,'base64')));
+ const replay=await check(catwrite(m),200);assert.equal(replay.receipt.entityId,mid);await check(catwrite({...m,catalog:{...m.catalog,candidate:{...m.catalog.candidate,name:'Other'}}}),409);
+ assert.equal((await check(catread(search),200)).items[0].material_id,mid);
+ assert.equal((await preview({...fixture,name:'Synthetic pipe 32',baseUnit:'шт'})).ready,false);
+ const alias=await request('/api/estimator/materials/action',{type:'alias_add',requestKey:randomUUID(),payload:{materialId:mid,revision:1,name:'Synthetic alias',evidenceRef:'Synthetic native alias'}},{Origin:base,Cookie:cookie});assert.equal(alias.status,200,JSON.stringify(alias));
+ assert.equal((await preview({...fixture,name:'Synthetic alias'})).ready,false);
+ const stale=await preview({action:'manufacturer_create',name:'SyntheticCo',evidenceRef:'Synthetic evidence'});
+ const brand2=await preview({action:'manufacturer_create',name:'Another Brand',evidenceRef:'Synthetic evidence'});assert.equal(brand2.ready,true);
+ await check(catwrite(envelope(brand2.candidate,brand2.previewDigest)),200);await check(catwrite(envelope(stale.candidate,stale.previewDigest)),409);
+ const fresh=await preview(stale.candidate);const brand=await check(catwrite(envelope(fresh.candidate,fresh.previewDigest)),200);const makerId=brand.receipt.entityId;
+ assert.equal((await preview({...fixture,name:'SyntheticCo distinct valve'})).ready,false);
+ const v={action:'variant_create',name:'Synthetic 32 variant',materialId:mid,revision:2,baseUnit:'м',manufacturerId:makerId,evidenceRef:'Synthetic owner confirmation'};
+ const vp=await preview(v);assert.equal(vp.ready,true);await check(catwrite(envelope(vp.candidate,vp.previewDigest)),200);
+ assert.equal((await preview(v)).ready,false);assert.equal((await preview({...v,baseUnit:'шт'})).ready,false);
+ // Unknown brand is explicit and distinct; duplicate on same canonical identity+maker blocked.
+ const unknown=await preview({...v,manufacturerId:null});assert.equal(unknown.ready,true);
+ const unknownCmd=envelope(unknown.candidate,unknown.previewDigest);await check(catwrite(unknownCmd),200);
+ assert.equal(await count('mvp_material_identities'),1);
+ assert.equal(await count('mvp_material_variants'),2);assert.equal(await count('mvp_stock_events'),0);
+ assert.equal(await count('mvp_material_purchases'),0);assert.equal(await count('mvp_material_price_history'),0);
+ assert.equal((await check(catread({operation:'search',kind:'variants',query:'Synthetic',materialId:mid}),200)).items.length,2);
+ if(process.env.AI_FEEDBACK_ADAPTER_FILE){
+  const {pathToFileURL}=await import('node:url');const localFetch=globalThis.fetch;
+  globalThis.fetch=(url,opts)=>{const u=new URL(url);if(u.origin==='https://vbos-clean-mvp-2026.onrender.com'){assert.ok(u.pathname==='/health'||u.pathname.startsWith('/api/assistant/runtime/'));return localFetch(base+u.pathname,opts);}return localFetch(url,opts);};
+  try{
+   const adapter=(await import(pathToFileURL(process.env.AI_FEEDBACK_ADAPTER_FILE).href)).default;
+   const env={AI01_OWNER_EMAIL:'synthetic@example.invalid',AI_RUNTIME_RELEASE:release,AI_RUNTIME_TOKEN:token,AI_RUNTIME_PUBLIC_KEY:publicKey.export({type:'spki',format:'der'}).toString('base64')};
+   const call=(name,args,email='synthetic@example.invalid')=>adapter.fetch(new Request('https://fixture.invalid/mcp',{method:'POST',headers:{'oai-authenticated-user-id':'synthetic-owner','oai-authenticated-user-email':email},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}),env);
+   const out=async(name,args)=>{const r=await call(name,args);assert.equal(r.status,200);const j=await r.json();assert.equal(j.result.isError,false,JSON.stringify(j));return JSON.parse(j.result.content[0].text);};
+   assert.equal((await call('vbos_catalog_materials_read',search,'other@example.invalid')).status,403);
+   const material=await out('vbos_catalog_materials_read',{operation:'preview',candidate:{...fixture,name:'Synthetic radiator panel'}});assert.equal(material.ready,true);
+   const saved=await out('vbos_catalog_materials_create',{catalog:{candidate:material.candidate,previewDigest:material.previewDigest,confirmed:true}});assert.equal(saved.status,'COMMITTED_VBOS_RUNTIME');
+   const receipt=await out('vbos_command_receipt',{requestId:saved.receipt.requestId});assert.equal(receipt.receipt.entityId,saved.receipt.entityId);
+   const makerPreview=await out('vbos_catalog_materials_read',{operation:'preview',candidate:{action:'manufacturer_create',name:'MCP Fixture Brand',evidenceRef:'Synthetic owner confirmation'}});
+   const makerSaved=await out('vbos_catalog_materials_create',{catalog:{candidate:makerPreview.candidate,previewDigest:makerPreview.previewDigest,confirmed:true}});assert.equal(makerSaved.status,'COMMITTED_VBOS_RUNTIME');
+   const vp2=await out('vbos_catalog_materials_read',{operation:'preview',candidate:{action:'variant_create',name:'MCP Fixture panel',materialId:saved.receipt.materialId,revision:1,baseUnit:'м',manufacturerId:makerSaved.receipt.entityId,evidenceRef:'Synthetic owner confirmation'}});
+   const vs=await out('vbos_catalog_materials_create',{catalog:{candidate:vp2.candidate,previewDigest:vp2.previewDigest,confirmed:true}});assert.equal(vs.receipt.materialId,saved.receipt.materialId);assert.equal(vs.status,'COMMITTED_VBOS_RUNTIME');
+   const vr=await out('vbos_command_receipt',{requestId:vs.receipt.requestId});assert.equal(vr.receipt.entityId,vs.receipt.entityId);
+   assert.equal(await count('mvp_stock_events'),0);assert.equal(await count('mvp_material_purchases'),0);
+
+   assert.equal((await out('vbos_catalog_materials_read',{operation:'search',kind:'materials',query:'radiator'})).items.length,1);
+   console.log('CATALOG_ACTUAL_MCP_READ_PREVIEW_SIGNED_CREATE_RECEIPT_PASS');
+  }finally{globalThis.fetch=localFetch;}
+ }
+ await check(policy({action:'revoke'}),200);await check(catread(search),403);await check(catwrite(unknownCmd),403);
+ console.log('CATALOG_SCOPE_MIGRATION_DUPLICATE_ALIAS_BRAND_UNIT_VARIANT_STALE_REPLAY_REVOKE_NO_PRICE_STOCK_PASS');
+ if(process.env.VBOS_FEEDBACK_PERMISSION_BROWSER==='1'){
+  const {chromium}=await import('playwright');const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage']});
+  try{for(const width of [375,390]){
+   const ctx=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true});
+   const [name,...value]=cookie.split('=');await ctx.addCookies([{name,value:value.join('='),url:base}]);
+   const page=await ctx.newPage();await page.goto(base+'/assistant-access');await page.waitForFunction(()=>!document.querySelector('#enable').disabled);
+   const box=page.locator('input[name=scope][value=catalog_materials]');assert.equal(await box.isChecked(),false);assert.equal(await page.locator('input[name=scope]').count(),16);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+   await box.check();await page.locator('input[name=password]').fill(password);
+   const granted=page.waitForResponse(r=>r.url().endsWith('/api/assistant-runtime-policy')&&r.request().method()==='POST');await page.locator('#enable').click();assert.equal((await granted).status(),200);
+   assert.deepEqual((await policy(undefined)).body.grant.scopes,['catalog_materials']);
+   const revoked=page.waitForResponse(r=>r.url().endsWith('/api/assistant-runtime-policy')&&r.request().method()==='POST');await page.locator('#revoke').click();assert.equal((await revoked).status(),200);
+   await ctx.close();
+  }}finally{await browser.close();}
+  console.log('CATALOG_SCOPE_MOBILE_375_390_OPTIN_REVOKE_PASS');
+ }
 }finally{if(server&&server.exitCode===null)await new Promise(r=>{server.once('exit',r);server.kill();});await db.end();}

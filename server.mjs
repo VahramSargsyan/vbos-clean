@@ -1,3 +1,4 @@
+import {readCatalogMaterials} from './assistant-catalog-materials.mjs';
 import {readFeedbackScope} from './assistant-feedback-contract.mjs';
 import {workerQualificationRead,workerQualificationSave,workerQualificationRoster} from './worker-qualification.mjs';
 import {readWorkerTaskScope} from './assistant-worker-task-contract.mjs';
@@ -651,11 +652,12 @@ async function handler(req,res){
    if(req.method!=='GET'||!sessionValid(req))throw new AppError(401,'Войди в приложение.');
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(readFileSync(new URL('./public/assistant-access.html',import.meta.url)));return;
   }
-  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'||pathname==='/api/assistant/runtime/owner-activity-read'||pathname==='/api/assistant/runtime/a1-read'||pathname==='/api/assistant/runtime/workday-read'||pathname==='/api/assistant/runtime/worker-assignment-read'||pathname==='/api/assistant/runtime/worker-create-read'||pathname==='/api/assistant/runtime/master-create-read'||pathname==='/api/assistant/runtime/worklog-diagnose'||pathname==='/api/assistant/runtime/worker-shift-read'||pathname==='/api/assistant/runtime/worker-task-read'||pathname==='/api/assistant/runtime/feedback-read'){
+  if(Object.hasOwn(runtimePaths,pathname)||pathname==='/api/assistant/runtime/receipt'||pathname==='/api/assistant/runtime/lookup'||pathname==='/api/assistant/runtime/schedule-read'||pathname==='/api/assistant/runtime/owner-activity-read'||pathname==='/api/assistant/runtime/a1-read'||pathname==='/api/assistant/runtime/workday-read'||pathname==='/api/assistant/runtime/worker-assignment-read'||pathname==='/api/assistant/runtime/worker-create-read'||pathname==='/api/assistant/runtime/master-create-read'||pathname==='/api/assistant/runtime/worklog-diagnose'||pathname==='/api/assistant/runtime/worker-shift-read'||pathname==='/api/assistant/runtime/worker-task-read'||pathname==='/api/assistant/runtime/catalog-materials-read'||pathname==='/api/assistant/runtime/feedback-read'){
    const config=runtimeConfig(process.env);
    if(!config)throw new AppError(404,'AI_RUNTIME_DISABLED');
    if(req.method!=='POST')throw new AppError(405,'AI_RUNTIME_POST_ONLY');
    const body=await readBody(req,30000);
+   if(pathname.endsWith('/catalog-materials-read'))return json(res,200,await runtimeScopedRead({req,body,scope:'catalog_materials',config,E:AppError,pool,read:p=>readCatalogMaterials(pool,p,AppError)}));
    if(pathname.endsWith('/feedback-read'))return json(res,200,await runtimeScopedRead({req,body,scope:'feedback',config,E:AppError,pool,read:p=>readFeedbackScope(pool,p,AppError,dayYerevan)}));
    if(pathname.endsWith('/worker-task-read'))return json(res,200,await runtimeScopedRead({req,body,scope:'worker_task',config,E:AppError,pool,read:p=>readWorkerTaskScope(pool,p,AppError)}));
    if(pathname.endsWith('/worker-shift-read'))return json(res,200,await runtimeScopedRead({req,body,scope:'worker_shift',config,E:AppError,pool,read:p=>readWorkerShift(pool,p,AppError)}));
